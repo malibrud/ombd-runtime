@@ -541,15 +541,16 @@ static bool tryScanString( Lexer *lex, Token *token )
         if ( c == '\\' ) return failAt( lex, LEX_BACKSLASH_IN_STRING, pos );
 
         // A line end or the end of the file before the closing quote is
-        // reported at the opening quote.
-        if ( c == '\n' || ( c == '\0' && pos == lex->size ) )
+        // reported at the opening quote. A \r right before a \n is part of
+        // the line end, so a CRLF file reports the same byte (D207).
+        bool lineEnd = c == '\n' || ( c == '\r' && pos + 1 < lex->size && text[pos + 1] == '\n' );
+        if ( lineEnd || ( c == '\0' && pos == lex->size ) )
         {
             return fail( lex, LEX_UNTERMINATED_STRING, token->offset, token->line, token->col );
         }
 
-        // A string is one line of visible text (D188), so a tab or \r in it is
-        // a control byte too. The first error wins (D187): in a CRLF file, a
-        // string missing its closing quote stops at the \r.
+        // A string is one line of visible text (D188), so a tab or any other
+        // \r in it is a control byte too.
         if ( isControlByte( c ) || c == '\t' || c == '\r' ) return failAt( lex, LEX_CONTROL_BYTE, pos );
         pos++;                                   // any other byte, non-ASCII included
     }

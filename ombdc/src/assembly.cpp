@@ -17,12 +17,24 @@ struct Wiring
     uint32_t token;              // the slot's first token
 };
 
+// A driver of a joint DOF (§3.7, D20, D21).
+struct Drive
+{
+    uint32_t unit;
+    uint32_t node;               // the `<-` statement
+    uint32_t joint;              // the joint's symbol
+    uint32_t dof;                // the DOF's NAME node
+    bool     motion;             // .pos, .vel or .acc; else .force or .torque
+};
+
 // The stage's state. It lives on tryCheckAssembly's stack.
 struct Assembler
 {
     Model     *model;
     LoadError *error;
     Wiring    *wiring;           // one per symbol
+    Drive     *drives;           // the drivers seen so far
+    uint32_t   driveCount;
 };
 
 //////////////////////////////////////////////////////////////////////////////
@@ -232,8 +244,76 @@ static bool tryCheckChain( Assembler *a, uint32_t unit, uint32_t chain )
     return true;
 }
 
+//////////////////////////////////////////////////////////////////////////////
+// Drivers (§3.7)
+//////////////////////////////////////////////////////////////////////////////
+
+static bool Assembly_isWord( const Assembler *a, uint32_t unit, uint32_t name, const char *word )
+{
+    const Unit  *u = &a->model->units[ unit ];
+    const Token *t = &u->tokens.data[ Assembly_node( a, unit, name )->token ];
+    return strlen( word ) == t->len && memcmp( word, u->source.text + t->offset, t->len ) == 0;
+}
+
+static bool Assembly_sameName( const Assembler *a, uint32_t unitA, uint32_t nameA, uint32_t unitB, uint32_t nameB )
+{
+    const Unit  *ua = &a->model->units[ unitA ];
+    const Unit  *ub = &a->model->units[ unitB ];
+    const Token *ta = &ua->tokens.data[ Assembly_node( a, unitA, nameA )->token ];
+    const Token *tb = &ub->tokens.data[ Assembly_node( a, unitB, nameB )->token ];
+    return ta->len == tb->len && memcmp( ua->source.text + ta->offset, ub->source.text + tb->offset, ta->len ) == 0;
+}
+
+// `j.dof.level <- s;`. The type check has made sure the target is a joint
+// DOF. A DOF takes at most one motion driver, and a prescribed DOF takes no
+// force driver; several force drivers add (D20, D21).
+static bool tryCheckDrive( Assembler *a, uint32_t unit, uint32_t statement )
+{
+    uint32_t target = Assembly_node( a, unit, statement )->child;
+    uint32_t inner  = Assembly_node( a, unit, target )->child;
+    uint32_t level  = Assembly_node( a, unit, inner )->next;
+    uint32_t joint  = Assembly_node( a, unit, inner )->child;
+    uint32_t dof    = Assembly_node( a, unit, joint )->next;
+
+    Drive drive;
+    drive.unit   = unit;
+    drive.node   = statement;
+    drive.joint  = Assembly_info( a, unit, joint )->symbol;
+    drive.dof    = dof;
+    drive.motion = Assembly_isWord( a, unit, level, "pos" ) || Assembly_isWord( a, unit, level, "vel" )
+                || Assembly_isWord( a, unit, level, "acc" );
+
+    for ( uint32_t i = 0 ; i < a->driveCount ; i++ )
+    {
+        const Drive *earlier = &a->drives[i];
+        if ( earlier->joint != drive.joint || !Assembly_sameName( a, earlier->unit, earlier->dof, unit, dof ) ) continue;
+        if ( !earlier->motion && !drive.motion ) continue;
+
+        const Symbol *j     = &a->model->symbols[ drive.joint ];
+        const Unit   *u     = &a->model->units[ earlier->unit ];
+        const Token  *first = &u->tokens.data[ Assembly_node( a, earlier->unit, earlier->node )->firstToken ];
+        const Token  *name  = &a->model->units[ unit ].tokens.data[ Assembly_node( a, unit, dof )->token ];
+        const char   *text  = a->model->units[ unit ].source.text + name->offset;
+        uint32_t      at    = Assembly_node( a, unit, statement )->firstToken;
+        char          where[600];
+        if ( earlier->unit == unit ) snprintf( where, sizeof( where ), "%u:%u", first->line, first->col );
+        else                         snprintf( where, sizeof( where ), "%s:%u:%u", u->source.path, first->line, first->col );
+
+        if ( earlier->motion && drive.motion )
+        {
+            return Assembly_failAt( a, unit, at, "'%.*s.%.*s' is already prescribed at %s; a DOF takes at most one motion driver (§3.7, D20)",
+                                    (int)j->length, j->name, (int)name->len, text, where );
+        }
+        return Assembly_failAt( a, unit, at, "'%.*s.%.*s' has a %s driver at %s, and a prescribed DOF takes no force driver (§3.7, D21)",
+                                (int)j->length, j->name, (int)name->len, text, earlier->motion ? "motion" : "force", where );
+    }
+    a->drives[ a->driveCount++ ] = drive;
+    return true;
+}
+
 // Chain lines stand in `assembly` sections, which stand in systems, which
-// stand at the top level or in namespaces.
+// stand at the top level or in namespaces. Drivers stand in systems, bodies
+// and `simulation`.
 static bool tryCheckNode( Assembler *a, uint32_t unit, uint32_t node )
 {
     const Node *n = Assembly_node( a, unit, node );
@@ -242,9 +322,13 @@ static bool tryCheckNode( Assembler *a, uint32_t unit, uint32_t node )
     case NODE_CHAIN:
         return tryCheckChain( a, unit, node );
 
+    case NODE_DRIVE:
+        return tryCheckDrive( a, unit, node );
+
     case NODE_SOURCE:
     case NODE_NAMESPACE:
     case NODE_SYSTEM:
+    case NODE_SIMULATION:
     case NODE_SCOPE:
     case NODE_BLOCK:
         for ( uint32_t c = n->child ; c != 0 ; c = Assembly_node( a, unit, c )->next )
@@ -280,8 +364,9 @@ static bool tryCheckAllWired( Assembler *a )
 // Public API
 //////////////////////////////////////////////////////////////////////////////
 
-// A chain line has a link per slot, so the slots bound the links.
-static uint32_t Model_countSlots( const Model *m )
+// How many nodes of this kind there are in every unit. The slots bound the
+// links, since a chain line has a link per slot, and the drivers bound the drives.
+static uint32_t Model_countNodes( const Model *m, NodeKind kind )
 {
     uint32_t count = 0;
     for ( uint32_t u = 0 ; u < m->unitCount ; u++ )
@@ -289,7 +374,7 @@ static uint32_t Model_countSlots( const Model *m )
         const Ast *ast = &m->units[u].ast;
         for ( uint32_t i = 0 ; i < ast->count ; i++ )
         {
-            if ( ast->nodes[i].kind == NODE_SLOT ) count++;
+            if ( ast->nodes[i].kind == kind ) count++;
         }
     }
     return count;
@@ -302,10 +387,13 @@ bool tryCheckAssembly( Model *model, LoadError *error )
     assembler.error  = error;
     assembler.wiring = (Wiring *)calloc( model->symbolCount, sizeof( Wiring ) );
 
-    uint32_t capacity = Model_countSlots( model );
+    uint32_t capacity = Model_countNodes( model, NODE_SLOT );
+    uint32_t drives   = Model_countNodes( model, NODE_DRIVE );
     model->linkCount  = 0;
     model->links      = capacity > 0 ? (Link *)calloc( capacity, sizeof( Link ) ) : NULL;
-    if ( assembler.wiring == NULL || ( capacity > 0 && model->links == NULL ) )
+    assembler.drives     = (Drive *)calloc( drives + 1, sizeof( Drive ) );
+    assembler.driveCount = 0;
+    if ( assembler.wiring == NULL || assembler.drives == NULL || ( capacity > 0 && model->links == NULL ) )
     {
         fprintf( stderr, "ombdc: out of memory\n" );
         exit( 1 );
@@ -316,6 +404,7 @@ bool tryCheckAssembly( Model *model, LoadError *error )
     if ( ok ) ok = tryCheckAllWired( &assembler );
 
     free( assembler.wiring );
+    free( assembler.drives );
     return ok;
 }
 

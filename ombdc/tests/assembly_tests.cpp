@@ -91,6 +91,14 @@ static AssemblyCase assemblyCases[] =
     { "system s { units: m;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nassembly { world <lock> a; a <lock> b; }\n}",
       "lock world->a ; lock a->b" },
 
+    // the new joints are body-to-body connectors (§4.3)
+    { "system s { units: m;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: spherical, at: (0, 0, 0);\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\n"
+      "u: universal, (0, 0, 0), (1, 0, 0), (0, 1, 0);\nassembly { world <k> a <j> b; a <u> b; }\n}", "k world->a ; j a->b ; u a->b" },
+
+    // force drivers on one DOF add; a motion driver may sit beside drivers of other DOFs (D20, D21)
+    { "system s {\nunits: m, s;\nbodies { a " TEST_BODY " }\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nj: revolute, at: (0, 0, 0), axis: [0, 0, 1];\n"
+      "assembly { world <k> a; a <j> world; }\nk.disp.force <- 1 N;\nk.disp.force <- 2 N;\nj.angle.vel <- 1 rad/s;\n}", "k world->a ; j a->world" },
+
     // each link is checked on its own, so a chain may close a loop (D179)
     { "system s { units: m;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\n"
       "assembly { world <lock> a; a <j> b <k> a; }\n}", "lock world->a ; j a->b ; k b->a" },
@@ -199,6 +207,14 @@ static AssemblyErrorCase assemblyErrorCases[] =
     { "system s { units: m;\nbodies { a " TEST_BODY " }\nassembly { world <revolute> a; }\n}",
       3, 19, "a 'revolute' written in a slot is a fresh instance with no properties, and it requires 'at'" },
 
+    // a DOF takes at most one motion driver, and a prescribed one no force driver (§3.7, D20, D21)
+    { "system s {\nunits: m, s;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n"
+      "j.angle.vel <- 1 rad/s;\nj.angle.pos <- 1 rad;\n}", 7, 1, "'j.angle' is already prescribed at 6:1; a DOF takes at most one motion driver (§3.7, D20)" },
+    { "system s {\nunits: m, s;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n"
+      "j.angle.torque <- 1 N-m;\nj.angle.acc <- 1 rad/s2;\n}", 7, 1, "'j.angle' has a force driver at 6:1, and a prescribed DOF takes no force driver (§3.7, D21)" },
+    { "system s {\nunits: m, s;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n"
+      "j.angle.pos <- 1 rad;\n}\nsimulation {\nj.angle.torque <- 1 N-m;\n}", 9, 1, "'j.angle' has a motion driver at 6:1" },
+
     // not implemented yet
     { "system s { units: m;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a.flange; }\n}",
       4, 22, "not implemented yet: a port as an endpoint" },
@@ -302,5 +318,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
 
     ut_beginModule( "Golden assembly" );
     test_goldenAssembly( examplesDir, goldenDir, "Pendulum" );
+    test_goldenAssembly( examplesDir, goldenDir, "SliderCrank" );
     ut_endModule();
 }

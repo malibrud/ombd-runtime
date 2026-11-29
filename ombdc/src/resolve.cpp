@@ -314,6 +314,11 @@ static bool tryBindProperty( Loader *l, uint32_t unit, uint32_t item, uint32_t k
     uint32_t    length;
     const char *key      = Loader_text( l, unit, keyToken, &length );
     const PropertyInfo *property = ElementInfo_findProperty( element, key, length );
+    if ( property == NULL && length == 5 && memcmp( key, "units", 5 ) == 0 )
+    {
+        return Loader_failAt( l, unit, keyToken, "'units:' is stated only in a system or in 'simulation'; "
+                                                 "a %s uses its system's units (D203)", element->name );
+    }
     if ( property == NULL )
     {
         return Loader_failAt( l, unit, keyToken, "'%.*s' is not a property of %s (§4)", (int)length, key, element->name );
@@ -639,6 +644,11 @@ static bool tryDeclareDeclaration( Loader *l, uint32_t unit, uint32_t statement,
     {
         return Loader_failAt( l, unit, token, "gravity is set only at the top level (D31)" );
     }
+    if ( length == 5 && memcmp( name, "units", 5 ) == 0 )
+    {
+        return Loader_failAt( l, unit, token, "'units:' is stated only in a system or in 'simulation'; "
+                                              "%s uses its system's units (D203)", element->name );
+    }
     if ( Loader_kind( l, unit, Loader_lastChild( l, unit, statement ) ) == NODE_FOR )
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, statement ), "not implemented yet: a comprehension ('for')" );
@@ -785,18 +795,45 @@ static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const Elemen
     return true;
 }
 
-// Bind the items after an element's head: each is `name: value`.
+// Bind the items after an element's head: each is `name: value`, unless the
+// type takes positional points, as `universal` does (§4.3, D209). Where that
+// form stands in for a property, exactly one of the two is used.
 static bool tryBindItems( Loader *l, uint32_t unit, uint32_t firstItem, const ElementInfo *type, BindMode mode,
                           SeenProperties *seen, uint32_t *lawCount )
 {
+    uint32_t positional = 0;
+    uint32_t firstPositional = 0;
     for ( uint32_t item = firstItem ; item != 0 ; item = Loader_next( l, unit, item ) )
     {
         if ( Loader_kind( l, unit, item ) != NODE_PROPERTY )
         {
-            return Loader_failAt( l, unit, Loader_at( l, unit, item ), "'%s' takes no positional items (§4)", type->name );
+            if ( type->positionalPoints == 0 )
+            {
+                return Loader_failAt( l, unit, Loader_at( l, unit, item ), "'%s' takes no positional items (§4)", type->name );
+            }
+            if ( firstPositional == 0 ) firstPositional = item;
+            positional++;
+            continue;
         }
         uint32_t key = Loader_child( l, unit, item );
         if ( !tryBindProperty( l, unit, item, Loader_node( l, unit, key )->token, type, mode, seen, lawCount ) ) return false;
+    }
+    if ( positional == 0 ) return true;
+
+    if ( positional != type->positionalPoints )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, firstPositional ), "'%s' takes %u positional points, and this has %u (§4.3)",
+                              type->name, type->positionalPoints, positional );
+    }
+    if ( type->positionalReplaces != NULL )
+    {
+        const PropertyInfo *replaced = ElementInfo_findProperty( type, type->positionalReplaces, (uint32_t)strlen( type->positionalReplaces ) );
+        uint32_t            setBy    = seen->node[ replaced - type->properties ];
+        if ( setBy != 0 )
+        {
+            return Loader_failAt( l, unit, Loader_at( l, unit, setBy ), "a %s takes '%s:' or %u positional points, never both (§4.3, D209)",
+                                  type->name, replaced->name, type->positionalPoints );
+        }
     }
     return true;
 }
@@ -1200,6 +1237,11 @@ static bool tryResolveElementValue( Loader *l, uint32_t unit, uint32_t value, ui
 
     for ( uint32_t item = rest ; item != 0 ; item = Loader_next( l, unit, item ) )
     {
+        if ( Loader_kind( l, unit, item ) != NODE_PROPERTY )                 // a positional point (D209)
+        {
+            if ( !tryResolveExpression( l, unit, item, scope ) ) return false;
+            continue;
+        }
         uint32_t itemValue = Loader_next( l, unit, Loader_child( l, unit, item ) );
         if ( !tryResolvePropertyValue( l, unit, itemValue, Loader_info( l, unit, item )->property, scope ) ) return false;
     }
@@ -1709,7 +1751,18 @@ static void Loader_markValue( Loader *l, uint32_t unit, uint32_t value, const El
         Loader_markBlock( l, unit, rest, element, set );
         return;
     }
-    for ( uint32_t item = rest ; item != 0 ; item = Loader_next( l, unit, item ) ) Loader_markProperty( l, unit, item, element, set );
+    for ( uint32_t item = rest ; item != 0 ; item = Loader_next( l, unit, item ) )
+    {
+        // Positional points stand in for the property they replace (D209).
+        if ( Loader_kind( l, unit, item ) != NODE_PROPERTY && element->positionalReplaces != NULL )
+        {
+            const char         *name     = element->positionalReplaces;
+            const PropertyInfo *replaced = ElementInfo_findProperty( element, name, (uint32_t)strlen( name ) );
+            set->set[ replaced - element->properties ] = true;
+            continue;
+        }
+        Loader_markProperty( l, unit, item, element, set );
+    }
 }
 
 // Every required property that `mode` answers for must be set: a definition
@@ -1725,6 +1778,12 @@ static bool tryCheckRequired( Loader *l, uint32_t symbol, const ElementInfo *ele
         if ( mode == BIND_DEFINITION    && !property->law ) continue;
         if ( mode == BIND_OF_DEFINITION &&  property->law ) continue;
 
+        const char *alternative = element->positionalReplaces;
+        if ( alternative != NULL && strcmp( alternative, property->name ) == 0 )
+        {
+            return Loader_failAt( l, s->unit, s->token, "'%.*s' needs '%s:' or %u positional points (§4.3, D209)",
+                                  (int)s->length, s->name, property->name, element->positionalPoints );
+        }
         return Loader_failAt( l, s->unit, s->token, "'%.*s' is missing the required property '%s' (§4)",
                               (int)s->length, s->name, property->name );
     }

@@ -78,6 +78,15 @@ enum EndpointKind
     ENDPOINT_BODY,               // a body, or `world`
 };
 
+// A joint DOF (§4.3), addressed as `joint.dof.level` (D20). A rotational DOF
+// has the levels .pos, .vel, .acc and .torque; a translational one has .pos,
+// .vel, .acc and .force.
+struct DofInfo
+{
+    const char *name;
+    bool        rotational;
+};
+
 // A built-in value (§4.1). `world` is not a number of any kind: its type is TYPE_NONE.
 struct BuiltinValue
 {
@@ -89,6 +98,10 @@ struct BuiltinValue
 // Anything that has properties: a built-in type, or the top level, a system
 // or a body, whose statements are checked the same way. A connector is an
 // element with an endpoint signature, listed in endpoint order (D159).
+//
+// A type may also take positional points in its line form, as `universal`
+// does (§4.3, D209). Where that form stands in for a property, exactly one of
+// the two is used.
 struct ElementInfo
 {
     const char         *name;
@@ -96,6 +109,10 @@ struct ElementInfo
     uint32_t            propertyCount;
     uint32_t            endpointCount;   // 2 for a connector, else 0
     EndpointKind        endpoints[2];
+    const DofInfo      *dofs;            // a joint's addressable DOFs, or NULL
+    uint32_t            dofCount;
+    uint32_t            positionalPoints;   // the count of the positional form, or 0 for none
+    const char         *positionalReplaces; // the property that form stands in for, or NULL
 };
 
 // No element has more properties than this.
@@ -114,6 +131,9 @@ extern const char *const Catalog_builtinFunctions[];
 extern const uint32_t    Catalog_builtinFunctionCount;
 extern const ElementInfo *const Catalog_types[];
 extern const uint32_t    Catalog_typeCount;
+
+// The DOF of `element` with this name, or NULL.
+const DofInfo *ElementInfo_findDof( const ElementInfo *element, const char *name, uint32_t length );
 
 // The property of `element` with this name, or NULL.
 const PropertyInfo *ElementInfo_findProperty( const ElementInfo *element, const char *name, uint32_t length );

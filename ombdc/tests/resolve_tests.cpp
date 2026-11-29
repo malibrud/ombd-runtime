@@ -273,6 +273,11 @@ static LoadCase loadCases[] =
       "SYSTEM s@top VALUE a@s INSTANCE j@s:revolute BODY b@s",
       "revolute->BUILTIN_TYPE@builtin a->VALUE@s a->VALUE@s world->BUILTIN_VALUE@builtin j->INSTANCE@s b->BODY@s" },
 
+    // the joints of §4.3: a universal's positional points resolve as expressions (D209)
+    { TEST_GRAVITY "system s {\nc = 1;\nj: universal, c, c, c;\nk: spline, at: c, axis: c;\n}", NULL, "s",
+      "SYSTEM s@top VALUE c@s INSTANCE j@s:universal INSTANCE k@s:spline",
+      "universal->BUILTIN_TYPE@builtin c->VALUE@s c->VALUE@s c->VALUE@s spline->BUILTIN_TYPE@builtin c->VALUE@s c->VALUE@s" },
+
     // a slot may hold a built-in connector type, written directly (D170)
     { TEST_GRAVITY "system s {\nbodies { b { mass: 1; cg: (0, 0, 0); inertia: 1; } }\nassembly { world <lock> b; }\n}", NULL, "s",
       "SYSTEM s@top BODY b@s", "world->BUILTIN_VALUE@builtin lock->BUILTIN_TYPE@builtin b->BODY@s" },
@@ -479,6 +484,21 @@ static LoadErrorCase loadErrorCases[] =
     { "system s {\nkN = TSDA { rate: 1; }\n}", NULL, 0, 2, 1, "'kN' is the name of a unit" },
     { "system s {\nc = TSDA, rate: 1;\ndeg = c, rate: 2;\n}", NULL, 0, 3, 1, "'deg' is the name of a unit" },
 
+    // only a system and `simulation` state units (D203)
+    { "system s {\nbodies { b { units: in; } }\n}", NULL, 0, 2, 14, "'units:' is stated only in a system or in 'simulation'; a body uses its system's units (D203)" },
+    { "system s {\nbodies { b { points { units: in; } } }\n}", NULL, 0, 2, 23, "a body uses its system's units (D203)" },
+    { "system s {\nj: revolute { units: m; }\n}", NULL, 0, 2, 15, "a revolute uses its system's units (D203)" },
+
+    // a universal takes `frame:` or three points, exactly one form (§4.3, D208, D209)
+    { "system s {\nf = 1;\nj: universal, frame: f, f, f, f;\n}", NULL, 0, 3, 15, "a universal takes 'frame:' or 3 positional points, never both (§4.3, D209)" },
+    { "system s {\nc = 1;\nj: universal, c, c;\n}", NULL, 0, 3, 15, "'universal' takes 3 positional points, and this has 2 (§4.3)" },
+    { "system s {\nc = 1;\nj: universal, c, c, c, c;\n}", NULL, 0, 3, 15, "takes 3 positional points, and this has 4" },
+    { "system s {\nj: universal;\n}", NULL,          0, 2, 1,  "'j' needs 'frame:' or 3 positional points (§4.3, D209)" },
+    { "system s {\nj: universal { }\n}", NULL,       0, 2, 1,  "'j' needs 'frame:' or 3 positional points" },
+    { "system s {\nc = 1;\nj: spherical, c;\n}", NULL, 0, 3, 15, "'spherical' takes no positional items" },
+    { "system s {\nj: spherical;\n}", NULL,          0, 2, 1,  "'j' is missing the required property 'at'" },
+    { "system s {\nc = 1;\nj: prismatic, at: c;\n}", NULL, 0, 3, 1, "'j' is missing the required property 'axis'" },
+
     // a connector is declared in the system, not in a body (D183)
     { "system s {\nbodies { b { j: revolute, at: 1, axis: 1; } }\n}", NULL, 0, 2, 14, "'j' is a revolute, a connector; a connector is declared in the system, not in a body (D183)" },
     { "system s {\nbodies { b { points { k: lock; } } }\n}", NULL, 0, 2, 23, "'k' is a lock, a connector" },
@@ -674,5 +694,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
 
     ut_beginModule( "Golden names" );
     test_goldenNames( examplesDir, goldenDir, "Pendulum" );
+    test_goldenNames( examplesDir, goldenDir, "SliderCrank" );
     ut_endModule();
 }

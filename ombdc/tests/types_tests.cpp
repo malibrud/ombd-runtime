@@ -288,6 +288,49 @@ static TypeCase typeCases[] =
     { "system s { units: m;\nx = sin(90 deg);\n}",                           "x=scalar 1" },
     { "system s {\nunits: deg;\nx = sin(90);\n}",                  "x=scalar 1" },
     { "system s { units: m;\nx = sin(360 deg * 0.25 Hz * time);\n}",         "x=scalar 1" },   // a frequency turned into an angle (D178)
+
+    // inverse trig takes a dimensionless scalar, and atan2 two that agree, all to an angle (D205)
+    { "system s { units: m;\nx = acos(-1);\n}",                              "x=scalar A" },
+    { "system s { units: m;\nk = 0.5;\nx = asin(k);\n}",                     "k=scalar 1 ; x=scalar A" },
+    { "system s { units: m;\nx = atan2(1 m, 2);\n}",                         "x=scalar A" },   // the bare 2 takes the metre (D174)
+    { "system s { units: m;\nx = atan2(0 m, 1 mm);\n}",                      "x=scalar A" },
+    { "system s { units: m, s;\nx = asin(sin(30 deg) * time / 1 s);\n}",      "x=scalar A" },   // not static: checked at run time
+
+    // ^M has the reciprocal dimension (D204)
+    { "system s { units: m;\nM = diag(1, 2, 3) kg-m2;\nN = ^M;\n}",           "M=matrix L2 M factor 1 ; N=matrix L-2 M-1" },
+    { "system s { units: m;\nN = ^[[1 2 0; 0 1 0; 0 0 1]];\n}",               "N=matrix 1" },
+
+    // orientations, in each form, and frames (§2.9)
+    { "system s { units: m;\nq = <1>;\n}",                                   "q=orientation 1" },
+    { "system s { units: m;\nq = <0.7; 0 0 0.7>;\n}",                        "q=orientation 1" },
+    { "system s { units: m;\no = <| [[1 0 0; 0 1 0; 0 0 1]] |>;\n}",          "o=orientation 1" },
+    { "system s { units: m;\no = <| <1; 0, 0, 0> |>;\n}",                     "o=orientation 1" },
+    { "system s { units: m;\no = <| 90 deg, [1, 2, 4] |>;\n}",                "o=orientation 1" },
+    { "system s { units: m;\no = <| Z: 6, Y': 3, X'': 6 |> deg;\n}",          "o=orientation 1 factor 0.0174533" },
+    { "system s {\nunits: m, deg;\no = <| Z: 6, Y: 3 deg, X: 0.1 rad |>;\n}", "o=orientation 1" },
+    { "system s { units: m;\no = <| (1, 2, 3), (-6, 0, 3.8), (0.34, 5.93, 77.2), \"OZX\" |>;\n}", "o=orientation 1" },
+    { "system s { units: m;\np = (1, 0, 0) in;\nf = <[ p, <1> ]>;\n}",         "p=point L factor 0.0254 ; f=frame 1" },
+    { "system s { units: m;\nf = <[ (0, 0, 0), <| 90 deg, [0, 0, 1] |> ]>;\n}", "f=frame 1" },
+
+    // ports of placed geometry, a joint DOF's levels and components (§4.8)
+    { "system s { units: m;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; points { q = (0, 0, 1); } frames { f = <[ q, <1> ]>; } } }\n"
+      "x = b.cg.pos;\nv = b.cg.vel;\na = b.q.acc.z;\nw = b.f.angvel;\no = b.f.att;\n}",
+      "q=point L factor 1 ; f=frame 1 ; x=point L ; v=vector L T-1 ; a=scalar L T-2 ; w=vector T-1 A ; o=orientation 1" },
+    { "system s { units: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\n"
+      "a = j.angle.pos;\nw = j.angle.vel;\nd = k.disp.acc;\n}", "a=scalar A ; w=scalar T-1 A ; d=scalar L T-2" },
+    { "system s { units: m;\np = (1, 2, 3);\nx = p.y;\nv = (p - (0, 0, 0)).z;\n}", "p=point L factor 1 ; x=scalar L ; v=scalar L" },
+
+    // a driver's source has the dimension its level sets (§3.7)
+    { "system s {\nunits: m, kg;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nw = 300 rpm;\nj.angle.vel <- w;\nj.angle.torque <- 2 N-m;\n}",
+      "w=scalar T-1 A factor 0.10472" },
+    { "system s {\nunits: m, s;\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nk.disp.pos <- 0.1 m * sin(90 deg / 1 s * time);\nk.disp.force <- 3 N;\n}", "" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\n}\nsimulation {\nunits: deg;\nj.angle.pos <- 10;\n}", "" },   // a default from simulation
+
+    // the joints of §4.3, and a universal's two forms (D208, D209)
+    { "system s { units: m;\nc = (0, 0, 0);\nj: spherical, at: c;\nk: spline, at: c, axis: [0, 0, 1];\n}", "c=point L factor 1" },
+    { "system s { units: m;\nc = (0, 0, 0);\nf = <[ c, <1> ]>;\nj: universal, frame: f;\n}", "c=point L factor 1 ; f=frame 1" },
+    { "system s { units: m;\nj: universal, (0, 0, 0), (1, 0, 0), (0, 1, 0) in;\n}", "" },
+    { "system s { units: m;\nc = (0, 0, 0);\nj: universal, c, c + [1, 0, 0], (0, 0, 2);\n}", "c=point L factor 1" },   // not static: no check
     { "system s { units: m;\nx = 0.5 in * cos(1 rad);\n}",                   "x=scalar L" },
     { "system s { units: m;\nx = asin(0.5);\n}",                             "x=scalar A" },
     { "system s { units: m;\nx = atan2(1 m, 2 m);\n}",                       "x=scalar A" },
@@ -456,17 +499,62 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\na = b;\nb = a;\n}",                             3, 5,  "'a' is defined in terms of itself" },
     { "system s {\na = b + 1;\nb = c * 2;\nc = -a;\n}",            4, 6,  "'a' is defined in terms of itself" },
 
+    // static values out of domain (D204, D205)
+    { "system s {\nunits: m;\nx = asin(2);\n}",                     3, 10, "'asin' takes a value in [-1, 1], and this is 2 (§4.1, D205)" },
+    { "system s {\nunits: m;\nk = 3;\nx = acos(-k / 2);\n}",        4, 10, "'acos' takes a value in [-1, 1], and this is -1.5" },
+    { "system s {\nunits: m;\nx = asin(1 m);\n}",                   3, 10, "'asin' takes dimension 1 here, and this has dimension L" },
+    { "system s {\nunits: m;\nx = atan2(0, 0 mm);\n}",              3, 5,  "'atan2' of (0, 0) has no angle (§4.1, D205)" },
+    { "system s {\nunits: m;\nz = 0 m;\nx = atan2(z, z - z);\n}",    4, 5,  "'atan2' of (0, 0) has no angle" },
+    { "system s {\nunits: m;\nx = atan2(1 m, 1 s);\n}",             3, 16, "'atan2' takes dimension L here, and this has dimension T" },
+    { "system s {\nunits: m;\nN = ^diag(1, 0, 3);\n}",              3, 5,  "this matrix is singular, so '^' has no inverse to take (§3.4, D204)" },
+    { "system s {\nunits: m;\nM = [[1 2 3; 2 4 6; 1 1 1]] kg;\nN = ^M;\n}", 4, 5, "this matrix is singular" },
+
+    // orientations and frames (§2.9, D193)
+    { "system s {\nunits: m;\nf = <[ <1>, <1> ]>;\n}",               3, 8,  "a frame's first entry is a point, and this is a orientation" },
+    { "system s {\nunits: m;\nf = <[ (0, 0, 0), (1, 0, 0) ]>;\n}",   3, 19, "a frame's second entry is a orientation, and this is a point" },
+    { "system s {\nunits: m;\no = <| (1, 2, 3), (4, 5, 6), (7, 8, 0), \"OXX\" |>;\n}", 3, 41, "a point triad's tag is 'O' and two different axes" },
+    { "system s {\nunits: m;\no = <| (1, 2, 3), (4, 5, 6), (7, 8, 0), \"XYZ\" |>;\n}", 3, 41, "a point triad's tag" },
+    { "system s {\nunits: m;\no = <| Z: 6, Y: 3, X: 6 |> m;\n}",      3, 28, "a unit after '|>' is an angle's, and this has dimension L" },
+    { "system s {\nunits: m;\no = <| Z: 6 deg, Y: 3, X: 6 |> deg;\n}", 3, 11, "an Euler angle under the unit after '|>' has dimension 1, and this has dimension A" },
+    { "system s {\nunits: m;\no = <| Z: 6, Y: 3, X: 6 |>;\n}",        3, 11, "no 'units:' default applies to dimension A" },
+    { "system s {\nunits: m;\no = <| 90 m, [1, 2, 4] |>;\n}",         3, 8,  "an axis-angle's first entry has dimension A, and this has dimension L" },
+    { "system s {\nunits: m;\no = <| [[1 0; 0 1]] |>;\n}",            3, 8,  "an orientation's matrix is a matrix, and this is a grid[2x2]" },
+    { "system s {\nunits: m;\no = <| [1, 0, 0], [0, 1, 0], \"ZX\" |>;\n}", 3, 5, "not implemented yet: a vector diad" },
+    { "system s {\nunits: m;\no = <| (1, 2, 3) |>;\n}",               3, 5,  "an orientation is a matrix, a quaternion" },
+
+    // ports and components (§4.8, D94)
+    { "system s {\nunits: m;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; } }\nx = b.nosuch.pos;\n}", 4, 7, "the body 'b' has no placed point or frame 'nosuch'" },
+    { "system s {\nunits: m;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; } }\nx = b.cg.att;\n}",    4, 10, "a placed point has the ports .pos, .vel and .acc" },
+    { "system s {\nunits: m;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; } }\nx = b.cg.pos.w;\n}",  4, 14, "this is a point; only a point or a vector has members" },
+    { "system s {\nunits: m;\np = 1;\nx = p.x;\n}",                    4, 7,  "this is a scalar; only a point or a vector has members, .x, .y and .z" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nx = j.disp.pos;\n}", 4, 7, "'j' is a revolute, which has no addressable DOF 'disp'" },
+    { "system s {\nunits: m;\nj: spherical, at: (0, 0, 0);\nx = j.angle.pos;\n}", 4, 7, "'j' is a spherical, which has no addressable DOF 'angle'" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nx = j.angle.torque;\n}", 4, 13, ".force and .torque are driver levels" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nx = j.angle;\n}", 4, 5, "a DOF is read through .pos, .vel or .acc" },
+
+    // drivers (§3.7)
+    { "system s {\na = 1;\nj.angle.pos <- a;\nj: revolute, at: a, axis: a;\n}", 3, 16, "'j.angle.pos' takes dimension A, and this has dimension 1 (§3.7)" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nj.angle.force <- 1 N;\n}", 4, 9, "a rotational DOF is driven at .pos, .vel, .acc or .torque" },
+    { "system s {\nunits: m;\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nk.disp.torque <- 1 N-m;\n}", 4, 8, "a translational DOF is driven at .pos, .vel, .acc or .force" },
+    { "system s {\nunits: m;\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nk.disp.vel <- [1, 0, 0] m/s;\n}", 4, 15, "a driver's source is a scalar, and this is a list[3]" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nj.angle.vel <- 2;\n}", 4, 16, "this value must carry a unit" },
+    { "system s {\nunits: m;\nx = 1;\nx <- 2;\n}",                     4, 1,  "not implemented yet: a driver of anything but a joint DOF" },
+
+    // a universal's three points (D209)
+    { "system s {\nunits: m;\nj: universal, (0, 0, 0), (1, 0, 0), (2, 0, 0);\n}", 3, 15, "a universal's points c, a and b must not lie on one line; a joint whose shafts are straight at assembly uses 'frame:' (§4.3, D209)" },
+    { "system s {\nunits: m;\nc = (1, 1, 1);\nj: universal, c, c, (0, 1, 0);\n}", 4, 15, "must not lie on one line" },
+    { "system s {\nunits: m;\nj: universal, (0, 0, 0), (1, 0, 0), 3;\n}", 3, 37, "a universal's positional items are points, and this is a scalar" },
+    { "system s {\nunits: m;\nj: universal, frame: (0, 0, 0);\n}",    3, 22, "'frame' takes a frame, and this is a point" },
+
     // bracket entries
     { "system s {\nx = (0, [1, 2, 3], 0);\n}",                     2, 9,  "the entries of a point are scalars" },
     { "system s {\nx = [ [1, 2, 3], 4];\n}",                       2, 7,  "the entries of a list are scalars" },
 
     // not implemented yet
     { "system s {\nunits: m;\ny = 1 m;\nx = (y, 0, 0);\n}",        4, 6,  "not implemented yet: an entry with a dimension" },
-    { "system s {\nbodies { b { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nx = b;\n}",                   3, 5,  "not implemented yet: 'b' used as a value" },
+    { "system s {\nbodies { b { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nx = b;\n}",                   3, 5,  "a body is never read directly; read a port of its placed geometry, as in b.cg.pos (§4.8, D94)" },
     { "system s {\nx = world;\n}",                                 2, 5,  "not implemented yet: 'world' used as a value" },
-    { "system s {\nbodies { b { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nx = b.cg;\n}",                3, 5,  "not implemented yet: the type of a ACCESS" },
-    { "system s {\nx = <1>;\n}",                                   2, 5,  "not implemented yet: the type of a QUATERNION" },
-    { "system s {\na = 1;\nj.angle.pos <- a;\nj: revolute, at: a, axis: a;\n}", 3, 1, "not implemented yet: the type of a driver" },
+    { "system s {\nbodies { b { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nx = b.cg;\n}",                3, 5,  "a placed point is read through its ports, as in .pos (§4.8)" },
     { "system s {\na = 1;\nsignals { a; }\n}",                     3, 11, "not implemented yet: the type of a bare reference" },
 };
 
@@ -569,5 +657,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
 
     ut_beginModule( "Golden types" );
     test_goldenTypes( examplesDir, goldenDir, "Pendulum" );
+    test_goldenTypes( examplesDir, goldenDir, "SliderCrank" );
     ut_endModule();
 }

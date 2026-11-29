@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define UNITS_COUNT( table ) ( sizeof( table ) / sizeof( table[0] ) )
@@ -454,11 +455,22 @@ static bool tryReadRunAs( const Token *tokens, uint32_t first, uint32_t last, co
         {
             if ( nameLength < length )
             {
-                return Units_failAt( error, nameToken, "'%.*s' already has an exponent, so it can't take '^' as well",
+                return Units_failAt( error, nameToken, "'%.*s' already has an exponent, so it can't take '^' as well (D206)",
                                      (int)length, name );
             }
             const Token *power = &tokens[ i + 1 ];
-            if ( !tryReadDecimal( text + power->offset, power->len, &exponent ) )
+            const char  *digits = text + power->offset;
+            if ( memchr( digits, 'e', power->len ) != NULL || memchr( digits, 'E', power->len ) != NULL )
+            {
+                // Suggest the same exponent as a plain decimal: m^5e-1 is m^0.5 (D206).
+                char spelling[64];
+                uint32_t n = power->len < sizeof( spelling ) - 1 ? power->len : (uint32_t)sizeof( spelling ) - 1;
+                memcpy( spelling, digits, n );
+                spelling[n] = '\0';
+                return Units_failAt( error, i + 1, "the exponent after '^' has no 'e' part; write %.*s^%g (D206)",
+                                     (int)nameLength, name, strtod( spelling, NULL ) );
+            }
+            if ( !tryReadDecimal( digits, power->len, &exponent ) )
             {
                 return Units_failAt( error, i + 1, "the exponent after '^' must be a plain decimal of at most 9 digits (D126)" );
             }

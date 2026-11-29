@@ -482,6 +482,8 @@ static ErrorCase errorCases[] =
     { "/*/ x",                0, LEX_UNTERMINATED_COMMENT, 1, 1 },    // markers never overlap (D187)
     { "\"abc",                0, LEX_UNTERMINATED_STRING,  1, 1 },    // the end of the file (D187)
     { "\"a\tb\"",             0, LEX_CONTROL_BYTE,         1, 3 },    // a tab in a string (D188)
+    { "\"abc\r\n",            0, LEX_UNTERMINATED_STRING,  1, 1 },    // CRLF is a line end, as LF is (D207)
+    { "\"a\rb\"",             0, LEX_CONTROL_BYTE,         1, 3 },    // a \r not followed by \n (D188, D207)
     { "for'",                 0, LEX_STRAY_PRIME,          1, 4 },    // a keyword takes no prime (D189)
 
     // 1. control bytes, anywhere
@@ -500,7 +502,10 @@ static ErrorCase errorCases[] =
     { "\"\t\"",               0, LEX_CONTROL_BYTE,         1, 2 },
     { "\"a\rb\"",             0, LEX_CONTROL_BYTE,         1, 3 },
     { "x\t= \"a b\tc\"",      0, LEX_CONTROL_BYTE,         1, 9 },
-    { "\"a\r\n",              0, LEX_CONTROL_BYTE,         1, 3 },    // the first error wins (D187)
+    { "\"a\r\n",              0, LEX_UNTERMINATED_STRING,  1, 1 },    // \r\n ends the line (D207)
+    { "x = \"a\r\n\"b\";",    0, LEX_UNTERMINATED_STRING,  1, 5 },
+    { "\"a\r",                0, LEX_CONTROL_BYTE,         1, 3 },    // a \r at the end of the file is no line end
+    { "\"a\r\r\n",            0, LEX_CONTROL_BYTE,         1, 3 },    // only the \r right before \n belongs to it
     { "\"\t\\\"",             0, LEX_CONTROL_BYTE,         1, 2 },    // the tab comes before the backslash
 
     // 2. non-ASCII outside a comment or string

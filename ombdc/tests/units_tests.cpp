@@ -202,8 +202,10 @@ static UnitErrorCase unitErrorCases[] =
     { "kmin",      NOTHING_EXPECTED, 0, "unknown unit 'kmin'" },
     { "kkg",       NOTHING_EXPECTED, 0, "unknown unit 'kkg'" },        // one prefix only
     { "Kg",        NOTHING_EXPECTED, 0, "unknown unit 'Kg'" },         // case matters
-    { "m2^3",      NOTHING_EXPECTED, 0, "already has an exponent" },
-    { "m^1e2",     NOTHING_EXPECTED, 2, "plain decimal" },
+    { "m2^3",      NOTHING_EXPECTED, 0, "'m2' already has an exponent, so it can't take '^' as well (D206)" },
+    { "m^1e2",     NOTHING_EXPECTED, 2, "has no 'e' part; write m^100 (D206)" },
+    { "m^5e-1",    NOTHING_EXPECTED, 2, "has no 'e' part; write m^0.5 (D206)" },
+    { "N-m^2E-1",  NOTHING_EXPECTED, 4, "write m^0.2" },
     { "m^0.1234567891", NOTHING_EXPECTED, 2, "plain decimal" },
     { "km^400",    NOTHING_EXPECTED, 0, "too large or too small" },
 

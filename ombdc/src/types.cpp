@@ -17,12 +17,19 @@
 // at what's expected: a bare literal takes its dimension from it (D147), and a
 // bare `lb` is settled by it (D145).
 //
-// Not implemented yet, each with its own error: quaternion, orientation, frame
-// and spatial literals, the later segments of a path, indexing, guards and
-// discrete types, drivers and signal references, and dimensioned entries
-// inside brackets.
+// A path reads a placed point's or frame's ports, a joint DOF, or a point's or
+// vector's components (§4.8). A driver of a joint DOF is checked against the
+// level it drives (§3.7). A few rules need a value known at load, so a small
+// evaluator computes static values in SI: a singular `^M` (D204), an inverse
+// trig argument out of domain (D205) and a universal's collinear points (D209).
+//
+// Not implemented yet, each with its own error: spatial literals, the vector
+// diad, ports other than those of placed geometry and joint DOFs, indexing,
+// guards and discrete types, drivers of anything but a joint DOF, bare
+// references outside `simulation`, and dimensioned entries inside brackets.
 
 #include "types.h"
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -373,10 +380,281 @@ static void Checker_coerce( ValueInfo *v, ValueType wanted )
 }
 
 //////////////////////////////////////////////////////////////////////////////
+// Static values (D204, D205, D209)
+//////////////////////////////////////////////////////////////////////////////
+
+// A static value is one known at load: built from literals, constants and
+// `pi`, with no `time`, signal or port in it. These compute one in SI from
+// what tryInfer has already recorded, and return false for anything else,
+// which is then a run-time check instead. They only read the tree.
+
+static const double TYPES_PI = 3.14159265358979323846;
+
+static bool tryBinaryOpOf( const Checker *c, uint32_t unit, uint32_t node, BinaryOp *op );
+
+// The factor that takes a node's numbers to SI: its own, or 1 for none.
+static double Checker_factorOf( const Checker *c, uint32_t unit, uint32_t node )
+{
+    double factor = Checker_value( c, unit, node )->factor;
+    return factor != 0.0 ? factor : 1.0;
+}
+
+// The value node of the `=` statement that declares symbol `s`.
+static uint32_t Checker_valueNode( const Checker *c, const Symbol *s )
+{
+    uint32_t key   = Checker_child( c, s->unit, s->node );
+    uint32_t items = Checker_next( c, s->unit, key );
+    return Checker_child( c, s->unit, items );
+}
+
+// The user value a NAME node refers to, or NULL.
+static const Symbol *Checker_valueSymbol( const Checker *c, uint32_t unit, uint32_t node )
+{
+    const NodeInfo *info = Checker_info( c, unit, node );
+    if ( info->role != ROLE_REFERENCE || info->symbol == 0 ) return NULL;
+    const Symbol *s = &c->model->symbols[ info->symbol ];
+    return s->kind == SYM_VALUE ? s : NULL;
+}
+
+static bool Checker_staticScalar( const Checker *c, uint32_t unit, uint32_t node, double *value );
+
+// Every argument of a call, while there is room.
+static bool Checker_staticArguments( const Checker *c, uint32_t unit, uint32_t first, double *values, uint32_t room, uint32_t *count )
+{
+    *count = 0;
+    for ( uint32_t a = first ; a != 0 ; a = Checker_next( c, unit, a ) )
+    {
+        if ( *count == room || !Checker_staticScalar( c, unit, a, &values[ *count ] ) ) return false;
+        ( *count )++;
+    }
+    return true;
+}
+
+static bool Checker_staticCall( const Checker *c, uint32_t unit, uint32_t node, double *value )
+{
+    const FunctionRow *f = Checker_function( c, unit, node );
+    if ( f == NULL ) return false;
+
+    double   x[8];
+    uint32_t n = 0;
+    if ( !Checker_staticArguments( c, unit, Checker_next( c, unit, Checker_child( c, unit, node ) ), x, 8, &n ) || n == 0 ) return false;
+
+    const char *name = f->name;
+    if      ( strcmp( name, "sin" ) == 0 )   *value = sin( x[0] );
+    else if ( strcmp( name, "cos" ) == 0 )   *value = cos( x[0] );
+    else if ( strcmp( name, "tan" ) == 0 )   *value = tan( x[0] );
+    else if ( strcmp( name, "asin" ) == 0 )  *value = asin( x[0] );
+    else if ( strcmp( name, "acos" ) == 0 )  *value = acos( x[0] );
+    else if ( strcmp( name, "atan2" ) == 0 && n == 2 ) *value = atan2( x[0], x[1] );
+    else if ( strcmp( name, "sqrt" ) == 0 )  *value = sqrt( x[0] );
+    else if ( strcmp( name, "exp" ) == 0 )   *value = exp( x[0] );
+    else if ( strcmp( name, "log" ) == 0 )   *value = log( x[0] );
+    else if ( strcmp( name, "abs" ) == 0 )   *value = fabs( x[0] );
+    else if ( f->rule == FUNCTION_MIN_MAX )
+    {
+        bool isMin = strcmp( name, "min" ) == 0;
+        *value = x[0];
+        for ( uint32_t i = 1 ; i < n ; i++ ) *value = isMin ? fmin( *value, x[i] ) : fmax( *value, x[i] );
+    }
+    else return false;
+    return true;
+}
+
+// A static scalar's value in SI.
+static bool Checker_staticScalar( const Checker *c, uint32_t unit, uint32_t node, double *value )
+{
+    if ( Checker_value( c, unit, node )->type != TYPE_SCALAR ) return false;
+
+    switch ( Checker_kind( c, unit, node ) )
+    {
+    case NODE_NUMBER:
+    {
+        uint32_t    length;
+        const char *text = Checker_text( c, unit, Checker_node( c, unit, node )->token, &length );
+        char        spelling[64];
+        if ( length >= sizeof( spelling ) ) return false;
+        memcpy( spelling, text, length );
+        spelling[ length ] = '\0';
+        *value = strtod( spelling, NULL ) * Checker_factorOf( c, unit, node );
+        return true;
+    }
+
+    case NODE_QUANTITY:
+    {
+        double inner;
+        if ( !Checker_staticScalar( c, unit, Checker_child( c, unit, node ), &inner ) ) return false;
+        *value = inner * Checker_factorOf( c, unit, node );
+        return true;
+    }
+
+    case NODE_NAME:
+    {
+        const NodeInfo *info = Checker_info( c, unit, node );
+        if ( info->role != ROLE_REFERENCE || info->symbol == 0 ) return false;
+        const Symbol *s = &c->model->symbols[ info->symbol ];
+        if ( s->kind == SYM_BUILTIN_VALUE && s->length == 2 && memcmp( s->name, "pi", 2 ) == 0 )
+        {
+            *value = TYPES_PI;
+            return true;
+        }
+        if ( s->kind != SYM_VALUE ) return false;                // `time`, a body, an element: no static value
+        return Checker_staticScalar( c, s->unit, Checker_valueNode( c, s ), value );
+    }
+
+    case NODE_UNARY:
+    {
+        TokenKind op = Checker_operatorKind( c, unit, node );
+        if ( op != TOK_MINUS && op != TOK_PLUS ) return false;
+        if ( !Checker_staticScalar( c, unit, Checker_child( c, unit, node ), value ) ) return false;
+        if ( op == TOK_MINUS ) *value = -*value;
+        return true;
+    }
+
+    case NODE_BINARY:
+    {
+        uint32_t left  = Checker_child( c, unit, node );
+        uint32_t right = Checker_next( c, unit, left );
+        double   a;
+        double   b;
+        BinaryOp op;
+        if ( !tryBinaryOpOf( c, unit, node, &op ) ) return false;
+        if ( !Checker_staticScalar( c, unit, left, &a ) || !Checker_staticScalar( c, unit, right, &b ) ) return false;
+        switch ( op )
+        {
+        case OP_ADD:      *value = a + b; return true;
+        case OP_SUBTRACT: *value = a - b; return true;
+        case OP_MULTIPLY: *value = a * b; return true;
+        case OP_DIVIDE:   *value = a / b; return true;
+        case OP_MOD:      *value = a - b * floor( a / b ); return true;    // floored (D163)
+        default:          return false;
+        }
+    }
+
+    case NODE_CALL:
+        return Checker_staticCall( c, unit, node, value );
+
+    default:
+        return false;
+    }
+}
+
+// The three entries of a point literal, scaled to SI.
+static bool Checker_staticEntries( const Checker *c, uint32_t unit, uint32_t first, double scale, double *out, uint32_t count )
+{
+    uint32_t i = 0;
+    for ( uint32_t e = first ; e != 0 ; e = Checker_next( c, unit, e ) )
+    {
+        if ( i == count || !Checker_staticScalar( c, unit, e, &out[i] ) ) return false;
+        out[ i++ ] *= scale;
+    }
+    return i == count;
+}
+
+// A static point, in metres.
+static bool Checker_staticPoint( const Checker *c, uint32_t unit, uint32_t node, double p[3] )
+{
+    switch ( Checker_kind( c, unit, node ) )
+    {
+    case NODE_POINT:
+        return Checker_staticEntries( c, unit, Checker_child( c, unit, node ), Checker_factorOf( c, unit, node ), p, 3 );
+
+    case NODE_QUANTITY:
+    {
+        uint32_t inner = Checker_child( c, unit, node );
+        if ( Checker_kind( c, unit, inner ) != NODE_POINT ) return false;
+        return Checker_staticEntries( c, unit, Checker_child( c, unit, inner ), Checker_factorOf( c, unit, node ), p, 3 );
+    }
+
+    case NODE_NAME:
+    {
+        const Symbol *s = Checker_valueSymbol( c, unit, node );
+        if ( s == NULL ) return false;
+        return Checker_staticPoint( c, s->unit, Checker_valueNode( c, s ), p );
+    }
+
+    default:
+        return false;
+    }
+}
+
+// A static 3×3 matrix, row by row. Only whether it is singular is asked of
+// it, which no factor changes, so its numbers stay as written.
+static bool Checker_staticMatrix( const Checker *c, uint32_t unit, uint32_t node, double m[9] )
+{
+    switch ( Checker_kind( c, unit, node ) )
+    {
+    case NODE_CALL:
+    {
+        if ( !Checker_isDiag( c, unit, node ) ) return false;
+        double d[3];
+        if ( !Checker_staticEntries( c, unit, Checker_next( c, unit, Checker_child( c, unit, node ) ), 1.0, d, 3 ) ) return false;
+        for ( uint32_t i = 0 ; i < 9 ; i++ ) m[i] = 0.0;
+        m[0] = d[0];
+        m[4] = d[1];
+        m[8] = d[2];
+        return true;
+    }
+
+    case NODE_GRID:
+    {
+        uint32_t row = Checker_child( c, unit, node );
+        for ( uint32_t r = 0 ; r < 3 ; r++, row = Checker_next( c, unit, row ) )
+        {
+            if ( row == 0 || !Checker_staticEntries( c, unit, Checker_child( c, unit, row ), 1.0, &m[ 3 * r ], 3 ) ) return false;
+        }
+        return row == 0;
+    }
+
+    case NODE_QUANTITY:
+        return Checker_staticMatrix( c, unit, Checker_child( c, unit, node ), m );
+
+    case NODE_NAME:
+    {
+        const Symbol *s = Checker_valueSymbol( c, unit, node );
+        if ( s == NULL ) return false;
+        return Checker_staticMatrix( c, s->unit, Checker_valueNode( c, s ), m );
+    }
+
+    default:
+        return false;
+    }
+}
+
+// Singular, to within rounding: the determinant is negligible against the
+// product of the rows' lengths, its largest possible size (Hadamard).
+static bool Matrix_isSingular( const double m[9] )
+{
+    double det = m[0] * ( m[4] * m[8] - m[5] * m[7] )
+               - m[1] * ( m[3] * m[8] - m[5] * m[6] )
+               + m[2] * ( m[3] * m[7] - m[4] * m[6] );
+    double bound = 1.0;
+    for ( uint32_t r = 0 ; r < 3 ; r++ )
+    {
+        bound *= sqrt( m[3*r] * m[3*r] + m[3*r+1] * m[3*r+1] + m[3*r+2] * m[3*r+2] );
+    }
+    return fabs( det ) <= 1e-12 * bound;
+}
+
+// Do the three points lie on one line, to within rounding? Two that coincide do.
+static bool Points_areCollinear( const double c[3], const double a[3], const double b[3] )
+{
+    double u[3] = { a[0] - c[0], a[1] - c[1], a[2] - c[2] };
+    double w[3] = { b[0] - c[0], b[1] - c[1], b[2] - c[2] };
+    double x[3] = { u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0] };
+    double lu   = sqrt( u[0] * u[0] + u[1] * u[1] + u[2] * u[2] );
+    double lw   = sqrt( w[0] * w[0] + w[1] * w[1] + w[2] * w[2] );
+    double lx   = sqrt( x[0] * x[0] + x[1] * x[1] + x[2] * x[2] );
+    return lx <= 1e-12 * lu * lw;
+}
+
+//////////////////////////////////////////////////////////////////////////////
 // Literals
 //////////////////////////////////////////////////////////////////////////////
 
-static bool tryInfer( Checker *c, Site site, uint32_t node, const Dimension *expected );
+static bool      tryInfer( Checker *c, Site site, uint32_t node, const Dimension *expected );
+static bool      tryInferOrientation( Checker *c, Site site, uint32_t node, uint32_t unitAt );
+static bool      tryInferAccess( Checker *c, Site site, uint32_t node );
+static Dimension Checker_angle( void );
 
 // The entries inside brackets are scalars of no dimension of their own: the
 // bracket's single unit covers them all (D63, D129).
@@ -521,12 +799,30 @@ static bool tryInferQuantity( Checker *c, Site site, uint32_t node, const Dimens
     const Unit *u        = &c->model->units[ site.unit ];
     const Node *run      = &u->ast.nodes[ unitNode ];
 
+    // A unit after `|>` covers the three Euler angles (§2.9), so it is an angle.
+    bool      isOrientation = kind == NODE_ORIENTATION;
+    Dimension angle         = Checker_angle();
+
     Measure   measure;
     UnitError unitError;
     if ( !tryReadUnitRun( u->tokens.data, run->firstToken, run->lastToken, u->source.text,
-                          isPoint ? &length : expected, &measure, &unitError ) )
+                          isPoint ? &length : isOrientation ? &angle : expected, &measure, &unitError ) )
     {
         return Checker_failAt( c, site.unit, unitError.token, "%s", unitError.message );
+    }
+
+    if ( isOrientation )
+    {
+        if ( !Dimension_equal( &measure.dimension, &angle ) )
+        {
+            char text[ DIMENSION_TEXT_SIZE ];
+            Dimension_format( &measure.dimension, text, sizeof( text ) );
+            return Checker_failAt( c, site.unit, run->firstToken, "a unit after '|>' is an angle's, and this has dimension %s (§2.9)", text );
+        }
+        if ( !tryInferOrientation( c, site, inner, run->firstToken ) ) return false;
+        Checker_setValue( c, site.unit, node, TYPE_ORIENTATION, Dimension_none() );
+        Checker_value( c, site.unit, node )->factor = measure.factor;
+        return true;
     }
 
     if ( kind == NODE_CALL && !Checker_isDiag( c, site.unit, inner ) )
@@ -556,6 +852,156 @@ static bool tryInferQuantity( Checker *c, Site site, uint32_t node, const Dimens
     *v           = *Checker_value( c, site.unit, inner );
     v->dimension = measure.dimension;
     v->factor    = measure.factor;
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Orientations and frames (§2.9)
+//////////////////////////////////////////////////////////////////////////////
+
+static Dimension Checker_angle( void )
+{
+    return Dimension_make( 0, 0, 0, 1 );
+}
+
+// Check a value already inferred against a type and, if given, a dimension.
+// `what` names its place, for the message: "a frame's first entry".
+static bool tryRequireShape( Checker *c, Site site, uint32_t node, const char *what, ValueType type, const Dimension *dimension )
+{
+    ValueInfo *v  = Checker_value( c, site.unit, node );
+    uint32_t   at = Checker_at( c, site.unit, node );
+    Checker_coerce( v, type );
+    if ( v->type != type )
+    {
+        char got[64];
+        ValueInfo_formatType( v, got, sizeof( got ) );
+        return Checker_failAt( c, site.unit, at, "%s is a %s, and this is a %s (§2.9)", what, ValueType_name( type ), got );
+    }
+    if ( dimension != NULL && !Dimension_equal( &v->dimension, dimension ) )
+    {
+        char want[ DIMENSION_TEXT_SIZE ];
+        char got[ DIMENSION_TEXT_SIZE ];
+        Dimension_format( dimension, want, sizeof( want ) );
+        Dimension_format( &v->dimension, got, sizeof( got ) );
+        return Checker_failAt( c, site.unit, at, "%s has dimension %s, and this has dimension %s (§2.9)", what, want, got );
+    }
+    return true;
+}
+
+// `<w>` or `<w; x y z>`: dimensionless entries, normalized on construction (D38).
+static bool tryInferQuaternion( Checker *c, Site site, uint32_t node )
+{
+    uint32_t count = 0;
+    if ( !tryCheckEntries( c, site, Checker_child( c, site.unit, node ), "a quaternion", &count ) ) return false;
+    Checker_setValue( c, site.unit, node, TYPE_ORIENTATION, Dimension_none() );
+    return true;
+}
+
+// A point triad's tag is `O`, then the axis the second point lies on, then
+// the axis the third point turns toward, as in "OZX" (§2.9).
+static bool tryCheckTriadTag( Checker *c, Site site, uint32_t tag )
+{
+    uint32_t    length;
+    uint32_t    token = Checker_node( c, site.unit, tag )->token;
+    const char *text  = Checker_text( c, site.unit, token, &length );
+    bool good = length == 5 && text[1] == 'O'
+             && ( text[2] == 'X' || text[2] == 'Y' || text[2] == 'Z' )
+             && ( text[3] == 'X' || text[3] == 'Y' || text[3] == 'Z' )
+             && text[2] != text[3];
+    if ( good ) return true;
+    return Checker_failAt( c, site.unit, token, "a point triad's tag is 'O' and two different axes, as in \"OZX\" (§2.9)" );
+}
+
+// `<| … |>`, in exactly one of the forms of §2.9. `unitAt` is the token of a
+// unit written after `|>`, or 0: only Euler angles take one, and it covers
+// all three, which then carry none of their own.
+static bool tryInferOrientation( Checker *c, Site site, uint32_t node, uint32_t unitAt )
+{
+    uint32_t  first = Checker_child( c, site.unit, node );
+    uint32_t  count = 0;
+    uint32_t  last  = 0;
+    Dimension angle = Checker_angle();
+    for ( uint32_t e = first ; e != 0 ; e = Checker_next( c, site.unit, e ) )
+    {
+        count++;
+        last = e;
+    }
+
+    // Euler angles: three labelled entries (D140). The parser has checked the labels.
+    if ( Checker_kind( c, site.unit, first ) == NODE_PROPERTY )
+    {
+        for ( uint32_t e = first ; e != 0 ; e = Checker_next( c, site.unit, e ) )
+        {
+            uint32_t value = Checker_next( c, site.unit, Checker_child( c, site.unit, e ) );
+            if ( unitAt != 0 )
+            {
+                if ( !tryInfer( c, site, value, NULL ) ) return false;
+                Dimension none = Dimension_none();
+                if ( !tryRequireShape( c, site, value, "an Euler angle under the unit after '|>'", TYPE_SCALAR, &none ) ) return false;
+            }
+            else
+            {
+                if ( !tryInfer( c, site, value, &angle ) ) return false;
+                if ( !tryRequireShape( c, site, value, "an Euler angle", TYPE_SCALAR, &angle ) ) return false;
+            }
+        }
+        Checker_setValue( c, site.unit, node, TYPE_ORIENTATION, Dimension_none() );
+        return true;
+    }
+    // The parser allows a unit after `|>` on Euler angles only (§2.9).
+
+    if ( count == 1 && Checker_kind( c, site.unit, first ) == NODE_QUATERNION )
+    {
+        if ( !tryInferQuaternion( c, site, first ) ) return false;
+    }
+    else if ( count == 1 && Checker_kind( c, site.unit, first ) == NODE_GRID )
+    {
+        Dimension none = Dimension_none();
+        if ( !tryInfer( c, site, first, &none ) ) return false;
+        if ( !tryRequireShape( c, site, first, "an orientation's matrix", TYPE_MATRIX, &none ) ) return false;
+    }
+    else if ( count == 3 && Checker_kind( c, site.unit, last ) == NODE_STRING )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, node ),
+                               "not implemented yet: a vector diad, whose construction is not settled (§2.9, Appendix B)" );
+    }
+    else if ( count == 2 )                                       // an axis and an angle
+    {
+        uint32_t axis = Checker_next( c, site.unit, first );
+        if ( !tryInfer( c, site, first, &angle ) ) return false;
+        if ( !tryRequireShape( c, site, first, "an axis-angle's first entry", TYPE_SCALAR, &angle ) ) return false;
+        if ( !tryInfer( c, site, axis, NULL ) ) return false;
+        if ( !tryRequireShape( c, site, axis, "an axis-angle's axis", TYPE_VECTOR, NULL ) ) return false;
+    }
+    else if ( count == 4 && Checker_kind( c, site.unit, last ) == NODE_STRING )   // a point triad
+    {
+        for ( uint32_t e = first ; e != last ; e = Checker_next( c, site.unit, e ) )
+        {
+            if ( !tryInfer( c, site, e, NULL ) ) return false;
+            if ( !tryRequireShape( c, site, e, "a point triad's entry", TYPE_POINT, NULL ) ) return false;
+        }
+        if ( !tryCheckTriadTag( c, site, last ) ) return false;
+    }
+    else
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, node ), "an orientation is a matrix, a quaternion, an angle and "
+                               "an axis, Euler angles, a point triad or a vector diad (§2.9)" );
+    }
+
+    Checker_setValue( c, site.unit, node, TYPE_ORIENTATION, Dimension_none() );
+    return true;
+}
+
+// `<[ p, o ]>`: a point and an orientation (D149, D193).
+static bool tryInferFrame( Checker *c, Site site, uint32_t node )
+{
+    uint32_t point       = Checker_child( c, site.unit, node );
+    uint32_t orientation = Checker_next( c, site.unit, point );
+    if ( !tryInfer( c, site, point, NULL ) ) return false;
+    if ( !tryRequireShape( c, site, point, "a frame's first entry", TYPE_POINT, NULL ) ) return false;
+    if ( !tryInfer( c, site, orientation, NULL ) ) return false;
+    if ( !tryRequireShape( c, site, orientation, "a frame's second entry", TYPE_ORIENTATION, NULL ) ) return false;
+    Checker_setValue( c, site.unit, node, TYPE_FRAME, Dimension_none() );
     return true;
 }
 
@@ -618,10 +1064,213 @@ static bool tryInferName( Checker *c, Site site, uint32_t node )
         return true;
     }
 
+    case SYM_BODY:
+        return Checker_failAt( c, site.unit, at, "a body is never read directly; read a port of its placed geometry, "
+                                                 "as in %.*s.cg.pos (§4.8, D94)", (int)symbol->length, symbol->name );
+
     default:
         break;
     }
     return Checker_failAt( c, site.unit, at, "not implemented yet: '%.*s' used as a value", (int)symbol->length, symbol->name );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Paths: ports and components (§4.8)
+//////////////////////////////////////////////////////////////////////////////
+
+// What the part of a path read so far is.
+enum PathState
+{
+    PATH_VALUE,                  // a value; `.x`, `.y` and `.z` read a point's or vector's components
+    PATH_PLACED_POINT,           // a point fixed to a body, read through its ports (D94)
+    PATH_PLACED_FRAME,           // a frame fixed to a body: the point ports, plus .att and .angvel
+};
+
+// The most segments a path may have after its first name.
+#define TYPES_MAX_PATH 8
+
+static bool Checker_isWord( const Checker *c, uint32_t unit, uint32_t name, const char *word )
+{
+    return Checker_tokenIs( c, unit, Checker_node( c, unit, name )->token, word );
+}
+
+// The symbol with this name in this one scope, of any kind, or 0.
+static uint32_t Checker_findInScope( const Checker *c, uint32_t scope, const char *name, uint32_t length )
+{
+    for ( uint32_t s = c->model->scopes[ scope ].firstSymbol ; s != 0 ; s = c->model->symbols[ s ].next )
+    {
+        const Symbol *symbol = &c->model->symbols[ s ];
+        if ( symbol->length == length && memcmp( symbol->name, name, length ) == 0 ) return s;
+    }
+    return 0;
+}
+
+// A point or frame named in a body is placed on it (§3.6, D94).
+static PathState Checker_placedState( const Symbol *s, const ValueInfo *v, const Model *m )
+{
+    if ( m->scopes[ s->scope ].kind != SCOPE_BODY ) return PATH_VALUE;
+    if ( v->type == TYPE_POINT ) return PATH_PLACED_POINT;
+    if ( v->type == TYPE_FRAME ) return PATH_PLACED_FRAME;
+    return PATH_VALUE;
+}
+
+// `joint.dof.level`, read as a measurement: .pos, .vel or .acc (§4.8).
+static bool tryInferDofPath( Checker *c, Site site, uint32_t node, const Symbol *joint, const uint32_t *names, uint32_t count )
+{
+    uint32_t    length;
+    const char *dofName = Checker_text( c, site.unit, Checker_node( c, site.unit, names[0] )->token, &length );
+    const DofInfo *dof  = ElementInfo_findDof( joint->type, dofName, length );
+    if ( dof == NULL )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[0] ), "'%.*s' is a %s, which has no addressable DOF '%.*s' (§4.3)",
+                               (int)joint->length, joint->name, joint->type->name, (int)length, dofName );
+    }
+    if ( count < 2 )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, node ), "a DOF is read through .pos, .vel or .acc (§4.8)" );
+    }
+
+    int       power = 0;
+    uint32_t  level = names[1];
+    if      ( Checker_isWord( c, site.unit, level, "pos" ) ) power = 0;
+    else if ( Checker_isWord( c, site.unit, level, "vel" ) ) power = -1;
+    else if ( Checker_isWord( c, site.unit, level, "acc" ) ) power = -2;
+    else
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, level ), "a DOF is read through .pos, .vel or .acc; "
+                               ".force and .torque are driver levels (§3.7, §4.8)" );
+    }
+    if ( count > 2 )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[2] ), "a DOF's level is a scalar, which has no members (§4.8)" );
+    }
+
+    Dimension dimension = dof->rotational ? Dimension_make( 0, 0, power, 1 ) : Dimension_make( 1, 0, power, 0 );
+    Checker_setValue( c, site.unit, node, TYPE_SCALAR, dimension );
+    return true;
+}
+
+// `a.b.c`: the ports of a placed point or frame, a joint DOF's levels, and
+// the components of a point or vector (§4.8). Bodies are never read
+// directly, but `body.cg` and a body's own points and frames are placed.
+static bool tryInferAccess( Checker *c, Site site, uint32_t node )
+{
+    uint32_t names[ TYPES_MAX_PATH ];
+    uint32_t count = 0;
+    uint32_t base  = node;
+    while ( Checker_kind( c, site.unit, base ) == NODE_ACCESS )
+    {
+        if ( count == TYPES_MAX_PATH ) return Checker_failAt( c, site.unit, Checker_at( c, site.unit, node ), "not implemented yet: a path this long" );
+        names[ count++ ] = Checker_next( c, site.unit, Checker_child( c, site.unit, base ) );
+        base = Checker_child( c, site.unit, base );
+    }
+    for ( uint32_t i = 0 ; i < count / 2 ; i++ )                // into reading order
+    {
+        uint32_t t = names[i];
+        names[i] = names[ count - 1 - i ];
+        names[ count - 1 - i ] = t;
+    }
+
+    const Model *m     = c->model;
+    PathState    state = PATH_VALUE;
+    ValueInfo    value = {};
+    uint32_t     next  = 0;                                      // the first segment not yet read
+
+    const NodeInfo *info = Checker_info( c, site.unit, base );
+    const Symbol   *s    = Checker_kind( c, site.unit, base ) == NODE_NAME && info->role == ROLE_REFERENCE
+                         ? &m->symbols[ info->symbol ] : NULL;
+    if ( s != NULL && s->kind == SYM_BODY )
+    {
+        uint32_t    length;
+        const char *part = Checker_text( c, site.unit, Checker_node( c, site.unit, names[0] )->token, &length );
+        next = 1;
+        if ( length == 2 && memcmp( part, "cg", 2 ) == 0 )
+        {
+            state = PATH_PLACED_POINT;                           // a body's built-in placed point (§3.6)
+        }
+        else
+        {
+            uint32_t found = Checker_findInScope( c, s->ownScope, part, length );
+            if ( found == 0 || m->symbols[ found ].kind != SYM_VALUE )
+            {
+                return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[0] ), "the body '%.*s' has no placed point or frame '%.*s' "
+                                       "(§3.6, §4.8)", (int)s->length, s->name, (int)length, part );
+            }
+            const Symbol *placed = &m->symbols[ found ];
+            if ( !tryCheckValueSymbol( c, found, site.unit, Checker_at( c, site.unit, names[0] ) ) ) return false;
+            state = Checker_placedState( placed, Checker_value( c, placed->unit, placed->node ), m );
+            if ( state == PATH_VALUE )
+            {
+                return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[0] ), "'%.*s' is not a point or frame, so it has no ports (§4.8)",
+                                       (int)length, part );
+            }
+        }
+    }
+    else if ( s != NULL && s->kind == SYM_INSTANCE && s->type != NULL && s->type->endpointCount > 0 )
+    {
+        return tryInferDofPath( c, site, node, s, names, count );
+    }
+    else if ( s != NULL && s->kind == SYM_VALUE )
+    {
+        if ( !tryCheckValueSymbol( c, info->symbol, site.unit, Checker_at( c, site.unit, base ) ) ) return false;
+        value = *Checker_value( c, s->unit, s->node );
+        state = Checker_placedState( s, &value, m );
+    }
+    else if ( s != NULL && s->kind != SYM_BUILTIN_VALUE )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, base ), "not implemented yet: the ports of '%.*s'", (int)s->length, s->name );
+    }
+    else
+    {
+        if ( !tryInfer( c, site, base, NULL ) ) return false;
+        value = *Checker_value( c, site.unit, base );
+    }
+
+    for ( ; next < count ; next++ )
+    {
+        uint32_t name = names[ next ];
+        uint32_t at   = Checker_at( c, site.unit, name );
+        if ( state != PATH_VALUE )
+        {
+            bool frame = state == PATH_PLACED_FRAME;
+            value = ValueInfo();
+            if      ( Checker_isWord( c, site.unit, name, "pos" ) )             { value.type = TYPE_POINT;  value.dimension = Dimension_make( 1, 0,  0, 0 ); }
+            else if ( Checker_isWord( c, site.unit, name, "vel" ) )             { value.type = TYPE_VECTOR; value.dimension = Dimension_make( 1, 0, -1, 0 ); }
+            else if ( Checker_isWord( c, site.unit, name, "acc" ) )             { value.type = TYPE_VECTOR; value.dimension = Dimension_make( 1, 0, -2, 0 ); }
+            else if ( frame && Checker_isWord( c, site.unit, name, "att" ) )    { value.type = TYPE_ORIENTATION; value.dimension = Dimension_none(); }
+            else if ( frame && Checker_isWord( c, site.unit, name, "angvel" ) ) { value.type = TYPE_VECTOR; value.dimension = Dimension_make( 0, 0, -1, 1 ); }
+            else
+            {
+                return Checker_failAt( c, site.unit, at, "a placed point has the ports .pos, .vel and .acc, and a placed frame "
+                                                         "also .att and .angvel (§4.8)" );
+            }
+            state = PATH_VALUE;
+            continue;
+        }
+
+        Checker_coerce( &value, TYPE_VECTOR );
+        bool component = Checker_isWord( c, site.unit, name, "x" ) || Checker_isWord( c, site.unit, name, "y" )
+                      || Checker_isWord( c, site.unit, name, "z" );
+        if ( !component || ( value.type != TYPE_POINT && value.type != TYPE_VECTOR ) )
+        {
+            char type[64];
+            ValueInfo_formatType( &value, type, sizeof( type ) );
+            return Checker_failAt( c, site.unit, at, "this is a %s; only a point or a vector has members, .x, .y and .z (§4.8)", type );
+        }
+        Dimension dimension = value.dimension;
+        value = ValueInfo();
+        value.type      = TYPE_SCALAR;
+        value.dimension = dimension;
+    }
+
+    if ( state != PATH_VALUE )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, node ), "a placed %s is read through its ports, as in .pos (§4.8)",
+                               state == PATH_PLACED_FRAME ? "frame" : "point" );
+    }
+    Checker_setValue( c, site.unit, node, value.type, value.dimension );
+    Checker_value( c, site.unit, node )->rows = value.rows;
+    return true;
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -789,6 +1438,13 @@ static bool tryInferUnary( Checker *c, Site site, uint32_t node, const Dimension
     {
         Dimension none = Dimension_none();
         dimension = Dimension_divide( &none, &v->dimension );
+
+        // A static singular matrix has no inverse (D204).
+        double m[9];
+        if ( result == TYPE_MATRIX && Checker_staticMatrix( c, site.unit, operand, m ) && Matrix_isSingular( m ) )
+        {
+            return Checker_failAt( c, site.unit, token, "this matrix is singular, so '^' has no inverse to take (§3.4, D204)" );
+        }
     }
     Checker_setValue( c, site.unit, node, result, dimension );
     return true;
@@ -891,16 +1547,35 @@ static bool tryInferCall( Checker *c, Site site, uint32_t node, const Dimension 
         return true;
 
     case FUNCTION_INVERSE_TRIG:
+    {
         if ( !tryInfer( c, site, first, &none ) ) return false;
         if ( !tryRequireValue( c, site, first, f->name, TYPE_SCALAR, &none ) ) return false;
+
+        // A static argument must lie in [-1, 1] (D205).
+        double x;
+        if ( Checker_staticScalar( c, site.unit, first, &x ) && ( x < -1.0 || x > 1.0 ) )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, first ), "'%s' takes a value in [-1, 1], and this is %g (§4.1, D205)",
+                                   f->name, x );
+        }
         Checker_setValue( c, site.unit, node, TYPE_SCALAR, angle );
         return true;
+    }
 
     case FUNCTION_ATAN2:
     {
         if ( !tryInferTogether( c, site, first, NULL ) ) return false;
         Dimension shared = Checker_value( c, site.unit, first )->dimension;
         if ( !tryRequireAll( c, site, first, f->name, TYPE_SCALAR, &shared ) ) return false;
+
+        // `atan2(0, 0)` has no angle (D205).
+        double y;
+        double x;
+        uint32_t second = Checker_next( c, site.unit, first );
+        if ( Checker_staticScalar( c, site.unit, first, &y ) && Checker_staticScalar( c, site.unit, second, &x ) && y == 0.0 && x == 0.0 )
+        {
+            return Checker_failAt( c, site.unit, at, "'atan2' of (0, 0) has no angle (§4.1, D205)" );
+        }
         Checker_setValue( c, site.unit, node, TYPE_SCALAR, angle );
         return true;
     }
@@ -966,6 +1641,18 @@ static bool tryInfer( Checker *c, Site site, uint32_t node, const Dimension *exp
         if ( Checker_isDiag( c, site.unit, node ) ) return tryInferBareLiteral( c, site, node, expected );
         return tryInferCall( c, site, node, expected );
 
+    case NODE_QUATERNION:
+        return tryInferQuaternion( c, site, node );
+
+    case NODE_ORIENTATION:
+        return tryInferOrientation( c, site, node, 0 );
+
+    case NODE_FRAME:
+        return tryInferFrame( c, site, node );
+
+    case NODE_ACCESS:
+        return tryInferAccess( c, site, node );
+
     default:
         return Checker_failAt( c, site.unit, Checker_at( c, site.unit, node ), "not implemented yet: the type of a %s", NodeKind_name( kind ) );
     }
@@ -1030,6 +1717,119 @@ static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement
     return tryCheckProperty( c, site, Checker_child( c, site.unit, items ), Checker_info( c, site.unit, statement )->property );
 }
 
+// `j.dof.level <- source;` (§3.7, D20). The level sets the source's dimension:
+// a position, a speed or an acceleration of the DOF's own kind, a torque on a
+// rotational DOF, or a force on a translational one.
+static bool tryCheckDriver( Checker *c, Site site, uint32_t statement )
+{
+    uint32_t target = Checker_child( c, site.unit, statement );
+    uint32_t source = Checker_next( c, site.unit, target );
+    uint32_t at     = Checker_at( c, site.unit, statement );
+
+    uint32_t level = 0;
+    uint32_t dof   = 0;
+    uint32_t joint = 0;
+    if ( Checker_kind( c, site.unit, target ) == NODE_ACCESS )
+    {
+        uint32_t inner = Checker_child( c, site.unit, target );
+        level = Checker_next( c, site.unit, inner );
+        if ( Checker_kind( c, site.unit, inner ) == NODE_ACCESS )
+        {
+            joint = Checker_child( c, site.unit, inner );
+            dof   = Checker_next( c, site.unit, joint );
+        }
+    }
+    const Symbol *j = NULL;
+    if ( joint != 0 && Checker_kind( c, site.unit, joint ) == NODE_NAME && Checker_info( c, site.unit, joint )->role == ROLE_REFERENCE )
+    {
+        j = &c->model->symbols[ Checker_info( c, site.unit, joint )->symbol ];
+    }
+    if ( j == NULL || j->kind != SYM_INSTANCE || j->type == NULL || j->type->endpointCount == 0 )
+    {
+        return Checker_failAt( c, site.unit, at, "not implemented yet: a driver of anything but a joint DOF, 'joint.dof.level'" );
+    }
+
+    uint32_t       length;
+    const char    *dofName = Checker_text( c, site.unit, Checker_node( c, site.unit, dof )->token, &length );
+    const DofInfo *d       = ElementInfo_findDof( j->type, dofName, length );
+    if ( d == NULL )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, dof ), "'%.*s' is a %s, which has no addressable DOF '%.*s' (§4.3)",
+                               (int)j->length, j->name, j->type->name, (int)length, dofName );
+    }
+
+    int  lengthPower = d->rotational ? 0 : 1;
+    int  anglePower  = d->rotational ? 1 : 0;
+    Dimension wanted = Dimension_none();
+    if      ( Checker_isWord( c, site.unit, level, "pos" ) ) wanted = Dimension_make( lengthPower, 0,  0, anglePower );
+    else if ( Checker_isWord( c, site.unit, level, "vel" ) ) wanted = Dimension_make( lengthPower, 0, -1, anglePower );
+    else if ( Checker_isWord( c, site.unit, level, "acc" ) ) wanted = Dimension_make( lengthPower, 0, -2, anglePower );
+    else if ( d->rotational && Checker_isWord( c, site.unit, level, "torque" ) ) wanted = Dimension_make( 2, 1, -2, 0 );
+    else if ( !d->rotational && Checker_isWord( c, site.unit, level, "force" ) ) wanted = Dimension_make( 1, 1, -2, 0 );
+    else
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, level ), "a %s DOF is driven at .pos, .vel, .acc or .%s (§4.3)",
+                               d->rotational ? "rotational" : "translational", d->rotational ? "torque" : "force" );
+    }
+
+    if ( !tryInfer( c, site, source, &wanted ) ) return false;
+    const ValueInfo *v = Checker_value( c, site.unit, source );
+    if ( v->type != TYPE_SCALAR )
+    {
+        char type[64];
+        ValueInfo_formatType( v, type, sizeof( type ) );
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, source ), "a driver's source is a scalar, and this is a %s (§3.7)", type );
+    }
+    if ( !Dimension_equal( &v->dimension, &wanted ) )
+    {
+        char want[ DIMENSION_TEXT_SIZE ];
+        char got[ DIMENSION_TEXT_SIZE ];
+        Dimension_format( &wanted, want, sizeof( want ) );
+        Dimension_format( &v->dimension, got, sizeof( got ) );
+        uint32_t    levelLength;
+        const char *levelName = Checker_text( c, site.unit, Checker_node( c, site.unit, level )->token, &levelLength );
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, source ), "'%.*s.%.*s.%.*s' takes dimension %s, and this has dimension %s (§3.7)",
+                               (int)j->length, j->name, (int)length, dofName, (int)levelLength, levelName, want, got );
+    }
+    return true;
+}
+
+// A universal's three positional points, c, a and b (D209): each a point,
+// and, when static, not on one line.
+static bool tryCheckPositionalPoints( Checker *c, Site site, uint32_t first, const ElementInfo *type )
+{
+    uint32_t points[3] = { 0, 0, 0 };
+    uint32_t count = 0;
+    for ( uint32_t item = first ; item != 0 ; item = Checker_next( c, site.unit, item ) )
+    {
+        if ( Checker_kind( c, site.unit, item ) == NODE_PROPERTY ) continue;
+        if ( !tryInfer( c, site, item, NULL ) ) return false;
+        const ValueInfo *v = Checker_value( c, site.unit, item );
+        if ( v->type != TYPE_POINT )
+        {
+            char got[64];
+            ValueInfo_formatType( v, got, sizeof( got ) );
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, item ), "a %s's positional items are points, and this is a %s (§4.3)",
+                                   type->name, got );
+        }
+        if ( count < 3 ) points[ count ] = item;
+        count++;
+    }
+    if ( count != 3 ) return true;
+
+    double p[3][3];
+    for ( uint32_t i = 0 ; i < 3 ; i++ )
+    {
+        if ( !Checker_staticPoint( c, site.unit, points[i], p[i] ) ) return true;   // a run-time matter
+    }
+    if ( Points_areCollinear( p[0], p[1], p[2] ) )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, points[0] ), "a %s's points c, a and b must not lie on one line; "
+                               "a joint whose shafts are straight at assembly uses 'frame:' (§4.3, D209)", type->name );
+    }
+    return true;
+}
+
 // What follows an element's head, in either shape (D152).
 static bool tryCheckElementValue( Checker *c, Site site, uint32_t value )
 {
@@ -1047,9 +1847,17 @@ static bool tryCheckElementValue( Checker *c, Site site, uint32_t value )
 
     for ( uint32_t item = rest ; item != 0 ; item = Checker_next( c, site.unit, item ) )
     {
+        if ( Checker_kind( c, site.unit, item ) != NODE_PROPERTY ) continue;   // a positional point, below
         uint32_t key       = Checker_child( c, site.unit, item );
         uint32_t itemValue = Checker_next( c, site.unit, key );
         if ( !tryCheckProperty( c, site, itemValue, Checker_info( c, site.unit, item )->property ) ) return false;
+    }
+
+    const NodeInfo *headInfo = Checker_info( c, site.unit, head );
+    const Symbol   *type     = headInfo->symbol != 0 ? &c->model->symbols[ headInfo->symbol ] : NULL;
+    if ( type != NULL && type->type != NULL && type->type->positionalPoints > 0 )
+    {
+        return tryCheckPositionalPoints( c, site, rest, type->type );
     }
     return true;
 }
@@ -1114,9 +1922,11 @@ static bool tryCheckStatement( Checker *c, uint32_t unit, uint32_t statement, ui
         return tryCheckElementValue( c, site, value );
 
     case NODE_DRIVE:
-        return Checker_failAt( c, unit, Checker_at( c, unit, statement ), "not implemented yet: the type of a driver" );
+        return tryCheckDriver( c, site, statement );
 
     case NODE_REFERENCE:
+        // A path to record in `simulation`'s `outputs` (D82): any value will do.
+        if ( c->model->scopes[ scope ].kind == SCOPE_SIMULATION ) return tryInfer( c, site, first, NULL );
         return Checker_failAt( c, unit, Checker_at( c, unit, statement ), "not implemented yet: the type of a bare reference" );
 
     default:

@@ -37,11 +37,26 @@ static const PropertyInfo catalogBodyProperties[] =      // §4.2
     { "inertia", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_MATRIX, DIM_INERTIA },
 };
 
-static const PropertyInfo catalogRevoluteProperties[] =  // §4.3: every joint property is placement
+// §4.3: every joint property is placement, and every listed one is required.
+static const PropertyInfo catalogRevoluteProperties[] =  // also prismatic and spline
 {
     { "at",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH },
     { "axis", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY    },
 };
+
+static const PropertyInfo catalogSphericalProperties[] =
+{
+    { "at",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH },
+};
+
+// `frame:`, or in its place three positional points c, a, b (D208, D209).
+static const PropertyInfo catalogUniversalProperties[] =
+{
+    { "frame", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_FRAME, DIM_NONE },
+};
+
+static const DofInfo catalogRevoluteDofs[]  = { { "angle", true  } };
+static const DofInfo catalogPrismaticDofs[] = { { "disp",  false } };
 
 static const PropertyInfo catalogTsdaProperties[] =      // §4.4
 {
@@ -58,9 +73,12 @@ static_assert( CATALOG_COUNT( catalogBodyProperties )     <= CATALOG_MAX_PROPERT
 static_assert( CATALOG_COUNT( catalogSimulationProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogOutputsProperties )  <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogRevoluteProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogSphericalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogUniversalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTsdaProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 
-#define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }
+#define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL
+#define CATALOG_BODY_TO_BODY    2, { ENDPOINT_BODY, ENDPOINT_BODY }
 
 extern const ElementInfo Catalog_topLevel = { "the top level", catalogTopLevelProperties, CATALOG_COUNT( catalogTopLevelProperties ), CATALOG_NOT_A_CONNECTOR };
 extern const ElementInfo Catalog_system   = { "a system",      catalogSystemProperties,   CATALOG_COUNT( catalogSystemProperties ),   CATALOG_NOT_A_CONNECTOR };
@@ -69,14 +87,24 @@ extern const ElementInfo Catalog_simulation = { "the simulation", catalogSimulat
 extern const ElementInfo Catalog_outputs  = { "outputs",       catalogOutputsProperties,  CATALOG_COUNT( catalogOutputsProperties ),  CATALOG_NOT_A_CONNECTOR };
 
 // `lock` has no properties, so it can also be written directly in a slot (§4.3, D170).
-static const ElementInfo catalogLock     = { "lock",     NULL,                      0,                                          2, { ENDPOINT_BODY, ENDPOINT_BODY } };
-static const ElementInfo catalogRevolute = { "revolute", catalogRevoluteProperties, CATALOG_COUNT( catalogRevoluteProperties ), 2, { ENDPOINT_BODY, ENDPOINT_BODY } };
-static const ElementInfo catalogTsda     = { "TSDA",     catalogTsdaProperties,     CATALOG_COUNT( catalogTsdaProperties ),     2, { ENDPOINT_BODY, ENDPOINT_BODY } };
+// `spline` aliases `prismatic` (D48). No DOF of `spherical` or `universal` is
+// addressable (Appendix B).
+static const ElementInfo catalogLock      = { "lock",      NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
+static const ElementInfo catalogRevolute  = { "revolute",  catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogRevoluteDofs,  1, 0, NULL };
+static const ElementInfo catalogPrismatic = { "prismatic", catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL };
+static const ElementInfo catalogSpline    = { "spline",    catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL };
+static const ElementInfo catalogSpherical = { "spherical", catalogSphericalProperties, CATALOG_COUNT( catalogSphericalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
+static const ElementInfo catalogUniversal = { "universal", catalogUniversalProperties, CATALOG_COUNT( catalogUniversalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 3, "frame" };
+static const ElementInfo catalogTsda      = { "TSDA",      catalogTsdaProperties,      CATALOG_COUNT( catalogTsdaProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
 
 extern const ElementInfo *const Catalog_types[] =
 {
     &catalogLock,
     &catalogRevolute,
+    &catalogPrismatic,
+    &catalogSpline,
+    &catalogSpherical,
+    &catalogUniversal,
     &catalogTsda,
 };
 extern const uint32_t Catalog_typeCount = CATALOG_COUNT( Catalog_types );
@@ -128,6 +156,15 @@ const PropertyInfo *ElementInfo_findProperty( const ElementInfo *element, const 
     for ( uint32_t i = 0 ; i < element->propertyCount ; i++ )
     {
         if ( catalogIsName( element->properties[i].name, name, length ) ) return &element->properties[i];
+    }
+    return NULL;
+}
+
+const DofInfo *ElementInfo_findDof( const ElementInfo *element, const char *name, uint32_t length )
+{
+    for ( uint32_t i = 0 ; i < element->dofCount ; i++ )
+    {
+        if ( catalogIsName( element->dofs[i].name, name, length ) ) return &element->dofs[i];
     }
     return NULL;
 }
