@@ -302,7 +302,7 @@ static TypeCase typeCases[] =
 
     // orientations, in each form, and frames (§2.9)
     { "system s { units: m;\nq = <1>;\n}",                                   "q=orientation 1" },
-    { "system s { units: m;\nq = <0.7; 0 0 0.7>;\n}",                        "q=orientation 1" },
+    { "system s { units: m;\nq = <0.7071; 0 0 0.7071>;\n}",                  "q=orientation 1" },   // within 1e-3 of length 1 (D213)
     { "system s { units: m;\no = <| [[1 0 0; 0 1 0; 0 0 1]] |>;\n}",          "o=orientation 1" },
     { "system s { units: m;\no = <| <1; 0, 0, 0> |>;\n}",                     "o=orientation 1" },
     { "system s { units: m;\no = <| 90 deg, [1, 2, 4] |>;\n}",                "o=orientation 1" },
@@ -311,6 +311,13 @@ static TypeCase typeCases[] =
     { "system s { units: m;\no = <| (1, 2, 3), (-6, 0, 3.8), (0.34, 5.93, 77.2), \"OZX\" |>;\n}", "o=orientation 1" },
     { "system s { units: m;\np = (1, 0, 0) in;\nf = <[ p, <1> ]>;\n}",         "p=point L factor 0.0254 ; f=frame 1" },
     { "system s { units: m;\nf = <[ (0, 0, 0), <| 90 deg, [0, 0, 1] |> ]>;\n}", "f=frame 1" },
+
+    // every orientation is a rotation: near ones pass, run-time ones wait (D213)
+    { "system s { units: m;\no = <| [[0.8660 -0.5000 0; 0.5000 0.8660 0; 0 0 1]] |>;\n}", "o=orientation 1" },   // four decimals
+    { "system s { units: m;\nh = cos(45 deg);\nq = <h; 0, 0, h>;\n}",       "h=scalar 1 ; q=orientation 1" },
+    { "system s { units: m, s;\nq = <cos(1 rad/s * time); 0, 0, sin(1 rad/s * time)>;\n}", "q=orientation 1" },
+    { "system s { units: m;\nc = (0, 0, 0);\no = <| c, c + [1, 0, 0], c + [0, 1, 0], \"OXY\" |>;\n}", "c=point L factor 1 ; o=orientation 1" },
+    { "system s { units: m;\na = (0, 0, 0);\nb = (0, 0, 2);\no = <| 90 deg, b - a |>;\n}", "a=point L factor 1 ; b=point L factor 1 ; o=orientation 1" },
 
     // ports of placed geometry, a joint DOF's levels and components (§4.8)
     { "system s { units: m;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; points { q = (0, 0, 1); } frames { f = <[ q, <1> ]>; } } }\n"
@@ -521,6 +528,22 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m;\no = <| [[1 0; 0 1]] |>;\n}",            3, 8,  "an orientation's matrix is a matrix, and this is a grid[2x2]" },
     { "system s {\nunits: m;\no = <| [1, 0, 0], [0, 1, 0], \"ZX\" |>;\n}", 3, 5, "not implemented yet: a vector diad" },
     { "system s {\nunits: m;\no = <| (1, 2, 3) |>;\n}",               3, 5,  "an orientation is a matrix, a quaternion" },
+
+    // an orientation that is not a rotation (D211, D213)
+    { "system s {\nunits: m;\nq = <2>;\n}",                           3, 5,  "this quaternion has length 2, and an orientation's quaternion has length 1 to within 1e-3 (§2.9, D213)" },
+    { "system s {\nunits: m;\nq = <0.7; 0 0 0.7>;\n}",                3, 5,  "this quaternion has length 0.98" },
+    { "system s {\nunits: m;\nq = <0; 0, 0, 0>;\n}",                  3, 5,  "this quaternion has length 0," },
+    { "system s {\nunits: m;\nf = <[ (0, 0, 0), <2> ]>;\n}",          3, 19, "this quaternion has length 2" },
+    { "system s {\nunits: m;\no = <| <1; 0, 0, 1> |>;\n}",            3, 8,  "this quaternion has length 1.41421" },
+    { "system s {\nunits: m;\no = <| [[1 0 0; 0 1 0; 0 0 -1]] |>;\n}", 3, 8, "this matrix is a reflection, not a rotation: its determinant is negative (§2.9, D213)" },
+    { "system s {\nunits: m;\no = <| [[1 0 0; 0 2 0; 0 0 1]] |>;\n}", 3, 8,  "this matrix is not a rotation: MᵀM is off the identity by 3, and an orientation's matrix is orthonormal to within 1e-3" },
+    { "system s {\nunits: m;\no = <| [[1 0 0; 0 0 0; 0 0 1]] |>;\n}", 3, 8,  "this matrix is not a rotation: MᵀM is off the identity by 1," },
+    { "system s {\nunits: m;\no = <| [[0.8660 -0.5000 0; 0.5000 0.8000 0; 0 0 1]] |>;\n}", 3, 8, "this matrix is not a rotation: MᵀM is off the identity by 0.1" },
+    { "system s {\nunits: m;\no = <| 90 deg, [0, 0, 0] |>;\n}",       3, 16, "an axis-angle's axis must not be zero (§2.9, D213)" },
+    { "system s {\nunits: m;\na = (1, 2, 3);\no = <| 90 deg, a - a |>;\n}", 4, 16, "an axis-angle's axis must not be zero" },
+    { "system s {\nunits: m;\no = <| (0, 0, 0), (1, 0, 0), (2, 0, 0), \"OXY\" |>;\n}", 3, 8, "a point triad's three points must not lie on one line or coincide (§2.9, D213)" },
+    { "system s {\nunits: m;\no = <| (0, 0, 0), (0, 0, 0), (0, 1, 0), \"OXY\" |>;\n}", 3, 8, "a point triad's three points must not lie" },
+    { "system s {\nunits: m;\nc = (0, 0, 0);\no = <| c, c + [1, 0, 0], c - [3, 0, 0], \"OXY\" |>;\n}", 4, 8, "a point triad's three points must not lie" },
 
     // ports and components (§4.8, D94)
     { "system s {\nunits: m;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; } }\nx = b.nosuch.pos;\n}", 4, 7, "the body 'b' has no placed point or frame 'nosuch'" },

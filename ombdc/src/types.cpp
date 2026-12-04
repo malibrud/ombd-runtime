@@ -550,18 +550,24 @@ static bool Checker_staticEntries( const Checker *c, uint32_t unit, uint32_t fir
     return i == count;
 }
 
-// A static point, in metres.
-static bool Checker_staticPoint( const Checker *c, uint32_t unit, uint32_t node, double p[3] )
+// A static point or vector, in SI: a literal, a name, or the closure table's
+// sums, differences and scalings of them (§3.4).
+static bool Checker_staticTriple( const Checker *c, uint32_t unit, uint32_t node, double p[3] )
 {
+    ValueType type = Checker_value( c, unit, node )->type;
+    if ( type != TYPE_POINT && type != TYPE_VECTOR ) return false;
+
     switch ( Checker_kind( c, unit, node ) )
     {
     case NODE_POINT:
+    case NODE_LIST:
         return Checker_staticEntries( c, unit, Checker_child( c, unit, node ), Checker_factorOf( c, unit, node ), p, 3 );
 
     case NODE_QUANTITY:
     {
         uint32_t inner = Checker_child( c, unit, node );
-        if ( Checker_kind( c, unit, inner ) != NODE_POINT ) return false;
+        NodeKind kind  = Checker_kind( c, unit, inner );
+        if ( kind != NODE_POINT && kind != NODE_LIST ) return false;
         return Checker_staticEntries( c, unit, Checker_child( c, unit, inner ), Checker_factorOf( c, unit, node ), p, 3 );
     }
 
@@ -569,7 +575,50 @@ static bool Checker_staticPoint( const Checker *c, uint32_t unit, uint32_t node,
     {
         const Symbol *s = Checker_valueSymbol( c, unit, node );
         if ( s == NULL ) return false;
-        return Checker_staticPoint( c, s->unit, Checker_valueNode( c, s ), p );
+        return Checker_staticTriple( c, s->unit, Checker_valueNode( c, s ), p );
+    }
+
+    case NODE_UNARY:
+    {
+        TokenKind op = Checker_operatorKind( c, unit, node );
+        if ( op != TOK_MINUS && op != TOK_PLUS ) return false;
+        if ( !Checker_staticTriple( c, unit, Checker_child( c, unit, node ), p ) ) return false;
+        if ( op == TOK_MINUS ) for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = -p[i];
+        return true;
+    }
+
+    case NODE_BINARY:
+    {
+        uint32_t left  = Checker_child( c, unit, node );
+        uint32_t right = Checker_next( c, unit, left );
+        BinaryOp op;
+        double   a[3];
+        double   b[3];
+        double   s;
+        if ( !tryBinaryOpOf( c, unit, node, &op ) ) return false;
+        switch ( op )
+        {
+        case OP_ADD:
+        case OP_SUBTRACT:
+            if ( !Checker_staticTriple( c, unit, left, a ) || !Checker_staticTriple( c, unit, right, b ) ) return false;
+            for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = op == OP_ADD ? a[i] + b[i] : a[i] - b[i];
+            return true;
+
+        case OP_MULTIPLY:
+            if ( Checker_staticScalar( c, unit, left, &s ) && Checker_staticTriple( c, unit, right, a ) ) {}
+            else if ( Checker_staticTriple( c, unit, left, a ) && Checker_staticScalar( c, unit, right, &s ) ) {}
+            else return false;
+            for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = s * a[i];
+            return true;
+
+        case OP_DIVIDE:
+            if ( !Checker_staticTriple( c, unit, left, a ) || !Checker_staticScalar( c, unit, right, &s ) ) return false;
+            for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = a[i] / s;
+            return true;
+
+        default:
+            return false;
+        }
     }
 
     default:
@@ -577,8 +626,21 @@ static bool Checker_staticPoint( const Checker *c, uint32_t unit, uint32_t node,
     }
 }
 
-// A static 3×3 matrix, row by row. Only whether it is singular is asked of
-// it, which no factor changes, so its numbers stay as written.
+// A static point, in metres.
+static bool Checker_staticPoint( const Checker *c, uint32_t unit, uint32_t node, double p[3] )
+{
+    return Checker_value( c, unit, node )->type == TYPE_POINT && Checker_staticTriple( c, unit, node, p );
+}
+
+// A static vector.
+static bool Checker_staticVector( const Checker *c, uint32_t unit, uint32_t node, double v[3] )
+{
+    return Checker_value( c, unit, node )->type == TYPE_VECTOR && Checker_staticTriple( c, unit, node, v );
+}
+
+// A static 3×3 matrix, row by row. Only whether it is singular, which no
+// factor changes, or whether a dimensionless one is a rotation, is asked of
+// it, so its numbers stay as written.
 static bool Checker_staticMatrix( const Checker *c, uint32_t unit, uint32_t node, double m[9] )
 {
     switch ( Checker_kind( c, unit, node ) )
@@ -622,11 +684,16 @@ static bool Checker_staticMatrix( const Checker *c, uint32_t unit, uint32_t node
 
 // Singular, to within rounding: the determinant is negligible against the
 // product of the rows' lengths, its largest possible size (Hadamard).
+static double Matrix_determinant( const double m[9] )
+{
+    return m[0] * ( m[4] * m[8] - m[5] * m[7] )
+         - m[1] * ( m[3] * m[8] - m[5] * m[6] )
+         + m[2] * ( m[3] * m[7] - m[4] * m[6] );
+}
+
 static bool Matrix_isSingular( const double m[9] )
 {
-    double det = m[0] * ( m[4] * m[8] - m[5] * m[7] )
-               - m[1] * ( m[3] * m[8] - m[5] * m[6] )
-               + m[2] * ( m[3] * m[7] - m[4] * m[6] );
+    double det   = Matrix_determinant( m );
     double bound = 1.0;
     for ( uint32_t r = 0 ; r < 3 ; r++ )
     {
@@ -646,6 +713,26 @@ static bool Points_areCollinear( const double c[3], const double a[3], const dou
     double lx   = sqrt( x[0] * x[0] + x[1] * x[1] + x[2] * x[2] );
     return lx <= 1e-12 * lu * lw;
 }
+
+// How far a matrix is from orthonormal: the largest entry of |MᵀM − I|.
+static double Matrix_orthonormalError( const double m[9] )
+{
+    double worst = 0.0;
+    for ( uint32_t i = 0 ; i < 3 ; i++ )
+    {
+        for ( uint32_t j = 0 ; j < 3 ; j++ )
+        {
+            double dot = m[i] * m[j] + m[3 + i] * m[3 + j] + m[6 + i] * m[6 + j];
+            double off = fabs( dot - ( i == j ? 1.0 : 0.0 ) );
+            if ( !( off <= worst ) ) worst = off;                // NaN counts as the worst
+        }
+    }
+    return worst;
+}
+
+// A matrix or quaternion is a rotation when within this of an exact one, and
+// is then snapped to the nearest (§2.9, D213).
+#define TYPES_ROTATION_TOLERANCE 1e-3
 
 //////////////////////////////////////////////////////////////////////////////
 // Literals
@@ -888,13 +975,25 @@ static bool tryRequireShape( Checker *c, Site site, uint32_t node, const char *w
     return true;
 }
 
-// `<w>` or `<w; x y z>`: dimensionless entries, normalized on construction (D38).
+// `<w>` or `<w; x y z>`: dimensionless entries. A static one must have length 1
+// to within the rotation tolerance, and is then normalized (D38, D213).
 static bool tryInferQuaternion( Checker *c, Site site, uint32_t node )
 {
     uint32_t count = 0;
     if ( !tryCheckEntries( c, site, Checker_child( c, site.unit, node ), "a quaternion", &count ) ) return false;
     Checker_setValue( c, site.unit, node, TYPE_ORIENTATION, Dimension_none() );
-    return true;
+
+    double sum = 0.0;
+    for ( uint32_t e = Checker_child( c, site.unit, node ) ; e != 0 ; e = Checker_next( c, site.unit, e ) )
+    {
+        double x;
+        if ( !Checker_staticScalar( c, site.unit, e, &x ) ) return true;      // a run-time matter
+        sum += x * x;
+    }
+    double length = sqrt( sum );
+    if ( fabs( length - 1.0 ) <= TYPES_ROTATION_TOLERANCE ) return true;
+    return Checker_failAt( c, site.unit, Checker_at( c, site.unit, node ), "this quaternion has length %g, and an orientation's "
+                           "quaternion has length 1 to within 1e-3 (§2.9, D213)", length );
 }
 
 // A point triad's tag is `O`, then the axis the second point lies on, then
@@ -910,6 +1009,26 @@ static bool tryCheckTriadTag( Checker *c, Site site, uint32_t tag )
              && text[2] != text[3];
     if ( good ) return true;
     return Checker_failAt( c, site.unit, token, "a point triad's tag is 'O' and two different axes, as in \"OZX\" (§2.9)" );
+}
+
+// A static orientation matrix must be orthonormal to within the rotation
+// tolerance, and turn rather than mirror (§2.9, D213).
+static bool tryCheckRotationMatrix( Checker *c, Site site, uint32_t node )
+{
+    double m[9];
+    if ( !Checker_staticMatrix( c, site.unit, node, m ) ) return true;            // a run-time matter
+    uint32_t at  = Checker_at( c, site.unit, node );
+    double   off = Matrix_orthonormalError( m );
+    if ( !( off <= TYPES_ROTATION_TOLERANCE ) )
+    {
+        return Checker_failAt( c, site.unit, at, "this matrix is not a rotation: MᵀM is off the identity by %g, and an orientation's "
+                               "matrix is orthonormal to within 1e-3 (§2.9, D213)", off );
+    }
+    if ( Matrix_determinant( m ) <= 0.0 )
+    {
+        return Checker_failAt( c, site.unit, at, "this matrix is a reflection, not a rotation: its determinant is negative (§2.9, D213)" );
+    }
+    return true;
 }
 
 // `<| … |>`, in exactly one of the forms of §2.9. `unitAt` is the token of a
@@ -959,6 +1078,7 @@ static bool tryInferOrientation( Checker *c, Site site, uint32_t node, uint32_t 
         Dimension none = Dimension_none();
         if ( !tryInfer( c, site, first, &none ) ) return false;
         if ( !tryRequireShape( c, site, first, "an orientation's matrix", TYPE_MATRIX, &none ) ) return false;
+        if ( !tryCheckRotationMatrix( c, site, first ) ) return false;
     }
     else if ( count == 3 && Checker_kind( c, site.unit, last ) == NODE_STRING )
     {
@@ -972,6 +1092,11 @@ static bool tryInferOrientation( Checker *c, Site site, uint32_t node, uint32_t 
         if ( !tryRequireShape( c, site, first, "an axis-angle's first entry", TYPE_SCALAR, &angle ) ) return false;
         if ( !tryInfer( c, site, axis, NULL ) ) return false;
         if ( !tryRequireShape( c, site, axis, "an axis-angle's axis", TYPE_VECTOR, NULL ) ) return false;
+        double v[3];
+        if ( Checker_staticVector( c, site.unit, axis, v ) && v[0] == 0.0 && v[1] == 0.0 && v[2] == 0.0 )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, axis ), "an axis-angle's axis must not be zero (§2.9, D213)" );
+        }
     }
     else if ( count == 4 && Checker_kind( c, site.unit, last ) == NODE_STRING )   // a point triad
     {
@@ -981,6 +1106,18 @@ static bool tryInferOrientation( Checker *c, Site site, uint32_t node, uint32_t 
             if ( !tryRequireShape( c, site, e, "a point triad's entry", TYPE_POINT, NULL ) ) return false;
         }
         if ( !tryCheckTriadTag( c, site, last ) ) return false;
+        double   p[3][3];
+        uint32_t e = first;
+        bool     known = true;
+        for ( uint32_t i = 0 ; i < 3 ; i++, e = Checker_next( c, site.unit, e ) )
+        {
+            known = known && Checker_staticPoint( c, site.unit, e, p[i] );
+        }
+        if ( known && Points_areCollinear( p[0], p[1], p[2] ) )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, first ), "a point triad's three points must not lie on one line "
+                                   "or coincide (§2.9, D213)" );
+        }
     }
     else
     {
