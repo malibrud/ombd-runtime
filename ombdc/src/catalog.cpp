@@ -11,48 +11,49 @@
 
 static const PropertyInfo catalogTopLevelProperties[] =
 {
-    { "gravity", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_VECTOR, DIM_ACCELERATION },   // §4.11; once per model (D184), checked by the loader
+    { "gravity", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_VECTOR, DIM_ACCELERATION, NULL },   // §4.11; once per model (D184), checked by the loader
 };
 
 static const PropertyInfo catalogSystemProperties[] =
 {
-    { "units", VALUE_UNIT, false, REQ_OPTIONAL, TYPE_NONE, DIM_NONE }, // §3.5
+    { "units", VALUE_UNIT, false, REQ_OPTIONAL, TYPE_NONE, DIM_NONE, NULL }, // §3.5
+    { "axes",  VALUE_AXES, false, REQ_OPTIONAL, TYPE_NONE, DIM_NONE, NULL }, // §3.6; required, but checked last, by the assembly stage (D219)
 };
 
 static const PropertyInfo catalogSimulationProperties[] = // §4.11
 {
-    { "units",   VALUE_UNIT,       false, REQ_OPTIONAL, TYPE_NONE,   DIM_NONE },   // overrides the root system's, here only (D176)
-    { "horizon", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_TIME },
+    { "units",   VALUE_UNIT,       false, REQ_OPTIONAL, TYPE_NONE,   DIM_NONE, NULL },   // overrides the root system's, here only (D176)
+    { "horizon", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_TIME, NULL },
 };
 
 static const PropertyInfo catalogOutputsProperties[] =    // §4.11, D82
 {
-    { "update", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_RATE_OR_PERIOD },
+    { "update", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_RATE_OR_PERIOD, NULL },
 };
 
 static const PropertyInfo catalogBodyProperties[] =      // §4.2
 {
-    { "mass",    VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_MASS    },
-    { "cg",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH  },
-    { "inertia", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_MATRIX, DIM_INERTIA },
+    { "mass",    VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_MASS,    NULL },
+    { "cg",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,  NULL },
+    { "inertia", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_MATRIX, DIM_INERTIA, NULL },
 };
 
 // §4.3: every joint property is placement, and every listed one is required.
 static const PropertyInfo catalogRevoluteProperties[] =  // also prismatic and spline
 {
-    { "at",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH },
-    { "axis", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY    },
+    { "at",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH, NULL },
+    { "axis", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,    NULL },
 };
 
 static const PropertyInfo catalogSphericalProperties[] =
 {
-    { "at",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH },
+    { "at",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH, NULL },
 };
 
 // `frame:`, or in its place three positional points c, a, b (D208, D209).
 static const PropertyInfo catalogUniversalProperties[] =
 {
-    { "frame", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_FRAME, DIM_NONE },
+    { "frame", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_FRAME, DIM_NONE, NULL },
 };
 
 static const DofInfo catalogRevoluteDofs[]  = { { "angle", true  } };
@@ -60,11 +61,19 @@ static const DofInfo catalogPrismaticDofs[] = { { "disp",  false } };
 
 static const PropertyInfo catalogTsdaProperties[] =      // §4.4
 {
-    { "rate",    VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_STIFFNESS },   // D158 is not checked yet
-    { "damping", VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_DAMPING   },
-    { "free",    VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_LENGTH    },   // required exactly when `rate` is given (D158)
-    { "p1",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH    },
-    { "p2",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH    },
+    { "rate",    VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_STIFFNESS, NULL },   // D158 is not checked yet
+    { "damping", VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_DAMPING,   NULL },
+    { "free",    VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_LENGTH,    NULL },   // required exactly when `rate` is given (D158)
+    { "p1",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,    NULL },
+    { "p2",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,    NULL },
+};
+
+// §4.6. A map's law is its axis lines, `in` and `out` (§2.4), which are no
+// properties, and these two labels. A per-axis `edges:` takes the same labels.
+static const PropertyInfo catalogMapProperties[] =
+{
+    { "interp", VALUE_LABEL, true, REQ_OPTIONAL, TYPE_NONE, DIM_NONE, "linear cubic step" },               // default linear
+    { "edges",  VALUE_LABEL, true, REQ_OPTIONAL, TYPE_NONE, DIM_NONE, "clamp extrapolate periodic error" }, // default clamp
 };
 
 static_assert( CATALOG_COUNT( catalogTopLevelProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
@@ -76,6 +85,7 @@ static_assert( CATALOG_COUNT( catalogRevoluteProperties ) <= CATALOG_MAX_PROPERT
 static_assert( CATALOG_COUNT( catalogSphericalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogUniversalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTsdaProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 
 #define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL
 #define CATALOG_BODY_TO_BODY    2, { ENDPOINT_BODY, ENDPOINT_BODY }
@@ -88,14 +98,19 @@ extern const ElementInfo Catalog_outputs  = { "outputs",       catalogOutputsPro
 
 // `lock` has no properties, so it can also be written directly in a slot (§4.3, D170).
 // `spline` aliases `prismatic` (D48). No DOF of `spherical` or `universal` is
-// addressable (Appendix B).
+// addressable (Appendix B). `distance` has no properties at all, only its two
+// positional points, so it has no block form (D152).
 static const ElementInfo catalogLock      = { "lock",      NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
 static const ElementInfo catalogRevolute  = { "revolute",  catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogRevoluteDofs,  1, 0, NULL };
 static const ElementInfo catalogPrismatic = { "prismatic", catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL };
 static const ElementInfo catalogSpline    = { "spline",    catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL };
 static const ElementInfo catalogSpherical = { "spherical", catalogSphericalProperties, CATALOG_COUNT( catalogSphericalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
 static const ElementInfo catalogUniversal = { "universal", catalogUniversalProperties, CATALOG_COUNT( catalogUniversalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 3, "frame" };
+static const ElementInfo catalogDistance  = { "distance",  NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 2, NULL };   // only positional points, p and q
 static const ElementInfo catalogTsda      = { "TSDA",      catalogTsdaProperties,      CATALOG_COUNT( catalogTsdaProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
+
+// A map is no connector. It is defined with `=`, or written inline as a property value.
+extern const ElementInfo Catalog_map = { "map", catalogMapProperties, CATALOG_COUNT( catalogMapProperties ), CATALOG_NOT_A_CONNECTOR };
 
 extern const ElementInfo *const Catalog_types[] =
 {
@@ -105,7 +120,9 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogSpline,
     &catalogSpherical,
     &catalogUniversal,
+    &catalogDistance,
     &catalogTsda,
+    &Catalog_map,
 };
 extern const uint32_t Catalog_typeCount = CATALOG_COUNT( Catalog_types );
 
@@ -160,6 +177,19 @@ const PropertyInfo *ElementInfo_findProperty( const ElementInfo *element, const 
     return NULL;
 }
 
+bool PropertyInfo_hasLabel( const PropertyInfo *property, const char *name, uint32_t length )
+{
+    if ( property->labels == NULL ) return false;
+    for ( const char *at = property->labels ; *at != '\0' ; )
+    {
+        const char *end = strchr( at, ' ' );
+        if ( end == NULL ) end = at + strlen( at );
+        if ( (uint32_t)( end - at ) == length && memcmp( at, name, length ) == 0 ) return true;
+        at = *end == ' ' ? end + 1 : end;
+    }
+    return false;
+}
+
 const DofInfo *ElementInfo_findDof( const ElementInfo *element, const char *name, uint32_t length )
 {
     for ( uint32_t i = 0 ; i < element->dofCount ; i++ )
@@ -206,7 +236,7 @@ const char *ValueType_name( ValueType type )
 {
     static const char *const names[] =
     {
-        "none", "scalar", "point", "vector", "orientation", "matrix", "frame", "spatial", "list", "grid", "string",
+        "none", "scalar", "point", "vector", "orientation", "matrix", "frame", "spatial", "list", "grid", "string", "map",
     };
     static_assert( CATALOG_COUNT( names ) == TYPE_COUNT, "names must have one entry per ValueType" );
 

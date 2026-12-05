@@ -360,6 +360,35 @@ static bool tryCheckAllWired( Assembler *a )
     return true;
 }
 
+// Every system states `axes:` directly in its block, so that its convention
+// is always written down (D219). Like `units:` (D186), this is checked after
+// every other error, in the order the systems were declared. The code itself
+// was checked where it was written.
+static bool tryRequireAxes( Assembler *a )
+{
+    const Model *m = a->model;
+    for ( uint32_t s = 1 ; s < m->symbolCount ; s++ )
+    {
+        const Symbol *system = &m->symbols[ s ];
+        if ( system->kind != SYM_SYSTEM ) continue;
+
+        uint32_t name  = Assembly_node( a, system->unit, system->node )->child;
+        uint32_t block = Assembly_node( a, system->unit, name )->next;
+        bool     found = false;
+        for ( uint32_t c = Assembly_node( a, system->unit, block )->child ; c != 0 && !found ; c = Assembly_node( a, system->unit, c )->next )
+        {
+            const NodeInfo *info = Assembly_info( a, system->unit, c );
+            found = info->role == ROLE_PROPERTY && info->property != NULL && info->property->space == VALUE_AXES;
+        }
+        if ( found ) continue;
+
+        return Assembly_failAt( a, system->unit, system->token, "the system '%.*s' states no 'axes:'; every system names its "
+                                                                "axis convention, as 'axes: FLU;' (D219)",
+                                (int)system->length, system->name );
+    }
+    return true;
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // Public API
 //////////////////////////////////////////////////////////////////////////////
@@ -402,6 +431,7 @@ bool tryCheckAssembly( Model *model, LoadError *error )
     bool ok = true;
     for ( uint32_t u = 0 ; ok && u < model->unitCount ; u++ ) ok = tryCheckNode( &assembler, u, 0 );
     if ( ok ) ok = tryCheckAllWired( &assembler );
+    if ( ok ) ok = tryRequireAxes( &assembler );
 
     free( assembler.wiring );
     free( assembler.drives );

@@ -169,7 +169,7 @@ static void test_typeSummary( const Model *m, char *out, uint32_t size )
     for ( uint32_t i = 1 ; i < m->symbolCount ; i++ )
     {
         const Symbol *s = &m->symbols[i];
-        if ( s->kind != SYM_VALUE ) continue;
+        if ( s->kind != SYM_VALUE && !( s->kind == SYM_DEFINITION && s->type == &Catalog_map ) ) continue;
 
         const Unit      *u     = &m->units[ s->unit ];
         const ValueInfo *named = &u->values[ s->node ];
@@ -338,6 +338,18 @@ static TypeCase typeCases[] =
     { "system s { units: m;\nc = (0, 0, 0);\nf = <[ c, <1> ]>;\nj: universal, frame: f;\n}", "c=point L factor 1 ; f=frame 1" },
     { "system s { units: m;\nj: universal, (0, 0, 0), (1, 0, 0), (0, 1, 0) in;\n}", "" },
     { "system s { units: m;\nc = (0, 0, 0);\nj: universal, c, c + [1, 0, 0], (0, 0, 2);\n}", "c=point L factor 1" },   // not static: no check
+    { "system s { units: m;\nc = (0, 0, 0);\nj: distance, c, (1, 0, 0);\n}", "c=point L factor 1" },
+
+    // maps: each `in` a strictly increasing list, the `out` grid shaped by the axes in order (§4.6, D160)
+    { "system s { units: m;\nq = map { in time: [0, 5, 10] s; out angle: [0, 15, 15] deg; interp: linear; }\n}", "q=map A" },
+    { "system s { units: m;\nq = map { in throttle: [0, 0.5, 1]; in w: [1000, 3000] rpm; out torque: [[1, 2; 3, 4; 5, 6]] N-m; }\n}", "q=map L2 M T-2" },
+    { "system s { units: m;\nq = map { in x: [0, 1]; out y: [2, 3]; }\nn = q, edges: extrapolate;\n}", "q=map 1 ; n=map 1" },
+    { "system s { units: m;\nt = [0, 1, 2] s;\nq = map { in time: t; out y: [1, 2, 3]; }\n}", "t=list[3] T factor 1 ; q=map 1" },
+    { "system s { units: m;\nq = map { in x: [-1000, 1000]; out y: [0, 0]; }\n}", "q=map 1" },
+    // a map of time drives a joint DOF (§3.8, D95)
+    { "system s { units: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nq = map { in time: [0, 10] s; out a: [0, 15] deg; }\nj.angle.pos <- q;\n}", "q=map A" },
+    { "system s { units: m;\nq = map { in time: [0, 10] min; out f: [0, 1] N; }\nn = q, interp: step;\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nk.disp.force <- n;\n}",
+      "q=map L M T-2 ; n=map L M T-2" },
     { "system s { units: m;\nx = 0.5 in * cos(1 rad);\n}",                   "x=scalar L" },
     { "system s { units: m;\nx = asin(0.5);\n}",                             "x=scalar A" },
     { "system s { units: m;\nx = atan2(1 m, 2 m);\n}",                       "x=scalar A" },
@@ -559,7 +571,7 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\na = 1;\nj.angle.pos <- a;\nj: revolute, at: a, axis: a;\n}", 3, 16, "'j.angle.pos' takes dimension A, and this has dimension 1 (§3.7)" },
     { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nj.angle.force <- 1 N;\n}", 4, 9, "a rotational DOF is driven at .pos, .vel, .acc or .torque" },
     { "system s {\nunits: m;\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nk.disp.torque <- 1 N-m;\n}", 4, 8, "a translational DOF is driven at .pos, .vel, .acc or .force" },
-    { "system s {\nunits: m;\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nk.disp.vel <- [1, 0, 0] m/s;\n}", 4, 15, "a driver's source is a scalar, and this is a list[3]" },
+    { "system s {\nunits: m;\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nk.disp.vel <- [1, 0, 0] m/s;\n}", 4, 15, "a driver's source is a scalar or a map of time, and this is a list[3]" },
     { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nj.angle.vel <- 2;\n}", 4, 16, "this value must carry a unit" },
     { "system s {\nunits: m;\nx = 1;\nx <- 2;\n}",                     4, 1,  "not implemented yet: a driver of anything but a joint DOF" },
 
@@ -568,6 +580,32 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m;\nc = (1, 1, 1);\nj: universal, c, c, (0, 1, 0);\n}", 4, 15, "must not lie on one line" },
     { "system s {\nunits: m;\nj: universal, (0, 0, 0), (1, 0, 0), 3;\n}", 3, 37, "a universal's positional items are points, and this is a scalar" },
     { "system s {\nunits: m;\nj: universal, frame: (0, 0, 0);\n}",    3, 22, "'frame' takes a frame, and this is a point" },
+    { "system s {\nunits: m;\nj: distance, (0, 0, 0), 3;\n}", 3, 25, "a distance's positional items are points, and this is a scalar" },
+
+    // maps (§4.6, D160)
+    { "system s {\nunits: m;\nq = map { in x: [0, 2, 1]; out y: [1, 2, 3]; }\n}", 3, 17,
+      "an 'in' axis is strictly increasing, and entry 3 of this one is not above entry 2 (§4.6)" },
+    { "system s {\nunits: m;\nq = map { in x: [0, 1, 1] s; out y: [1, 2, 3]; }\n}", 3, 17, "entry 3 of this one is not above entry 2" },
+    { "system s {\nunits: m;\nt = [1, 0];\nq = map { in x: t; out y: [1, 2]; }\n}", 4, 17, "entry 2 of this one is not above entry 1" },
+    { "system s {\nunits: m;\nq = map { in x: 3; out y: [1, 2, 3]; }\n}", 3, 17, "an 'in' axis takes a 1-D list, and this is a scalar (§4.6)" },
+    { "system s {\nunits: m;\nq = map { in x: [0, 1]; out y: [1, 2, 3]; }\n}", 3, 32,
+      "this map's one axis has 2 entries, so its 'out' is a list[2], and this is a list[3] (§4.6)" },
+    { "system s {\nunits: m;\nq = map { in x: [0, 1]; out y: [[1, 2; 3, 4]]; }\n}", 3, 32, "so its 'out' is a list[2], and this is a grid[2x2]" },
+    { "system s {\nunits: m;\nq = map { in x: [0, 1]; in z: [0, 1, 2]; out y: [[1, 2; 3, 4; 5, 6]]; }\n}", 3, 49,
+      "this map's axes have 2 and 3 entries, so its 'out' is a grid[2x3], rows along the first axis, and this is a grid[3x2] (§4.6, D160)" },
+    { "system s {\nunits: m;\nq = map { in x: [0, 1]; in z: [0, 1]; out y: [1, 2]; }\n}", 3, 46, "so its 'out' is a grid[2x2]" },
+    { "system s {\nunits: m;\nq = map { in x: [0, 1]; in z: [0, 1]; in w: [0, 1]; out y: [1, 2]; }\n}", 3, 39, "not implemented yet: a map over 3 or more axes" },
+    // a map bound bare with `<-` is a map of time (§3.8, D95)
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nq = map { in x: [0, 1] s; out a: [0, 1] deg; }\nj.angle.pos <- q;\n}", 5, 16,
+      "a map bound bare with '<-' is fed only the global time, so its one 'in' axis is 'time'; nothing feeds 'x' of 'q' (§3.8, D95)" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nq = map { in time: [0, 1] s; in x: [0, 1]; out a: [[0, 1; 2, 3]] deg; }\nj.angle.pos <- q;\n}", 5, 16,
+      "nothing feeds 'x' of 'q'" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nq = map { in throttle: [0, 1]; in rpm: [0, 1]; out a: [[0, 1; 2, 3]] deg; }\nj.angle.pos <- q;\n}", 5, 16,
+      "nothing feeds 'throttle', 'rpm' of 'q'" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nq = map { in time: [0, 1]; out a: [0, 1] deg; }\nj.angle.pos <- q;\n}", 5, 16,
+      "a map bound bare with '<-' feeds its 'time' axis the global time, so the axis is in time units, and the one of 'q' has dimension 1 (§3.8, D95)" },
+    { "system s {\nunits: m;\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nq = map { in time: [0, 1] s; out a: [0, 1] m; }\nj.angle.pos <- q;\n}", 5, 16,
+      "'j.angle.pos' takes dimension A, and this has dimension L (§3.7)" },
 
     // bracket entries
     { "system s {\nx = (0, [1, 2, 3], 0);\n}",                     2, 9,  "the entries of a point are scalars" },

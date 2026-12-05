@@ -2,8 +2,8 @@
 //
 // The grammar is vocabulary-free, so the words `revolute` and `mass` first
 // mean something here. The tables are flat, and they grow as models need
-// them: today they hold what Pendulum uses, plus TSDA so that the law and
-// placement rule has something to act on. Only §4.1's built-in names are
+// them: today they hold what Pendulum and SliderCrank use, the joints of
+// §4.3, TSDA, and maps. Only §4.1's built-in names are
 // complete, because the no-shadowing rule needs all of them.
 
 #pragma once
@@ -16,6 +16,8 @@ enum ValueSpace
 {
     VALUE_EXPRESSION,            // user values and elements, then built-in values
     VALUE_UNIT,                  // units (§3.5); `units: m, kg;`
+    VALUE_LABEL,                 // one of the property's own labels (§3.2, D124); `interp: linear;`
+    VALUE_AXES,                  // a right-handed axis code, read letter by letter (§3.6, D219); `axes: FLU;`
 };
 
 // The value types (§3.4). The discrete types join when guards are checked.
@@ -32,6 +34,7 @@ enum ValueType
     TYPE_LIST,
     TYPE_GRID,
     TYPE_STRING,
+    TYPE_MAP,                    // a map (§4.6); its dimension is its `out` grid's
 
     TYPE_COUNT                   // the number of types; not a type
 };
@@ -68,6 +71,7 @@ struct PropertyInfo
     Requirement       requirement;
     ValueType         type;      // TYPE_NONE when `space` is not VALUE_EXPRESSION
     ExpectedDimension dimension;
+    const char       *labels;    // VALUE_LABEL: the labels it takes, space-separated, as "linear cubic step"; else NULL
 };
 
 // What one end of a connector attaches to (§3.7, D50, D52). Shafts and
@@ -101,7 +105,8 @@ struct BuiltinValue
 //
 // A type may also take positional points in its line form, as `universal`
 // does (§4.3, D209). Where that form stands in for a property, exactly one of
-// the two is used.
+// the two is used. Where it stands in for none, as for `distance`, the points
+// are required, and the type has only the line form (D152).
 struct ElementInfo
 {
     const char         *name;
@@ -123,6 +128,7 @@ extern const ElementInfo Catalog_system;
 extern const ElementInfo Catalog_body;
 extern const ElementInfo Catalog_simulation;   // §4.11
 extern const ElementInfo Catalog_outputs;      // `outputs { }` in `simulation` (D82)
+extern const ElementInfo Catalog_map;          // §4.6: its axis lines are checked apart from its properties
 
 // The built-in names (§4.1, D144) and the built-in types (§4).
 extern const BuiltinValue Catalog_builtinValues[];
@@ -131,6 +137,9 @@ extern const char *const Catalog_builtinFunctions[];
 extern const uint32_t    Catalog_builtinFunctionCount;
 extern const ElementInfo *const Catalog_types[];
 extern const uint32_t    Catalog_typeCount;
+
+// Is `name` one of the labels a VALUE_LABEL property takes?
+bool PropertyInfo_hasLabel( const PropertyInfo *property, const char *name, uint32_t length );
 
 // The DOF of `element` with this name, or NULL.
 const DofInfo *ElementInfo_findDof( const ElementInfo *element, const char *name, uint32_t length );

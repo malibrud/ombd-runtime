@@ -550,6 +550,44 @@ static bool Checker_staticEntries( const Checker *c, uint32_t unit, uint32_t fir
     return i == count;
 }
 
+// The entries of a static 1-D list, in SI: a literal, with or without its
+// unit, or a name for one. Sets `count`, and returns false when any entry
+// is not static or there are more than `room`.
+static bool Checker_staticList( const Checker *c, uint32_t unit, uint32_t node, double *out, uint32_t room, uint32_t *count )
+{
+    double   scale = Checker_factorOf( c, unit, node );
+    uint32_t list  = node;
+    switch ( Checker_kind( c, unit, node ) )
+    {
+    case NODE_LIST:
+        break;
+
+    case NODE_QUANTITY:
+        list = Checker_child( c, unit, node );
+        if ( Checker_kind( c, unit, list ) != NODE_LIST ) return false;
+        break;
+
+    case NODE_NAME:
+    {
+        const Symbol *s = Checker_valueSymbol( c, unit, node );
+        if ( s == NULL ) return false;
+        return Checker_staticList( c, s->unit, Checker_valueNode( c, s ), out, room, count );
+    }
+
+    default:
+        return false;
+    }
+
+    uint32_t i = 0;
+    for ( uint32_t e = Checker_child( c, unit, list ) ; e != 0 ; e = Checker_next( c, unit, e ) )
+    {
+        if ( i == room || !Checker_staticScalar( c, unit, e, &out[i] ) ) return false;
+        out[ i++ ] *= scale;
+    }
+    *count = i;
+    return true;
+}
+
 // A static point or vector, in SI: a literal, a name, or the closure table's
 // sums, differences and scalings of them (§3.4).
 static bool Checker_staticTriple( const Checker *c, uint32_t unit, uint32_t node, double p[3] )
@@ -1173,6 +1211,147 @@ static bool tryCheckValueSymbol( Checker *c, uint32_t s, uint32_t useUnit, uint3
     return true;
 }
 
+//////////////////////////////////////////////////////////////////////////////
+// Maps (§4.6)
+//////////////////////////////////////////////////////////////////////////////
+
+// The most axes a map may have here. Three or more are not implemented yet.
+#define TYPES_MAX_MAP_AXES 2
+
+// The most entries an axis's grid may have for its order to be checked.
+#define TYPES_MAX_AXIS_ENTRIES 256
+
+// The map that symbol `s` defines, through any refinements (D200): its
+// symbol, whose `=` statement holds the axis lines.
+static uint32_t Checker_mapRoot( const Checker *c, uint32_t s )
+{
+    for ( uint32_t step = 0 ; step < c->model->symbolCount && c->model->symbols[s].base != 0 ; step++ ) s = c->model->symbols[s].base;
+    return s;
+}
+
+// The block of a map's `=` statement, `name = map { … }`, or 0.
+static uint32_t Checker_mapBlock( const Checker *c, const Symbol *s )
+{
+    uint32_t key   = Checker_child( c, s->unit, s->node );
+    uint32_t value = Checker_next( c, s->unit, key );
+    if ( Checker_kind( c, s->unit, value ) != NODE_TYPED_BLOCK ) return 0;
+    return Checker_next( c, s->unit, Checker_child( c, s->unit, value ) );
+}
+
+static bool Checker_isIn( const Checker *c, uint32_t unit, uint32_t axis )
+{
+    return Checker_tokenIs( c, unit, Checker_node( c, unit, axis )->token, "in" );
+}
+
+// The grid of an axis line: its first item.
+static uint32_t Checker_axisGrid( const Checker *c, uint32_t unit, uint32_t axis )
+{
+    return Checker_child( c, unit, Checker_next( c, unit, Checker_child( c, unit, axis ) ) );
+}
+
+// An `in` axis: a 1-D list, strictly increasing when static (§4.6). Sets its length.
+static bool tryCheckInAxis( Checker *c, Site site, uint32_t axis, uint32_t *length )
+{
+    uint32_t grid = Checker_axisGrid( c, site.unit, axis );
+    if ( !tryInfer( c, site, grid, NULL ) ) return false;
+
+    const ValueInfo *v = Checker_value( c, site.unit, grid );
+    if ( v->type != TYPE_LIST )
+    {
+        char type[64];
+        ValueInfo_formatType( v, type, sizeof( type ) );
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, grid ), "an 'in' axis takes a 1-D list, and this is a %s (§4.6)", type );
+    }
+    *length = v->rows;
+
+    double   entries[ TYPES_MAX_AXIS_ENTRIES ];
+    uint32_t count = 0;
+    if ( !Checker_staticList( c, site.unit, grid, entries, TYPES_MAX_AXIS_ENTRIES, &count ) ) return true;   // a run-time matter
+    for ( uint32_t i = 1 ; i < count ; i++ )
+    {
+        if ( !( entries[i] > entries[ i - 1 ] ) )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, grid ), "an 'in' axis is strictly increasing, "
+                                   "and entry %u of this one is not above entry %u (§4.6)", i + 1, i );
+        }
+    }
+    return true;
+}
+
+// The `out` grid: its shape follows the `in` axes, in order (§4.6, D160).
+static bool tryCheckOutAxis( Checker *c, Site site, uint32_t axis, const uint32_t *lengths, uint32_t axes )
+{
+    uint32_t grid = Checker_axisGrid( c, site.unit, axis );
+    if ( !tryInfer( c, site, grid, NULL ) ) return false;
+
+    const ValueInfo *v  = Checker_value( c, site.unit, grid );
+    uint32_t         at = Checker_at( c, site.unit, grid );
+    char             type[64];
+    ValueInfo_formatType( v, type, sizeof( type ) );
+    if ( axes == 1 && ( v->type != TYPE_LIST || v->rows != lengths[0] ) )
+    {
+        return Checker_failAt( c, site.unit, at, "this map's one axis has %u entries, so its 'out' is a list[%u], and this is a %s (§4.6)",
+                               lengths[0], lengths[0], type );
+    }
+    if ( axes == 2 && ( v->type != TYPE_GRID || v->rows != lengths[0] || v->columns != lengths[1] ) )
+    {
+        return Checker_failAt( c, site.unit, at, "this map's axes have %u and %u entries, so its 'out' is a grid[%ux%u], "
+                               "rows along the first axis, and this is a %s (§4.6, D160)", lengths[0], lengths[1], lengths[0], lengths[1], type );
+    }
+    return true;
+}
+
+// Check the map that symbol `s` defines, and record it on its statement as a
+// map whose dimension is its `out` grid's, with one row per `in` axis.
+static bool tryCheckMapSymbol( Checker *c, uint32_t s, uint32_t useUnit, uint32_t useToken )
+{
+    const Symbol *symbol = &c->model->symbols[s];
+    if ( c->symbolState[s] == SYMBOL_CHECKED ) return true;
+    if ( c->symbolState[s] == SYMBOL_CHECKING )
+    {
+        return Checker_failAt( c, useUnit, useToken, "'%.*s' is defined in terms of itself", (int)symbol->length, symbol->name );
+    }
+    c->symbolState[s] = SYMBOL_CHECKING;
+
+    ValueInfo *named = Checker_value( c, symbol->unit, symbol->node );
+    if ( symbol->base != 0 )
+    {
+        // A refinement sets only labels, and keeps its base's axes (D200).
+        if ( !tryCheckMapSymbol( c, symbol->base, symbol->unit, symbol->token ) ) return false;
+        const Symbol *base = &c->model->symbols[ symbol->base ];
+        *named = *Checker_value( c, base->unit, base->node );
+        c->symbolState[s] = SYMBOL_CHECKED;
+        return true;
+    }
+
+    Site     site  = { symbol->unit, symbol->scope };
+    uint32_t block = Checker_mapBlock( c, symbol );
+    uint32_t lengths[ TYPES_MAX_MAP_AXES ] = { 0, 0 };
+    uint32_t axes  = 0;
+    uint32_t out   = 0;
+    for ( uint32_t a = Checker_child( c, site.unit, block ) ; a != 0 ; a = Checker_next( c, site.unit, a ) )
+    {
+        if ( Checker_kind( c, site.unit, a ) != NODE_AXIS ) continue;   // `interp:` and `edges:` are labels
+        if ( !Checker_isIn( c, site.unit, a ) )
+        {
+            out = a;
+            continue;
+        }
+        if ( axes == TYPES_MAX_MAP_AXES )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, a ), "not implemented yet: a map over 3 or more axes" );
+        }
+        if ( !tryCheckInAxis( c, site, a, &lengths[ axes ] ) ) return false;
+        axes++;
+    }
+    if ( !tryCheckOutAxis( c, site, out, lengths, axes ) ) return false;
+
+    Checker_setValue( c, site.unit, symbol->node, TYPE_MAP, Checker_value( c, site.unit, Checker_axisGrid( c, site.unit, out ) )->dimension );
+    named->rows       = axes;
+    c->symbolState[s] = SYMBOL_CHECKED;
+    return true;
+}
+
 static bool tryInferName( Checker *c, Site site, uint32_t node )
 {
     const NodeInfo *info = Checker_info( c, site.unit, node );
@@ -1196,6 +1375,15 @@ static bool tryInferName( Checker *c, Site site, uint32_t node )
     case SYM_VALUE:
     {
         if ( !tryCheckValueSymbol( c, info->symbol, site.unit, at ) ) return false;
+        ValueInfo *v = Checker_value( c, site.unit, node );
+        *v = *Checker_value( c, symbol->unit, symbol->node );
+        return true;
+    }
+
+    case SYM_DEFINITION:
+    {
+        if ( symbol->type != &Catalog_map ) break;
+        if ( !tryCheckMapSymbol( c, info->symbol, site.unit, at ) ) return false;
         ValueInfo *v = Checker_value( c, site.unit, node );
         *v = *Checker_value( c, symbol->unit, symbol->node );
         return true;
@@ -1857,6 +2045,58 @@ static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement
 // `j.dof.level <- source;` (§3.7, D20). The level sets the source's dimension:
 // a position, a speed or an acceleration of the DOF's own kind, a torque on a
 // rotational DOF, or a force on a translational one.
+// A map bound bare with `<-` is fed the global time, so it has exactly one
+// `in` axis, named `time`, in time units (§3.8, D95). Its `out` dimension is
+// checked against the driven level like any source's.
+static bool tryCheckTimeMap( Checker *c, Site site, uint32_t source )
+{
+    uint32_t at = Checker_at( c, site.unit, source );
+    if ( Checker_kind( c, site.unit, source ) != NODE_NAME )
+    {
+        return Checker_failAt( c, site.unit, at, "not implemented yet: a map source that is not a map's name" );
+    }
+
+    const Symbol *map   = &c->model->symbols[ Checker_mapRoot( c, Checker_info( c, site.unit, source )->symbol ) ];
+    uint32_t      block = Checker_mapBlock( c, map );
+    uint32_t      axes  = 0;
+    uint32_t      timed = 0;                                 // the `in time:` line, if any
+    char          unfed[128];
+    uint32_t      used  = 0;
+    unfed[0] = '\0';
+    for ( uint32_t a = Checker_child( c, map->unit, block ) ; a != 0 ; a = Checker_next( c, map->unit, a ) )
+    {
+        if ( Checker_kind( c, map->unit, a ) != NODE_AXIS || !Checker_isIn( c, map->unit, a ) ) continue;
+        axes++;
+
+        uint32_t name = Checker_node( c, map->unit, Checker_child( c, map->unit, a ) )->token;
+        if ( Checker_tokenIs( c, map->unit, name, "time" ) )
+        {
+            timed = a;
+            continue;
+        }
+        uint32_t    length;
+        const char *text = Checker_text( c, map->unit, name, &length );
+        int n = snprintf( unfed + used, sizeof( unfed ) - used, "%s'%.*s'", used > 0 ? ", " : "", (int)length, text );
+        if ( n > 0 && used + (uint32_t)n < sizeof( unfed ) ) used += (uint32_t)n;
+    }
+    if ( axes != 1 || timed == 0 )
+    {
+        return Checker_failAt( c, site.unit, at, "a map bound bare with '<-' is fed only the global time, so its one 'in' axis is "
+                               "'time'; nothing feeds %s of '%.*s' (§3.8, D95)", unfed, (int)map->length, map->name );
+    }
+
+    Dimension time = ExpectedDimension_value( DIM_TIME );
+    Dimension axis = Checker_value( c, map->unit, Checker_axisGrid( c, map->unit, timed ) )->dimension;
+    if ( !Dimension_equal( &axis, &time ) )
+    {
+        char got[ DIMENSION_TEXT_SIZE ];
+        Dimension_format( &axis, got, sizeof( got ) );
+        return Checker_failAt( c, site.unit, at, "a map bound bare with '<-' feeds its 'time' axis the global time, so the axis is "
+                               "in time units, and the one of '%.*s' has dimension %s (§3.8, D95)", (int)map->length, map->name, got );
+    }
+    return true;
+}
+
 static bool tryCheckDriver( Checker *c, Site site, uint32_t statement )
 {
     uint32_t target = Checker_child( c, site.unit, statement );
@@ -1911,11 +2151,12 @@ static bool tryCheckDriver( Checker *c, Site site, uint32_t statement )
 
     if ( !tryInfer( c, site, source, &wanted ) ) return false;
     const ValueInfo *v = Checker_value( c, site.unit, source );
-    if ( v->type != TYPE_SCALAR )
+    if ( v->type == TYPE_MAP && !tryCheckTimeMap( c, site, source ) ) return false;
+    if ( v->type != TYPE_SCALAR && v->type != TYPE_MAP )
     {
         char type[64];
         ValueInfo_formatType( v, type, sizeof( type ) );
-        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, source ), "a driver's source is a scalar, and this is a %s (§3.7)", type );
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, source ), "a driver's source is a scalar or a map of time, and this is a %s (§3.7, D95)", type );
     }
     if ( !Dimension_equal( &v->dimension, &wanted ) )
     {
@@ -2052,6 +2293,7 @@ static bool tryCheckStatement( Checker *c, uint32_t unit, uint32_t statement, ui
     {
     case NODE_DEFINITION:
         if ( info->role == ROLE_VALUE ) return tryCheckValueSymbol( c, info->symbol, unit, Checker_at( c, unit, statement ) );
+        if ( c->model->symbols[ info->symbol ].type == &Catalog_map ) return tryCheckMapSymbol( c, info->symbol, unit, Checker_at( c, unit, statement ) );
         return tryCheckElementValue( c, site, value );
 
     case NODE_DECLARATION:

@@ -54,53 +54,55 @@ struct AssemblyCase
 static AssemblyCase assemblyCases[] =
 {
     // no connectors, no links
-    { "system s { units: m;\nbodies { a " TEST_BODY " }\n}", "" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\n}", "" },
 
     // one link, in endpoint order (D159)
-    { "system s { units: m;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n}", "j world->a" },
-    { "system s { units: m;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { a <j> world; }\n}", "j a->world" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n}", "j world->a" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { a <j> world; }\n}", "j a->world" },
 
     // a chain line is a link per slot (D30)
-    { "system s { units: m;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\n"
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\n"
       "assembly { world <j> a <k> b; }\n}", "j world->a ; k a->b" },
 
     // a closed loop is lines meeting at the same bodies, and a TSDA joins two bodies (§4.4)
-    { "system s { units: m;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\nc: " TEST_SPRING ";\n"
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\nc: " TEST_SPRING ";\n"
       "assembly { world <j> a; a <k> b; b <c> world; }\n}", "j world->a ; k a->b ; c b->world" },
 
     // an instance of a shared definition is a connector too (D152)
-    { "system s { units: m;\nbodies { a " TEST_BODY " }\ncoil = TSDA, rate: 1 N/m, free: 1 m;\n"
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\ncoil = TSDA, rate: 1 N/m, free: 1 m;\n"
       "c: coil, p1: (0, 0, 0) m, p2: (0, 0, 0) m;\nassembly { world <c> a; }\n}", "c world->a" },
 
     // sections carry no meaning, so links pool across `assembly` blocks, in any order (D22, §0)
-    { "system s { units: m;\nassembly { a <k> b; }\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\n"
+    { "system s { units: m; axes: FLU;\nassembly { a <k> b; }\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\n"
       "assembly { world <j> a; }\n}", "k a->b ; j world->a" },
 
     // a nested system wires its own connectors
-    { "system s { units: m;\nsystem t { units: m;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n}\n}", "j world->a" },
+    { "system s { units: m; axes: FLU;\nsystem t { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n}\n}", "j world->a" },
 
     // or an enclosing system wires them, and its bodies, by path (D181, D182)
-    { "system s { units: m;\nsystem t { units: m;\nj: " TEST_JOINT ";\n}\nbodies { b " TEST_BODY " }\nassembly { world <t.j> b; }\n}",
+    { "system s { units: m; axes: FLU;\nsystem t { units: m; axes: FLU;\nj: " TEST_JOINT ";\n}\nbodies { b " TEST_BODY " }\nassembly { world <t.j> b; }\n}",
       "j world->b" },
-    { "system s { units: m;\nsystem t { units: m;\nbodies { u " TEST_BODY " }\nj: " TEST_JOINT ";\n}\nbodies { b " TEST_BODY " }\n"
+    { "system s { units: m; axes: FLU;\nsystem t { units: m; axes: FLU;\nbodies { u " TEST_BODY " }\nj: " TEST_JOINT ";\n}\nbodies { b " TEST_BODY " }\n"
       "assembly { b <t.j> t.u; }\n}", "j b->u" },
-    { "system s { units: m;\nsystem t { units: m;\nsystem v { units: m;\nbodies { u " TEST_BODY " }\nj: " TEST_JOINT ";\n}\n}\n"
+    { "system s { units: m; axes: FLU;\nsystem t { units: m; axes: FLU;\nsystem v { units: m; axes: FLU;\nbodies { u " TEST_BODY " }\nj: " TEST_JOINT ";\n}\n}\n"
       "assembly { world <t.v.j> t.v.u; }\n}", "j world->u" },
 
     // a built-in connector type with no properties, written in the slot, is a fresh instance at each use (D170)
-    { "system s { units: m;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nassembly { world <lock> a; a <lock> b; }\n}",
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nassembly { world <lock> a; a <lock> b; }\n}",
       "lock world->a ; lock a->b" },
 
     // the new joints are body-to-body connectors (§4.3)
-    { "system s { units: m;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: spherical, at: (0, 0, 0);\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\n"
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: spherical, at: (0, 0, 0);\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\n"
       "u: universal, (0, 0, 0), (1, 0, 0), (0, 1, 0);\nassembly { world <k> a <j> b; a <u> b; }\n}", "k world->a ; j a->b ; u a->b" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: lock;\nd: distance, (0, 0, 0), (1, 0, 0);\n"
+      "assembly { world <j> a <d> b; }\n}", "j world->a ; d a->b" },
 
     // force drivers on one DOF add; a motion driver may sit beside drivers of other DOFs (D20, D21)
-    { "system s {\nunits: m, s;\nbodies { a " TEST_BODY " }\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nj: revolute, at: (0, 0, 0), axis: [0, 0, 1];\n"
+    { "system s {\nunits: m, s; axes: FLU;\nbodies { a " TEST_BODY " }\nk: prismatic, at: (0, 0, 0), axis: [1, 0, 0];\nj: revolute, at: (0, 0, 0), axis: [0, 0, 1];\n"
       "assembly { world <k> a; a <j> world; }\nk.disp.force <- 1 N;\nk.disp.force <- 2 N;\nj.angle.vel <- 1 rad/s;\n}", "k world->a ; j a->world" },
 
     // each link is checked on its own, so a chain may close a loop (D179)
-    { "system s { units: m;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\n"
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\n"
       "assembly { world <lock> a; a <j> b <k> a; }\n}", "lock world->a ; j a->b ; k b->a" },
 };
 
@@ -214,6 +216,10 @@ static AssemblyErrorCase assemblyErrorCases[] =
       "j.angle.torque <- 1 N-m;\nj.angle.acc <- 1 rad/s2;\n}", 7, 1, "'j.angle' has a force driver at 6:1, and a prescribed DOF takes no force driver (§3.7, D21)" },
     { "system s {\nunits: m, s;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n"
       "j.angle.pos <- 1 rad;\n}\nsimulation {\nj.angle.torque <- 1 N-m;\n}", 9, 1, "'j.angle' has a motion driver at 6:1" },
+
+    // every system states its axes, checked after every other error, and never takes its parent's (D219)
+    { "system s { units: m;\nbodies { a " TEST_BODY " }\n}",                                    1, 8, "the system 's' states no 'axes:'; every system names its axis convention, as 'axes: FLU;' (D219)" },
+    { "system s { units: m; axes: FLU;\nsystem t { units: m;\nbodies { a " TEST_BODY " }\n}\n}", 2, 8, "the system 't' states no 'axes:'" },
 
     // not implemented yet
     { "system s { units: m;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a.flange; }\n}",

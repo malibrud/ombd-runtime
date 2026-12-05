@@ -141,6 +141,14 @@ static const char *Loader_text( const Loader *l, uint32_t unit, uint32_t token, 
     return u->source.text + t->offset;
 }
 
+// Is the token's text exactly `word`?
+static bool Loader_tokenIs( const Loader *l, uint32_t unit, uint32_t token, const char *word )
+{
+    uint32_t    length;
+    const char *text = Loader_text( l, unit, token, &length );
+    return length == strlen( word ) && memcmp( text, word, length ) == 0;
+}
+
 // The last child of `node`, or 0.
 static uint32_t Loader_lastChild( const Loader *l, uint32_t unit, uint32_t node )
 {
@@ -319,6 +327,11 @@ static bool tryBindProperty( Loader *l, uint32_t unit, uint32_t item, uint32_t k
         return Loader_failAt( l, unit, keyToken, "'units:' is stated only in a system or in 'simulation'; "
                                                  "a %s uses its system's units (D203)", element->name );
     }
+    if ( property == NULL && length == 4 && memcmp( key, "axes", 4 ) == 0 )
+    {
+        return Loader_failAt( l, unit, keyToken, "'axes:' is stated only directly in a system; "
+                                                 "a %s uses its system's axes (D219)", element->name );
+    }
     if ( property == NULL )
     {
         return Loader_failAt( l, unit, keyToken, "'%.*s' is not a property of %s (§4)", (int)length, key, element->name );
@@ -367,7 +380,7 @@ static bool tryCheckPropertyShape( Loader *l, uint32_t unit, uint32_t statement,
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, statement ), "not implemented yet: a comprehension ('for')" );
     }
-    if ( property->space == VALUE_EXPRESSION )
+    if ( property->space != VALUE_UNIT )
     {
         uint32_t first = Loader_child( l, unit, value );
         if ( Loader_next( l, unit, first ) != 0 || Loader_kind( l, unit, first ) == NODE_PROPERTY )
@@ -649,6 +662,11 @@ static bool tryDeclareDeclaration( Loader *l, uint32_t unit, uint32_t statement,
         return Loader_failAt( l, unit, token, "'units:' is stated only in a system or in 'simulation'; "
                                               "%s uses its system's units (D203)", element->name );
     }
+    if ( length == 4 && memcmp( name, "axes", 4 ) == 0 )
+    {
+        return Loader_failAt( l, unit, token, "'axes:' is stated only directly in a system; "
+                                              "%s uses its system's axes (D219)", element->name );
+    }
     if ( Loader_kind( l, unit, Loader_lastChild( l, unit, statement ) ) == NODE_FOR )
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, statement ), "not implemented yet: a comprehension ('for')" );
@@ -777,13 +795,112 @@ static bool tryDeclare( Loader *l )
 // Pass 3: classify (§3.3)
 //////////////////////////////////////////////////////////////////////////////
 
-// Bind the properties of a typed block: each statement is `key: value;`.
+static bool Loader_sameText( const Loader *l, uint32_t unit, uint32_t a, uint32_t b )
+{
+    uint32_t    lengthA;
+    uint32_t    lengthB;
+    const char *textA = Loader_text( l, unit, a, &lengthA );
+    const char *textB = Loader_text( l, unit, b, &lengthB );
+    return lengthA == lengthB && memcmp( textA, textB, lengthA ) == 0;
+}
+
+// An axis line of a map, `in name: grid [, edges: e];` or `out name: grid;`
+// (§4.6). Axis and output names are the map's own space (§3.2), so a name
+// may appear once among them. The value grid is checked by type.
+static bool tryBindAxis( Loader *l, uint32_t unit, uint32_t block, uint32_t statement )
+{
+    uint32_t name  = Loader_child( l, unit, statement );
+    uint32_t items = Loader_next( l, unit, name );
+    uint32_t token = Loader_node( l, unit, name )->token;
+    bool     isIn  = Loader_tokenIs( l, unit, Loader_node( l, unit, statement )->token, "in" );
+
+    for ( uint32_t s = Loader_child( l, unit, block ) ; s != statement ; s = Loader_next( l, unit, s ) )
+    {
+        if ( Loader_kind( l, unit, s ) != NODE_AXIS ) continue;
+        uint32_t earlier = Loader_node( l, unit, Loader_child( l, unit, s ) )->token;
+        if ( Loader_sameText( l, unit, earlier, token ) )
+        {
+            const Token *first = &l->model->units[ unit ].tokens.data[ earlier ];
+            uint32_t     length;
+            const char  *text  = Loader_text( l, unit, token, &length );
+            return Loader_failAt( l, unit, token, "this map already has an axis or output named '%.*s', at %u:%u (§3.2, §4.6)",
+                                  (int)length, text, first->line, first->col );
+        }
+        if ( !isIn && !Loader_tokenIs( l, unit, Loader_node( l, unit, s )->token, "in" ) )
+        {
+            return Loader_failAt( l, unit, Loader_at( l, unit, statement ), "a map has exactly one 'out' line (§4.6)" );
+        }
+    }
+
+    uint32_t first = Loader_child( l, unit, items );
+    if ( Loader_kind( l, unit, first ) == NODE_PROPERTY )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, first ), "an axis line's first item is its grid, not a property (§4.6)" );
+    }
+    const PropertyInfo *edges = ElementInfo_findProperty( &Catalog_map, "edges", 5 );
+    for ( uint32_t item = Loader_next( l, unit, first ) ; item != 0 ; item = Loader_next( l, unit, item ) )
+    {
+        uint32_t key = Loader_kind( l, unit, item ) == NODE_PROPERTY ? Loader_child( l, unit, item ) : 0;
+        if ( !isIn || key == 0 || !Loader_tokenIs( l, unit, Loader_node( l, unit, key )->token, "edges" ) )
+        {
+            return Loader_failAt( l, unit, Loader_at( l, unit, item ), isIn ? "an 'in' line takes its grid, then optionally 'edges:' (§4.6)"
+                                                                             : "an 'out' line takes only its grid (§4.6)" );
+        }
+        if ( item != Loader_next( l, unit, first ) )
+        {
+            return Loader_failAt( l, unit, Loader_at( l, unit, item ), "an 'in' line sets 'edges:' once (§4.6)" );
+        }
+        NodeInfo *info = Loader_info( l, unit, item );
+        info->role     = ROLE_PROPERTY;
+        info->property = edges;
+    }
+    return true;
+}
+
+// The axis lines of a map (§4.6): one or more `in`, and exactly one `out`.
+// Only a block headed `map` holds axis lines (§2.4), so a refinement of a
+// map (D200) keeps its base's and sets only labels.
+static bool tryCheckMapAxes( Loader *l, uint32_t symbol, uint32_t value )
+{
+    const Symbol *s    = &l->model->symbols[ symbol ];
+    uint32_t      unit = s->unit;
+    uint32_t      ins  = 0;
+    uint32_t      outs = 0;
+    if ( Loader_kind( l, unit, value ) == NODE_TYPED_BLOCK )
+    {
+        uint32_t block = Loader_next( l, unit, Loader_child( l, unit, value ) );
+        for ( uint32_t a = Loader_child( l, unit, block ) ; a != 0 ; a = Loader_next( l, unit, a ) )
+        {
+            if ( Loader_kind( l, unit, a ) != NODE_AXIS ) continue;
+            if ( Loader_tokenIs( l, unit, Loader_node( l, unit, a )->token, "in" ) ) ins++;
+            else                                                                 outs++;
+        }
+    }
+    if ( ins == 0 )
+    {
+        return Loader_failAt( l, unit, s->token, "map '%.*s' needs at least one 'in' line (§4.6)", (int)s->length, s->name );
+    }
+    if ( outs == 0 )
+    {
+        return Loader_failAt( l, unit, s->token, "map '%.*s' needs an 'out' line (§4.6)", (int)s->length, s->name );
+    }
+    return true;
+}
+
+// Bind the properties of a typed block: each statement is `key: value;`,
+// except a map's axis lines.
 static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const ElementInfo *type, BindMode mode,
                           SeenProperties *seen, uint32_t *lawCount )
 {
     for ( uint32_t s = Loader_child( l, unit, block ) ; s != 0 ; s = Loader_next( l, unit, s ) )
     {
         uint32_t key = Loader_child( l, unit, s );
+        if ( Loader_kind( l, unit, s ) == NODE_AXIS && type == &Catalog_map )
+        {
+            if ( !tryBindAxis( l, unit, block, s ) ) return false;
+            if ( lawCount != NULL ) ( *lawCount )++;             // the axis lines are the map's law
+            continue;
+        }
         if ( Loader_kind( l, unit, s ) != NODE_DECLARATION || Loader_kind( l, unit, key ) != NODE_NAME )
         {
             return Loader_failAt( l, unit, Loader_at( l, unit, s ), "not implemented yet: a statement other than "
@@ -797,13 +914,14 @@ static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const Elemen
 
 // Bind the items after an element's head: each is `name: value`, unless the
 // type takes positional points, as `universal` does (§4.3, D209). Where that
-// form stands in for a property, exactly one of the two is used.
-static bool tryBindItems( Loader *l, uint32_t unit, uint32_t firstItem, const ElementInfo *type, BindMode mode,
+// form stands in for a property, exactly one of the two is used; where it
+// stands in for none, as for `distance`, the points are required.
+static bool tryBindItems( Loader *l, uint32_t unit, uint32_t head, const ElementInfo *type, BindMode mode,
                           SeenProperties *seen, uint32_t *lawCount )
 {
     uint32_t positional = 0;
     uint32_t firstPositional = 0;
-    for ( uint32_t item = firstItem ; item != 0 ; item = Loader_next( l, unit, item ) )
+    for ( uint32_t item = Loader_next( l, unit, head ) ; item != 0 ; item = Loader_next( l, unit, item ) )
     {
         if ( Loader_kind( l, unit, item ) != NODE_PROPERTY )
         {
@@ -817,6 +935,11 @@ static bool tryBindItems( Loader *l, uint32_t unit, uint32_t firstItem, const El
         }
         uint32_t key = Loader_child( l, unit, item );
         if ( !tryBindProperty( l, unit, item, Loader_node( l, unit, key )->token, type, mode, seen, lawCount ) ) return false;
+    }
+    if ( positional == 0 && type->positionalPoints > 0 && type->positionalReplaces == NULL )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, head ), "'%s' takes %u positional points, and this has none (§4.3)",
+                              type->name, type->positionalPoints );
     }
     if ( positional == 0 ) return true;
 
@@ -852,8 +975,16 @@ static bool tryBindValue( Loader *l, uint32_t unit, uint32_t value, const Elemen
     SeenProperties seen = {};
     uint32_t       head = Loader_child( l, unit, value );
     uint32_t       rest = Loader_next( l, unit, head );
-    if ( Loader_kind( l, unit, value ) == NODE_TYPED_BLOCK ) return tryBindBlock( l, unit, rest, type, mode, &seen, lawCount );
-    return tryBindItems( l, unit, rest, type, mode, &seen, lawCount );
+    if ( Loader_kind( l, unit, value ) == NODE_TYPED_BLOCK )
+    {
+        if ( type->positionalPoints > 0 && type->positionalReplaces == NULL )
+        {
+            return Loader_failAt( l, unit, Loader_at( l, unit, head ), "'%s' takes %u positional points, which only the line form has, "
+                                  "so it has no block form (§4.3, D152)", type->name, type->positionalPoints );
+        }
+        return tryBindBlock( l, unit, rest, type, mode, &seen, lawCount );
+    }
+    return tryBindItems( l, unit, head, type, mode, &seen, lawCount );
 }
 
 static void Loader_markHead( Loader *l, uint32_t unit, uint32_t head, uint32_t symbol )
@@ -1022,6 +1153,7 @@ static bool tryClassifyEquals( Loader *l, uint32_t s )
 
     uint32_t lawCount = 0;
     if ( !tryBindValue( l, unit, value, element, BIND_DEFINITION, &lawCount ) ) return false;
+    if ( element == &Catalog_map && base == 0 && !tryCheckMapAxes( l, s, value ) ) return false;
     if ( lawCount == 0 && base != 0 )
     {
         const Symbol *b = &m->symbols[ base ];
@@ -1089,6 +1221,13 @@ static bool tryClassifyColon( Loader *l, uint32_t s )
 
     const ElementInfo *element = m->symbols[ type ].type;
     BindMode           mode    = m->symbols[ type ].kind == SYM_DEFINITION ? BIND_OF_DEFINITION : BIND_ANY;
+
+    // A map has no placement, so nothing is an instance of one (§4.6).
+    if ( element == &Catalog_map )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, key ), "a map is defined with '=', as in '%.*s = map { ... }', "
+                              "or written inline as a property's value (§4.6)", (int)keyLength, keyText );
+    }
 
     // A connector joins two bodies, so it belongs to the system (D183).
     if ( m->scopes[ scope ].kind == SCOPE_BODY && element->endpointCount > 0 )
@@ -1221,11 +1360,100 @@ static bool tryResolveExpression( Loader *l, uint32_t unit, uint32_t node, uint3
     }
 }
 
+// `axes: FLU;` (§3.6, D219): three letters, one from each of F/B, L/R and U/D,
+// giving the directions of x, y and z. The code must be right-handed (D218).
+// It is read letter by letter, never looked up as a name.
+static bool tryCheckAxesCode( Loader *l, uint32_t unit, uint32_t value )
+{
+    uint32_t    at     = Loader_at( l, unit, value );
+    uint32_t    length = 0;
+    const char *code   = Loader_kind( l, unit, value ) == NODE_NAME ? Loader_text( l, unit, Loader_node( l, unit, value )->token, &length ) : NULL;
+    if ( code == NULL )
+    {
+        return Loader_failAt( l, unit, at, "'axes:' takes a three-letter code, one letter each from F/B, L/R and U/D, "
+                                           "as 'axes: FLU;' (§3.6, D219)" );
+    }
+    if ( length != 3 )
+    {
+        return Loader_failAt( l, unit, at, "'%.*s' is not three letters; 'axes:' takes one letter each from F/B, L/R and U/D, "
+                                           "as 'axes: FLU;' (D219)", (int)length, code );
+    }
+
+    static const char Resolve_axisLetters[] = "FBLRUD";        // pair p is letters 2p and 2p + 1, the first positive
+    static const char *Resolve_axisPairs[]  = { "F/B", "L/R", "U/D" };
+    int  pair[3];
+    int  sign[3];
+    bool used[3] = { false, false, false };
+    for ( int i = 0 ; i < 3 ; i++ )
+    {
+        const char *found = (const char *)memchr( Resolve_axisLetters, code[i], 6 );
+        if ( found == NULL )
+        {
+            return Loader_failAt( l, unit, at, "'%c' in '%.*s' is not an axis letter; use F or B, L or R, U or D (D219)",
+                                  code[i], (int)length, code );
+        }
+        int index = (int)( found - Resolve_axisLetters );
+        pair[i] = index / 2;
+        sign[i] = index % 2 == 0 ? 1 : -1;
+        if ( used[ pair[i] ] )
+        {
+            return Loader_failAt( l, unit, at, "'%.*s' takes two letters from %s; 'axes:' takes one letter each from "
+                                               "F/B, L/R and U/D (D219)", (int)length, code, Resolve_axisPairs[ pair[i] ] );
+        }
+        used[ pair[i] ] = true;
+    }
+
+    // FLU is right-handed. A code is too when the parity of its pair order
+    // times the product of its signs is +1.
+    int parity = ( pair[0] < pair[1] ) + ( pair[0] < pair[2] ) + ( pair[1] < pair[2] );   // 3 or 1: even; 2 or 0: odd
+    int handed = ( parity == 3 || parity == 1 ? 1 : -1 ) * sign[0] * sign[1] * sign[2];
+    if ( handed < 0 )
+    {
+        char fixed = Resolve_axisLetters[ 2 * pair[2] + ( sign[2] > 0 ? 1 : 0 ) ];
+        return Loader_failAt( l, unit, at, "'%.*s' is left-handed; an axis code must be right-handed, x × y = z "
+                                           "('%c%c%c' flips z) (D218, D219)", (int)length, code, code[0], code[1], fixed );
+    }
+    return true;
+}
+
 // A property's value is looked up in the space the catalog gives it.
 static bool tryResolvePropertyValue( Loader *l, uint32_t unit, uint32_t value, const PropertyInfo *property, uint32_t scope )
 {
     if ( property->space == VALUE_UNIT ) return true;            // units are checked with §3.5
+    if ( property->space == VALUE_AXES ) return tryCheckAxesCode( l, unit, value );
+    if ( property->space == VALUE_LABEL )
+    {
+        // A label is looked up among the property's own labels, never as a name (D124).
+        uint32_t    length = 0;
+        const char *label  = Loader_kind( l, unit, value ) == NODE_NAME ? Loader_text( l, unit, Loader_node( l, unit, value )->token, &length ) : NULL;
+        if ( label == NULL || !PropertyInfo_hasLabel( property, label, length ) )
+        {
+            char choices[96];
+            snprintf( choices, sizeof( choices ), "%s", property->labels );
+            for ( char *space = strchr( choices, ' ' ) ; space != NULL ; space = strchr( space + 1, ' ' ) ) *space = '/';
+            return Loader_failAt( l, unit, Loader_at( l, unit, value ), "'%s' takes one of the labels %s (§4)", property->name, choices );
+        }
+        return true;
+    }
     return tryResolveExpression( l, unit, value, scope );
+}
+
+// `in name: grid, edges: e;` or `out name: grid;` in a map (§4.6): the grid is
+// an expression, and the per-axis `edges:` a label.
+static bool tryResolveAxis( Loader *l, uint32_t unit, uint32_t statement, uint32_t scope )
+{
+    uint32_t items = Loader_next( l, unit, Loader_child( l, unit, statement ) );
+    for ( uint32_t item = Loader_child( l, unit, items ) ; item != 0 ; item = Loader_next( l, unit, item ) )
+    {
+        if ( Loader_kind( l, unit, item ) != NODE_PROPERTY )
+        {
+            if ( !tryResolveExpression( l, unit, item, scope ) ) return false;
+            continue;
+        }
+        uint32_t itemValue = Loader_next( l, unit, Loader_child( l, unit, item ) );
+        if ( !tryResolvePropertyValue( l, unit, itemValue, Loader_info( l, unit, item )->property, scope ) ) return false;
+    }
+    return true;
 }
 
 // The value of an element statement: what follows the head.
@@ -1679,6 +1907,9 @@ static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, u
 
     case NODE_CHAIN:
         return tryResolveChain( l, unit, statement, scope );
+
+    case NODE_AXIS:
+        return tryResolveAxis( l, unit, statement, scope );
 
     default:
         return true;                                             // `use` is checked once every `provides` is known

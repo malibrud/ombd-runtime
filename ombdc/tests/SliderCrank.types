@@ -5,11 +5,6 @@ unit 1
 32:14 NUMBER scalar 1
 32:17 UNARY scalar 1
 32:18 NUMBER scalar 1
-40:5 DEFINITION point L
-40:17 POINT point L factor 1
-40:18 NUMBER scalar 1
-40:24 NUMBER scalar 1
-40:27 NUMBER scalar 1
 41:5 DEFINITION point L
 41:17 POINT point L factor 1
 41:18 NUMBER scalar 1
@@ -20,34 +15,29 @@ unit 1
 42:18 NUMBER scalar 1
 42:24 NUMBER scalar 1
 42:27 NUMBER scalar 1
-47:5 DEFINITION frame 1
-47:14 FRAME frame 1
-47:17 NAME point L
-47:28 ORIENTATION orientation 1
-47:31 NAME point L
-47:42 POINT point L factor 1
-47:43 NUMBER scalar 1
-47:49 NUMBER scalar 1
-47:55 NUMBER scalar 1
-47:59 POINT point L factor 1
-47:60 NUMBER scalar 1
-47:66 NUMBER scalar 1
-47:69 NUMBER scalar 1
-51:21 QUANTITY scalar M factor 1
-51:21 NUMBER scalar 1
-51:34 CALL point L
-51:38 NAME point L
-51:48 NAME point L
-51:70 QUANTITY matrix L2 M factor 1
-51:70 CALL matrix 1
-51:75 NUMBER scalar 1
-51:83 NUMBER scalar 1
-51:91 NUMBER scalar 1
+43:5 DEFINITION point L
+43:17 POINT point L factor 1
+43:18 NUMBER scalar 1
+43:24 NUMBER scalar 1
+43:27 NUMBER scalar 1
+48:5 DEFINITION frame 1
+48:14 FRAME frame 1
+48:17 NAME point L
+48:28 ORIENTATION orientation 1
+48:31 NAME point L
+48:42 POINT point L factor 1
+48:43 NUMBER scalar 1
+48:49 NUMBER scalar 1
+48:55 NUMBER scalar 1
+48:59 POINT point L factor 1
+48:60 NUMBER scalar 1
+48:66 NUMBER scalar 1
+48:69 NUMBER scalar 1
 52:21 QUANTITY scalar M factor 1
 52:21 NUMBER scalar 1
 52:34 CALL point L
 52:38 NAME point L
-52:49 NAME point L
+52:48 NAME point L
 52:70 QUANTITY matrix L2 M factor 1
 52:70 CALL matrix 1
 52:75 NUMBER scalar 1
@@ -55,32 +45,42 @@ unit 1
 52:91 NUMBER scalar 1
 53:21 QUANTITY scalar M factor 1
 53:21 NUMBER scalar 1
-53:34 NAME point L
+53:34 CALL point L
+53:38 NAME point L
+53:49 NAME point L
 53:70 QUANTITY matrix L2 M factor 1
 53:70 CALL matrix 1
 53:75 NUMBER scalar 1
 53:83 NUMBER scalar 1
 53:91 NUMBER scalar 1
-57:28 NAME point L
-57:45 LIST vector 1
-57:46 NUMBER scalar 1
-57:49 NUMBER scalar 1
-57:52 NUMBER scalar 1
+54:21 QUANTITY scalar M factor 1
+54:21 NUMBER scalar 1
+54:34 NAME point L
+54:70 QUANTITY matrix L2 M factor 1
+54:70 CALL matrix 1
+54:75 NUMBER scalar 1
+54:83 NUMBER scalar 1
+54:91 NUMBER scalar 1
 58:28 NAME point L
-59:31 NAME frame 1
-60:28 NAME point L
-60:45 LIST vector 1
-60:46 NUMBER scalar 1
-60:49 NUMBER scalar 1
-60:52 NUMBER scalar 1
-70:5 DEFINITION scalar T-1 A
-70:19 QUANTITY scalar T-1 A factor 0.10471975511965977
-70:19 NUMBER scalar 1
-71:5 DEFINITION scalar L
-71:19 ACCESS scalar L
-75:24 NAME scalar T-1 A
-82:12 QUANTITY scalar T factor 1
-82:12 NUMBER scalar 1
-83:21 QUANTITY scalar T factor 0.001
-83:21 NUMBER scalar 1
-83:27 NAME scalar L
+58:45 LIST vector 1
+58:46 NUMBER scalar 1
+58:49 NUMBER scalar 1
+58:52 NUMBER scalar 1
+59:28 NAME point L
+60:31 NAME frame 1
+61:28 NAME point L
+61:45 LIST vector 1
+61:46 NUMBER scalar 1
+61:49 NUMBER scalar 1
+61:52 NUMBER scalar 1
+71:5 DEFINITION scalar T-1 A
+71:19 QUANTITY scalar T-1 A factor 0.10471975511965977
+71:19 NUMBER scalar 1
+72:5 DEFINITION scalar L
+72:19 ACCESS scalar L
+76:24 NAME scalar T-1 A
+83:12 QUANTITY scalar T factor 1
+83:12 NUMBER scalar 1
+84:21 QUANTITY scalar T factor 0.001
+84:21 NUMBER scalar 1
+84:27 NAME scalar L

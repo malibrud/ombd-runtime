@@ -17,234 +17,238 @@
         36:10 ITEMS
           36:10 NAME 'm'
           36:13 NAME 'kg'
-      39:3 SCOPE
-        39:3 NAME 'points'
-        39:10 BLOCK
-          40:5 DEFINITION
-            40:5 NAME 'main_brg'
-            40:17 ITEMS
-              40:17 POINT
-                40:18 NUMBER '0.00'
-                40:24 NUMBER '0'
-                40:27 NUMBER '0'
+      37:3 DECLARATION
+        37:3 NAME 'axes'
+        37:9 ITEMS
+          37:9 NAME 'FLU'
+      40:3 SCOPE
+        40:3 NAME 'points'
+        40:10 BLOCK
           41:5 DEFINITION
-            41:5 NAME 'crank_pin'
+            41:5 NAME 'main_brg'
             41:17 ITEMS
               41:17 POINT
-                41:18 NUMBER '0.05'
+                41:18 NUMBER '0.00'
                 41:24 NUMBER '0'
                 41:27 NUMBER '0'
           42:5 DEFINITION
-            42:5 NAME 'wrist_pin'
+            42:5 NAME 'crank_pin'
             42:17 ITEMS
               42:17 POINT
-                42:18 NUMBER '0.25'
+                42:18 NUMBER '0.05'
                 42:24 NUMBER '0'
                 42:27 NUMBER '0'
-      46:3 SCOPE
-        46:3 NAME 'frames'
-        46:10 BLOCK
-          47:5 DEFINITION
-            47:5 NAME 'fWrist'
-            47:14 ITEMS
-              47:14 FRAME
-                47:17 NAME 'wrist_pin'
-                47:28 ORIENTATION
-                  47:31 NAME 'wrist_pin'
-                  47:42 POINT
-                    47:43 NUMBER '0.25'
-                    47:49 NUMBER '0.05'
-                    47:55 NUMBER '0'
-                  47:59 POINT
-                    47:60 NUMBER '0.25'
-                    47:66 NUMBER '0'
-                    47:69 NUMBER '0.05'
-                  47:76 STRING '"OXY"'
-      50:3 SCOPE
-        50:3 NAME 'bodies'
-        50:10 BLOCK
-          51:5 SCOPE
-            51:5 NAME 'bCrank'
-            51:13 BLOCK
-              51:15 DECLARATION
-                51:15 NAME 'mass'
-                51:21 ITEMS
-                  51:21 QUANTITY
-                    51:21 NUMBER '2.0'
-                    51:25 UNIT 'kg'
-              51:30 DECLARATION
-                51:30 NAME 'cg'
-                51:34 ITEMS
-                  51:34 CALL
-                    51:34 NAME 'mid'
-                    51:38 NAME 'main_brg'
-                    51:48 NAME 'crank_pin'
-              51:61 DECLARATION
-                51:61 NAME 'inertia'
-                51:70 ITEMS
-                  51:70 QUANTITY
-                    51:70 CALL
-                      51:70 NAME 'diag'
-                      51:75 NUMBER '0.0010'
-                      51:83 NUMBER '0.0020'
-                      51:91 NUMBER '0.0010'
-                    51:99 UNIT 'kg-m2'
+          43:5 DEFINITION
+            43:5 NAME 'wrist_pin'
+            43:17 ITEMS
+              43:17 POINT
+                43:18 NUMBER '0.25'
+                43:24 NUMBER '0'
+                43:27 NUMBER '0'
+      47:3 SCOPE
+        47:3 NAME 'frames'
+        47:10 BLOCK
+          48:5 DEFINITION
+            48:5 NAME 'fWrist'
+            48:14 ITEMS
+              48:14 FRAME
+                48:17 NAME 'wrist_pin'
+                48:28 ORIENTATION
+                  48:31 NAME 'wrist_pin'
+                  48:42 POINT
+                    48:43 NUMBER '0.25'
+                    48:49 NUMBER '0.05'
+                    48:55 NUMBER '0'
+                  48:59 POINT
+                    48:60 NUMBER '0.25'
+                    48:66 NUMBER '0'
+                    48:69 NUMBER '0.05'
+                  48:76 STRING '"OXY"'
+      51:3 SCOPE
+        51:3 NAME 'bodies'
+        51:10 BLOCK
           52:5 SCOPE
-            52:5 NAME 'bRod'
+            52:5 NAME 'bCrank'
             52:13 BLOCK
               52:15 DECLARATION
                 52:15 NAME 'mass'
                 52:21 ITEMS
                   52:21 QUANTITY
-                    52:21 NUMBER '0.6'
+                    52:21 NUMBER '2.0'
                     52:25 UNIT 'kg'
               52:30 DECLARATION
                 52:30 NAME 'cg'
                 52:34 ITEMS
                   52:34 CALL
                     52:34 NAME 'mid'
-                    52:38 NAME 'crank_pin'
-                    52:49 NAME 'wrist_pin'
+                    52:38 NAME 'main_brg'
+                    52:48 NAME 'crank_pin'
               52:61 DECLARATION
                 52:61 NAME 'inertia'
                 52:70 ITEMS
                   52:70 QUANTITY
                     52:70 CALL
                       52:70 NAME 'diag'
-                      52:75 NUMBER '0.0001'
-                      52:83 NUMBER '0.0021'
-                      52:91 NUMBER '0.0021'
+                      52:75 NUMBER '0.0010'
+                      52:83 NUMBER '0.0020'
+                      52:91 NUMBER '0.0010'
                     52:99 UNIT 'kg-m2'
           53:5 SCOPE
-            53:5 NAME 'bPiston'
+            53:5 NAME 'bRod'
             53:13 BLOCK
               53:15 DECLARATION
                 53:15 NAME 'mass'
                 53:21 ITEMS
                   53:21 QUANTITY
-                    53:21 NUMBER '0.4'
+                    53:21 NUMBER '0.6'
                     53:25 UNIT 'kg'
               53:30 DECLARATION
                 53:30 NAME 'cg'
                 53:34 ITEMS
-                  53:34 NAME 'wrist_pin'
+                  53:34 CALL
+                    53:34 NAME 'mid'
+                    53:38 NAME 'crank_pin'
+                    53:49 NAME 'wrist_pin'
               53:61 DECLARATION
                 53:61 NAME 'inertia'
                 53:70 ITEMS
                   53:70 QUANTITY
                     53:70 CALL
                       53:70 NAME 'diag'
-                      53:75 NUMBER '0.0003'
-                      53:83 NUMBER '0.0003'
-                      53:91 NUMBER '0.0003'
+                      53:75 NUMBER '0.0001'
+                      53:83 NUMBER '0.0021'
+                      53:91 NUMBER '0.0021'
                     53:99 UNIT 'kg-m2'
-      56:3 SCOPE
-        56:3 NAME 'joints'
-        56:10 BLOCK
-          57:5 DECLARATION
-            57:5 NAME 'jMain'
-            57:13 ITEMS
-              57:13 NAME 'revolute'
-              57:24 PROPERTY
-                57:24 NAME 'at'
-                57:28 NAME 'main_brg'
-              57:39 PROPERTY
-                57:39 NAME 'axis'
-                57:45 LIST
-                  57:46 NUMBER '0'
-                  57:49 NUMBER '1'
-                  57:52 NUMBER '0'
+          54:5 SCOPE
+            54:5 NAME 'bPiston'
+            54:13 BLOCK
+              54:15 DECLARATION
+                54:15 NAME 'mass'
+                54:21 ITEMS
+                  54:21 QUANTITY
+                    54:21 NUMBER '0.4'
+                    54:25 UNIT 'kg'
+              54:30 DECLARATION
+                54:30 NAME 'cg'
+                54:34 ITEMS
+                  54:34 NAME 'wrist_pin'
+              54:61 DECLARATION
+                54:61 NAME 'inertia'
+                54:70 ITEMS
+                  54:70 QUANTITY
+                    54:70 CALL
+                      54:70 NAME 'diag'
+                      54:75 NUMBER '0.0003'
+                      54:83 NUMBER '0.0003'
+                      54:91 NUMBER '0.0003'
+                    54:99 UNIT 'kg-m2'
+      57:3 SCOPE
+        57:3 NAME 'joints'
+        57:10 BLOCK
           58:5 DECLARATION
-            58:5 NAME 'jCrank'
+            58:5 NAME 'jMain'
             58:13 ITEMS
-              58:13 NAME 'spherical'
+              58:13 NAME 'revolute'
               58:24 PROPERTY
                 58:24 NAME 'at'
-                58:28 NAME 'crank_pin'
+                58:28 NAME 'main_brg'
+              58:39 PROPERTY
+                58:39 NAME 'axis'
+                58:45 LIST
+                  58:46 NUMBER '0'
+                  58:49 NUMBER '1'
+                  58:52 NUMBER '0'
           59:5 DECLARATION
-            59:5 NAME 'jWrist'
+            59:5 NAME 'jCrank'
             59:13 ITEMS
-              59:13 NAME 'universal'
+              59:13 NAME 'spherical'
               59:24 PROPERTY
-                59:24 NAME 'frame'
-                59:31 NAME 'fWrist'
+                59:24 NAME 'at'
+                59:28 NAME 'crank_pin'
           60:5 DECLARATION
-            60:5 NAME 'jGuide'
+            60:5 NAME 'jWrist'
             60:13 ITEMS
-              60:13 NAME 'prismatic'
+              60:13 NAME 'universal'
               60:24 PROPERTY
-                60:24 NAME 'at'
-                60:28 NAME 'wrist_pin'
-              60:39 PROPERTY
-                60:39 NAME 'axis'
-                60:45 LIST
-                  60:46 NUMBER '1'
-                  60:49 NUMBER '0'
-                  60:52 NUMBER '0'
-      64:3 SCOPE
-        64:3 NAME 'assembly'
-        64:12 BLOCK
-          65:5 CHAIN
-            65:5 NAME 'world'
-            65:11 SLOT
-              65:12 NAME 'jMain'
-            65:20 NAME 'bCrank'
-            65:27 SLOT
-              65:28 NAME 'jCrank'
-            65:36 NAME 'bRod'
-            65:41 SLOT
-              65:42 NAME 'jWrist'
-            65:50 NAME 'bPiston'
+                60:24 NAME 'frame'
+                60:31 NAME 'fWrist'
+          61:5 DECLARATION
+            61:5 NAME 'jGuide'
+            61:13 ITEMS
+              61:13 NAME 'prismatic'
+              61:24 PROPERTY
+                61:24 NAME 'at'
+                61:28 NAME 'wrist_pin'
+              61:39 PROPERTY
+                61:39 NAME 'axis'
+                61:45 LIST
+                  61:46 NUMBER '1'
+                  61:49 NUMBER '0'
+                  61:52 NUMBER '0'
+      65:3 SCOPE
+        65:3 NAME 'assembly'
+        65:12 BLOCK
           66:5 CHAIN
             66:5 NAME 'world'
             66:11 SLOT
-              66:12 NAME 'jGuide'
-            66:20 NAME 'bPiston'
-      69:3 SCOPE
-        69:3 NAME 'signals'
-        69:11 BLOCK
-          70:5 DEFINITION
-            70:5 NAME 'crank_speed'
-            70:19 ITEMS
-              70:19 QUANTITY
-                70:19 NUMBER '300'
-                70:23 UNIT 'rpm'
+              66:12 NAME 'jMain'
+            66:20 NAME 'bCrank'
+            66:27 SLOT
+              66:28 NAME 'jCrank'
+            66:36 NAME 'bRod'
+            66:41 SLOT
+              66:42 NAME 'jWrist'
+            66:50 NAME 'bPiston'
+          67:5 CHAIN
+            67:5 NAME 'world'
+            67:11 SLOT
+              67:12 NAME 'jGuide'
+            67:20 NAME 'bPiston'
+      70:3 SCOPE
+        70:3 NAME 'signals'
+        70:11 BLOCK
           71:5 DEFINITION
-            71:5 NAME 'piston_x'
+            71:5 NAME 'crank_speed'
             71:19 ITEMS
-              71:19 ACCESS
-                71:19 ACCESS
-                  71:19 ACCESS
-                    71:19 NAME 'bPiston'
-                    71:27 NAME 'cg'
-                  71:30 NAME 'pos'
-                71:34 NAME 'x'
-      74:3 SCOPE
-        74:3 NAME 'drivers'
-        74:11 BLOCK
-          75:5 DRIVE
-            75:5 ACCESS
-              75:5 ACCESS
-                75:5 NAME 'jMain'
-                75:11 NAME 'angle'
-              75:17 NAME 'vel'
-            75:24 NAME 'crank_speed'
-  81:1 SIMULATION
-    81:12 BLOCK
-      82:3 DECLARATION
-        82:3 NAME 'horizon'
-        82:12 ITEMS
-          82:12 QUANTITY
-            82:12 NUMBER '1'
-            82:14 UNIT 's'
-      83:3 SCOPE
-        83:3 NAME 'outputs'
-        83:11 BLOCK
-          83:13 DECLARATION
-            83:13 NAME 'update'
-            83:21 ITEMS
-              83:21 QUANTITY
-                83:21 NUMBER '1'
-                83:23 UNIT 'ms'
-          83:27 REFERENCE
-            83:27 NAME 'piston_x'
+              71:19 QUANTITY
+                71:19 NUMBER '300'
+                71:23 UNIT 'rpm'
+          72:5 DEFINITION
+            72:5 NAME 'piston_x'
+            72:19 ITEMS
+              72:19 ACCESS
+                72:19 ACCESS
+                  72:19 ACCESS
+                    72:19 NAME 'bPiston'
+                    72:27 NAME 'cg'
+                  72:30 NAME 'pos'
+                72:34 NAME 'x'
+      75:3 SCOPE
+        75:3 NAME 'drivers'
+        75:11 BLOCK
+          76:5 DRIVE
+            76:5 ACCESS
+              76:5 ACCESS
+                76:5 NAME 'jMain'
+                76:11 NAME 'angle'
+              76:17 NAME 'vel'
+            76:24 NAME 'crank_speed'
+  82:1 SIMULATION
+    82:12 BLOCK
+      83:3 DECLARATION
+        83:3 NAME 'horizon'
+        83:12 ITEMS
+          83:12 QUANTITY
+            83:12 NUMBER '1'
+            83:14 UNIT 's'
+      84:3 SCOPE
+        84:3 NAME 'outputs'
+        84:11 BLOCK
+          84:13 DECLARATION
+            84:13 NAME 'update'
+            84:21 ITEMS
+              84:21 QUANTITY
+                84:21 NUMBER '1'
+                84:23 UNIT 'ms'
+          84:27 REFERENCE
+            84:27 NAME 'piston_x'

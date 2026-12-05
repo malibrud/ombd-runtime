@@ -224,6 +224,11 @@ static LoadCase loadCases[] =
 
     // properties of each element
     { TEST_GRAVITY "system s {\nunits: m, kg;\n}", NULL, "s", "SYSTEM s@top", "" },
+
+    // an axis code is read letter by letter, never looked up, and any right-handed one is legal (§3.6, D219)
+    { TEST_GRAVITY "system s {\naxes: FLU;\n}", NULL, "s", "SYSTEM s@top", "" },
+    { TEST_GRAVITY "system s {\naxes: FRD;\nFRD = 1;\n}", NULL, "s", "SYSTEM s@top VALUE FRD@s", "" },
+    { TEST_GRAVITY "system s {\naxes: FUR;\nsystem t { axes: DRB; }\n}", NULL, "s", "SYSTEM s@top SYSTEM t@s", "" },
     { TEST_GRAVITY "system s {\nbodies { b { mass: 10 kg; inertia: diag(1, 2, 3) kg-m2; cg: (0, 0, 0) m; } }\n}", NULL, "s",
       "SYSTEM s@top BODY b@s", "diag->BUILTIN_FUNCTION@builtin" },
 
@@ -277,6 +282,15 @@ static LoadCase loadCases[] =
     { TEST_GRAVITY "system s {\nc = 1;\nj: universal, c, c, c;\nk: spline, at: c, axis: c;\n}", NULL, "s",
       "SYSTEM s@top VALUE c@s INSTANCE j@s:universal INSTANCE k@s:spline",
       "universal->BUILTIN_TYPE@builtin c->VALUE@s c->VALUE@s c->VALUE@s spline->BUILTIN_TYPE@builtin c->VALUE@s c->VALUE@s" },
+    { TEST_GRAVITY "system s {\nc = 1;\nj: distance, c, c;\n}", NULL, "s",
+      "SYSTEM s@top VALUE c@s INSTANCE j@s:distance", "distance->BUILTIN_TYPE@builtin c->VALUE@s c->VALUE@s" },
+
+    // a map: its axis names are its own (`in time:` is no reference), its grids are expressions,
+    // and its labels are no names (§3.2, §4.6, D124); a refinement keeps its axes (D200)
+    { TEST_GRAVITY "system s {\nt = [0, 1];\nlinear = 2;\nmaps {\nq = map { in time: t, edges: error; out y: [0, linear]; interp: linear; edges: periodic; }\n"
+      "n = q, interp: step;\n}\n}", NULL, "s",
+      "SYSTEM s@top VALUE t@s VALUE linear@s DEFINITION q@s:map DEFINITION n@s:map",
+      "map->BUILTIN_TYPE@builtin t->VALUE@s linear->VALUE@s q->DEFINITION@s" },
 
     // a slot may hold a built-in connector type, written directly (D170)
     { TEST_GRAVITY "system s {\nbodies { b { mass: 1; cg: (0, 0, 0); inertia: 1; } }\nassembly { world <lock> b; }\n}", NULL, "s",
@@ -489,12 +503,54 @@ static LoadErrorCase loadErrorCases[] =
     { "system s {\nbodies { b { points { units: in; } } }\n}", NULL, 0, 2, 23, "a body uses its system's units (D203)" },
     { "system s {\nj: revolute { units: m; }\n}", NULL, 0, 2, 15, "a revolute uses its system's units (D203)" },
 
+    // only a system states axes, and its code is checked where it is written (§3.6, D219)
+    { "system s {\nbodies { b { axes: FLU; } }\n}", NULL, 0, 2, 14, "'axes:' is stated only directly in a system; a body uses its system's axes (D219)" },
+    { "system s {\nj: revolute { axes: FLU; }\n}", NULL, 0, 2, 15, "a revolute uses its system's axes (D219)" },
+    { TEST_GRAVITY "system s {\n}\nsimulation {\naxes: FLU;\n}", NULL, 0, 5, 1, "'axes:' is stated only directly in a system" },
+    { TEST_GRAVITY "system s {\naxes: FRU;\n}", NULL, 0, 3, 7, "'FRU' is left-handed; an axis code must be right-handed, x × y = z ('FRD' flips z) (D218, D219)" },
+    { TEST_GRAVITY "system s {\naxes: BUR;\n}", NULL, 0, 3, 7, "'BUR' is left-handed; an axis code must be right-handed, x × y = z ('BUL' flips z)" },
+    { TEST_GRAVITY "system s {\naxes: FL;\n}", NULL, 0, 3, 7, "'FL' is not three letters; 'axes:' takes one letter each from F/B, L/R and U/D" },
+    { TEST_GRAVITY "system s {\naxes: FLUX;\n}", NULL, 0, 3, 7, "'FLUX' is not three letters" },
+    { TEST_GRAVITY "system s {\naxes: FLX;\n}", NULL, 0, 3, 7, "'X' in 'FLX' is not an axis letter; use F or B, L or R, U or D (D219)" },
+    { TEST_GRAVITY "system s {\naxes: flu;\n}", NULL, 0, 3, 7, "'f' in 'flu' is not an axis letter" },
+    { TEST_GRAVITY "system s {\naxes: FBU;\n}", NULL, 0, 3, 7, "'FBU' takes two letters from F/B; 'axes:' takes one letter each from F/B, L/R and U/D (D219)" },
+    { TEST_GRAVITY "system s {\naxes: 1;\n}", NULL, 0, 3, 7, "'axes:' takes a three-letter code, one letter each from F/B, L/R and U/D, as 'axes: FLU;' (§3.6, D219)" },
+    { TEST_GRAVITY "system s {\naxes: FLU;\naxes: FLU;\n}", NULL, 0, 4, 1, "property 'axes' is set twice; it was first set at 3:1" },
+
     // a universal takes `frame:` or three points, exactly one form (§4.3, D208, D209)
     { "system s {\nf = 1;\nj: universal, frame: f, f, f, f;\n}", NULL, 0, 3, 15, "a universal takes 'frame:' or 3 positional points, never both (§4.3, D209)" },
     { "system s {\nc = 1;\nj: universal, c, c;\n}", NULL, 0, 3, 15, "'universal' takes 3 positional points, and this has 2 (§4.3)" },
     { "system s {\nc = 1;\nj: universal, c, c, c, c;\n}", NULL, 0, 3, 15, "takes 3 positional points, and this has 4" },
     { "system s {\nj: universal;\n}", NULL,          0, 2, 1,  "'j' needs 'frame:' or 3 positional points (§4.3, D209)" },
     { "system s {\nj: universal { }\n}", NULL,       0, 2, 1,  "'j' needs 'frame:' or 3 positional points" },
+    // a map's axis lines: at least one `in`, exactly one `out`, one name each (§3.2, §4.6)
+    { "system s {\nq = map { in x: [0, 1]; }\n}", NULL,                0, 2, 1,  "map 'q' needs an 'out' line (§4.6)" },
+    { "system s {\nq = map { out y: [0, 1]; }\n}", NULL,               0, 2, 1,  "map 'q' needs at least one 'in' line (§4.6)" },
+    { "system s {\nq = map, interp: linear;\n}", NULL,                 0, 2, 1,  "map 'q' needs at least one 'in' line" },
+    { "system s {\nq = map { in x: [0, 1]; out y: [0, 1]; out z: [0, 1]; }\n}", NULL, 0, 2, 40, "a map has exactly one 'out' line (§4.6)" },
+    { "system s {\nq = map { in x: [0, 1]; in x: [0, 1]; out y: [[1, 2; 3, 4]]; }\n}", NULL, 0, 2, 28,
+      "this map already has an axis or output named 'x', at 2:14 (§3.2, §4.6)" },
+    { "system s {\nq = map { in x: [0, 1]; out x: [0, 1]; }\n}", NULL,  0, 2, 29, "already has an axis or output named 'x'" },
+    { "system s {\nq = map { in x: [0, 1], interp: linear; out y: [0, 1]; }\n}", NULL, 0, 2, 25,
+      "an 'in' line takes its grid, then optionally 'edges:' (§4.6)" },
+    { "system s {\nq = map { in x: [0, 1], edges: clamp, edges: clamp; out y: [0, 1]; }\n}", NULL, 0, 2, 39, "an 'in' line sets 'edges:' once (§4.6)" },
+    { "system s {\nq = map { in x: [0, 1]; out y: [0, 1], edges: clamp; }\n}", NULL, 0, 2, 40, "an 'out' line takes only its grid (§4.6)" },
+    { "system s {\nq = map { in x: [0, 1]; out y: [0, 1]; interp: spline; }\n}", NULL, 0, 2, 48,
+      "'interp' takes one of the labels linear/cubic/step (§4)" },
+    { "system s {\nq = map { in x: [0, 1], edges: wrap; out y: [0, 1]; }\n}", NULL, 0, 2, 32,
+      "'edges' takes one of the labels clamp/extrapolate/periodic/error (§4)" },
+    { "system s {\nq = map { in x: [0, 1]; out y: [0, 1]; edges: 2; }\n}", NULL, 0, 2, 47, "'edges' takes one of the labels" },
+    { "system s {\nq: map { in x: [0, 1]; out y: [0, 1]; }\n}", NULL,  0, 2, 1,
+      "a map is defined with '=', as in 'q = map { ... }', or written inline as a property's value (§4.6)" },
+    { "system s {\nq = map { in x: [0, 1]; out y: [0, 1]; }\nk: q;\n}", NULL, 0, 3, 1, "a map is defined with '='" },
+    { "system s {\nq = map { in x: [0, 1]; out y: [0, 1]; }\nn = q, at: 1;\n}", NULL, 0, 3, 8, "'at' is not a property of map" },
+    // a distance takes exactly two points, and only in the line form (§4.3, D152)
+    { "system s {\nc = 1;\nj: distance, c;\n}", NULL, 0, 3, 14, "'distance' takes 2 positional points, and this has 1 (§4.3)" },
+    { "system s {\nc = 1;\nj: distance, c, c, c;\n}", NULL, 0, 3, 14, "takes 2 positional points, and this has 3" },
+    { "system s {\nj: distance;\n}", NULL,           0, 2, 4,  "'distance' takes 2 positional points, and this has none (§4.3)" },
+    { "system s {\nj: distance { }\n}", NULL,        0, 2, 4,  "'distance' takes 2 positional points, which only the line form has, so it has no block form (§4.3, D152)" },
+    { "system s {\nc = 1;\nj: distance, at: c, c, c;\n}", NULL, 0, 3, 14, "at" },
+    { "system s {\nc = 1;\nd = distance, c, c;\n}", NULL, 0, 3, 5, "'distance' has no law to share, so it can't be a shared definition (D152)" },
     { "system s {\nc = 1;\nj: spherical, c;\n}", NULL, 0, 3, 15, "'spherical' takes no positional items" },
     { "system s {\nj: spherical;\n}", NULL,          0, 2, 1,  "'j' is missing the required property 'at'" },
     { "system s {\nc = 1;\nj: prismatic, at: c;\n}", NULL, 0, 3, 1, "'j' is missing the required property 'axis'" },
