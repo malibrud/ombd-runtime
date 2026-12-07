@@ -1,0 +1,1814 @@
+// ir.cpp -- lowering a checked model to the IR (Unreal.md U17, U18, U19).
+//
+// In order, stopping at the first error:
+//
+//   1. the systems, the root's axis code, and gravity
+//   2. the bodies, in declaration order
+//   3. the joints, one per link, in the assembly's order
+//   4. the drivers, then `simulation`'s horizon and outputs; the signal graph
+//      grows from their sources, so it holds only what something uses
+//
+// Static values are computed here in SI, from the numbers as written and the
+// factors the types stage recorded. A value lowered to a signal is folded to
+// a constant when it is static, and a named value keeps its name, so a back
+// end can emit `crank_speed` rather than a bare number.
+
+#include "ir.h"
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const double IR_PI = 3.14159265358979323846;
+
+// The lowerer's state. It lives on tryLowerModel's stack.
+struct Lowerer
+{
+    const Model *model;
+    LoadError   *error;
+    IrModel     *ir;
+    uint32_t    *bodyOf;         // parallel to model->symbols: an IR body index, or 0
+    uint32_t    *jointOf;        // parallel to model->symbols: an IR joint index + 1, or 0
+    uint32_t    *signalOf;       // parallel to model->symbols: a named value's signal, or 0
+    uint32_t     timeSignal;     // the one TIME node, or 0
+    uint32_t     signalCapacity;
+};
+
+//////////////////////////////////////////////////////////////////////////////
+// Errors and tree access
+//////////////////////////////////////////////////////////////////////////////
+
+// Record an error at a token and return false, for `return Lowerer_failAt(...)`.
+static bool Lowerer_failAt( Lowerer *l, uint32_t unit, uint32_t token, const char *format, ... )
+{
+    const Token *t = &l->model->units[ unit ].tokens.data[ token ];
+    LoadError   *e = l->error;
+    e->unit = unit;
+    e->line = t->line;
+    e->col  = t->col;
+
+    va_list args;
+    va_start( args, format );
+    vsnprintf( e->message, sizeof( e->message ), format, args );
+    va_end( args );
+    return false;
+}
+
+static const Node *Lowerer_node( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    return &l->model->units[ unit ].ast.nodes[ node ];
+}
+
+static NodeKind Lowerer_kind( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    return Lowerer_node( l, unit, node )->kind;
+}
+
+static uint32_t Lowerer_child( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    return Lowerer_node( l, unit, node )->child;
+}
+
+static uint32_t Lowerer_next( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    return Lowerer_node( l, unit, node )->next;
+}
+
+// The node's first token, where an error about it is reported.
+static uint32_t Lowerer_at( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    return Lowerer_node( l, unit, node )->firstToken;
+}
+
+static const NodeInfo *Lowerer_info( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    return &l->model->units[ unit ].info[ node ];
+}
+
+static const ValueInfo *Lowerer_value( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    return &l->model->units[ unit ].values[ node ];
+}
+
+static const char *Lowerer_text( const Lowerer *l, uint32_t unit, uint32_t token, uint32_t *length )
+{
+    const Unit  *u = &l->model->units[ unit ];
+    const Token *t = &u->tokens.data[ token ];
+    *length = t->len;
+    return u->source.text + t->offset;
+}
+
+// Is the node's own token this word?
+static bool Lowerer_is( const Lowerer *l, uint32_t unit, uint32_t node, const char *word )
+{
+    uint32_t    length;
+    const char *text = Lowerer_text( l, unit, Lowerer_node( l, unit, node )->token, &length );
+    return strlen( word ) == length && memcmp( text, word, length ) == 0;
+}
+
+// The symbol a NAME node refers to, or NULL.
+static const Symbol *Lowerer_referent( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    if ( Lowerer_kind( l, unit, node ) != NODE_NAME ) return NULL;
+    const NodeInfo *info = Lowerer_info( l, unit, node );
+    if ( info->role != ROLE_REFERENCE || info->symbol == 0 ) return NULL;
+    return &l->model->symbols[ info->symbol ];
+}
+
+static bool Symbol_is( const Symbol *s, const char *name )
+{
+    return strlen( name ) == s->length && memcmp( s->name, name, s->length ) == 0;
+}
+
+// The value node of the `=` statement that declares symbol `s`.
+static uint32_t Lowerer_valueNode( const Lowerer *l, const Symbol *s )
+{
+    uint32_t key   = Lowerer_child( l, s->unit, s->node );
+    uint32_t items = Lowerer_next( l, s->unit, key );
+    return Lowerer_child( l, s->unit, items );
+}
+
+// The user value a NAME node refers to, or NULL.
+static const Symbol *Lowerer_valueSymbol( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    const Symbol *s = Lowerer_referent( l, unit, node );
+    return s != NULL && s->kind == SYM_VALUE ? s : NULL;
+}
+
+// The factor that takes a node's numbers to SI: its own, or 1 for none.
+static double Lowerer_factorOf( const Lowerer *l, uint32_t unit, uint32_t node )
+{
+    double factor = Lowerer_value( l, unit, node )->factor;
+    return factor != 0.0 ? factor : 1.0;
+}
+
+static void *Lowerer_allocate( uint32_t count, size_t size )
+{
+    void *memory = calloc( count > 0 ? count : 1, size );
+    if ( memory == NULL )
+    {
+        fprintf( stderr, "ombdc: out of memory\n" );
+        exit( 1 );
+    }
+    return memory;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Vectors and rotations
+//////////////////////////////////////////////////////////////////////////////
+
+static double Vector_dot( const double a[3], const double b[3] )
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+static void Vector_cross( const double a[3], const double b[3], double out[3] )
+{
+    double x[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+    out[0] = x[0];
+    out[1] = x[1];
+    out[2] = x[2];
+}
+
+// Scale to length 1. False for a zero vector.
+static bool Vector_normalize( double v[3] )
+{
+    double length = sqrt( Vector_dot( v, v ) );
+    if ( !( length > 0.0 ) ) return false;
+    for ( uint32_t i = 0 ; i < 3 ; i++ ) v[i] /= length;
+    return true;
+}
+
+static void Frame_identity( IrFrame *f )
+{
+    memset( f, 0, sizeof( *f ) );
+    f->axis[0][0] = 1.0;
+    f->axis[1][1] = 1.0;
+    f->axis[2][2] = 1.0;
+}
+
+// Axes with z along `z`, which has length 1. x is the part of the root axis
+// least aligned with z that is perpendicular to it, so the choice is fixed.
+static void Frame_alongZ( IrFrame *f, const double z[3] )
+{
+    uint32_t pick = 0;
+    for ( uint32_t i = 1 ; i < 3 ; i++ )
+    {
+        if ( fabs( z[i] ) < fabs( z[ pick ] ) ) pick = i;
+    }
+    double x[3] = { 0.0, 0.0, 0.0 };
+    x[ pick ] = 1.0;
+    double along = Vector_dot( x, z );
+    for ( uint32_t i = 0 ; i < 3 ; i++ ) x[i] -= along * z[i];
+    Vector_normalize( x );
+    for ( uint32_t i = 0 ; i < 3 ; i++ )
+    {
+        f->axis[0][i] = x[i];
+        f->axis[2][i] = z[i];
+    }
+    Vector_cross( f->axis[2], f->axis[0], f->axis[1] );
+}
+
+// The axes of a rotation matrix: its columns.
+static void Rotation_fromMatrix( const double m[9], double axis[3][3] )
+{
+    for ( uint32_t c = 0 ; c < 3 ; c++ )
+    {
+        for ( uint32_t r = 0 ; r < 3 ; r++ ) axis[c][r] = m[ 3 * r + c ];
+    }
+}
+
+static void Matrix_multiply( const double a[9], const double b[9], double out[9] )
+{
+    double m[9];
+    for ( uint32_t r = 0 ; r < 3 ; r++ )
+    {
+        for ( uint32_t c = 0 ; c < 3 ; c++ )
+        {
+            m[ 3 * r + c ] = a[ 3 * r ] * b[c] + a[ 3 * r + 1 ] * b[ 3 + c ] + a[ 3 * r + 2 ] * b[ 6 + c ];
+        }
+    }
+    memcpy( out, m, sizeof( m ) );
+}
+
+// A rotation about a unit axis (Rodrigues).
+static void Matrix_axisAngle( const double u[3], double angle, double m[9] )
+{
+    double c = cos( angle );
+    double s = sin( angle );
+    double t = 1.0 - c;
+    m[0] = t * u[0] * u[0] + c;        m[1] = t * u[0] * u[1] - s * u[2]; m[2] = t * u[0] * u[2] + s * u[1];
+    m[3] = t * u[0] * u[1] + s * u[2]; m[4] = t * u[1] * u[1] + c;        m[5] = t * u[1] * u[2] - s * u[0];
+    m[6] = t * u[0] * u[2] - s * u[1]; m[7] = t * u[1] * u[2] + s * u[0]; m[8] = t * u[2] * u[2] + c;
+}
+
+// The nearest exact rotation: the orthogonal polar factor, by Newton's
+// iteration M <- (M + M^-T) / 2 (§2.9, D213). The types stage has checked
+// that M is within 1e-3 of a rotation, so this converges in a few steps.
+static void Matrix_snapToRotation( double m[9] )
+{
+    for ( uint32_t step = 0 ; step < 20 ; step++ )
+    {
+        double cof[9] = {
+            m[4] * m[8] - m[5] * m[7], m[5] * m[6] - m[3] * m[8], m[3] * m[7] - m[4] * m[6],
+            m[2] * m[7] - m[1] * m[8], m[0] * m[8] - m[2] * m[6], m[1] * m[6] - m[0] * m[7],
+            m[1] * m[5] - m[2] * m[4], m[2] * m[3] - m[0] * m[5], m[0] * m[4] - m[1] * m[3],
+        };
+        double det    = m[0] * cof[0] + m[1] * cof[1] + m[2] * cof[2];
+        double change = 0.0;
+        for ( uint32_t i = 0 ; i < 9 ; i++ )
+        {
+            double next = 0.5 * ( m[i] + cof[i] / det );      // M^-T is the cofactor matrix over det
+            change = fmax( change, fabs( next - m[i] ) );
+            m[i] = next;
+        }
+        if ( change <= 1e-16 ) break;
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Static values, in SI
+//////////////////////////////////////////////////////////////////////////////
+
+// A static value is known before time starts (D210): built from literals,
+// named values, `pi` and the built-in functions, with no `time`, signal or
+// port in it. Each of these returns false for a value that isn't static, or
+// for a form the IR doesn't lower yet; the caller reports which.
+
+static bool Lowerer_scalar( const Lowerer *l, uint32_t unit, uint32_t node, double *value );
+static bool Lowerer_triple( const Lowerer *l, uint32_t unit, uint32_t node, double p[3] );
+
+// The name of a call's callee, or "".
+static void Lowerer_callee( const Lowerer *l, uint32_t unit, uint32_t call, char *name, uint32_t size )
+{
+    uint32_t callee = Lowerer_child( l, unit, call );
+    name[0] = '\0';
+    if ( Lowerer_kind( l, unit, callee ) != NODE_NAME ) return;
+    uint32_t    length;
+    const char *text = Lowerer_text( l, unit, Lowerer_node( l, unit, callee )->token, &length );
+    if ( length >= size ) return;
+    memcpy( name, text, length );
+    name[ length ] = '\0';
+}
+
+static bool Lowerer_staticCall( const Lowerer *l, uint32_t unit, uint32_t node, double *value )
+{
+    char name[16];
+    Lowerer_callee( l, unit, node, name, sizeof( name ) );
+
+    double   x[8];
+    uint32_t n = 0;
+    for ( uint32_t a = Lowerer_next( l, unit, Lowerer_child( l, unit, node ) ) ; a != 0 ; a = Lowerer_next( l, unit, a ) )
+    {
+        if ( n == 8 || !Lowerer_scalar( l, unit, a, &x[n] ) ) return false;
+        n++;
+    }
+    if ( n == 0 ) return false;
+
+    if      ( strcmp( name, "sin" ) == 0 )   *value = sin( x[0] );
+    else if ( strcmp( name, "cos" ) == 0 )   *value = cos( x[0] );
+    else if ( strcmp( name, "tan" ) == 0 )   *value = tan( x[0] );
+    else if ( strcmp( name, "asin" ) == 0 )  *value = asin( x[0] );
+    else if ( strcmp( name, "acos" ) == 0 )  *value = acos( x[0] );
+    else if ( strcmp( name, "atan2" ) == 0 && n == 2 ) *value = atan2( x[0], x[1] );
+    else if ( strcmp( name, "sqrt" ) == 0 )  *value = sqrt( x[0] );
+    else if ( strcmp( name, "exp" ) == 0 )   *value = exp( x[0] );
+    else if ( strcmp( name, "log" ) == 0 )   *value = log( x[0] );
+    else if ( strcmp( name, "abs" ) == 0 )   *value = fabs( x[0] );
+    else if ( strcmp( name, "min" ) == 0 || strcmp( name, "max" ) == 0 )
+    {
+        bool isMin = name[1] == 'i';
+        *value = x[0];
+        for ( uint32_t i = 1 ; i < n ; i++ ) *value = isMin ? fmin( *value, x[i] ) : fmax( *value, x[i] );
+    }
+    else return false;
+    return true;
+}
+
+// The operator of a BINARY node, among those the IR lowers.
+static bool Lowerer_binaryOp( const Lowerer *l, uint32_t unit, uint32_t node, BinaryOp *op )
+{
+    uint32_t token = Lowerer_node( l, unit, node )->token;
+    switch ( l->model->units[ unit ].tokens.data[ token ].kind )
+    {
+    case TOK_PLUS:  *op = OP_ADD;      return true;
+    case TOK_MINUS: *op = OP_SUBTRACT; return true;
+    case TOK_STAR:  *op = OP_MULTIPLY; return true;
+    case TOK_SLASH: *op = OP_DIVIDE;   return true;
+    default:
+        if ( Lowerer_is( l, unit, node, "mod" ) )
+        {
+            *op = OP_MOD;
+            return true;
+        }
+        return false;
+    }
+}
+
+static double BinaryOp_apply( BinaryOp op, double a, double b )
+{
+    switch ( op )
+    {
+    case OP_ADD:      return a + b;
+    case OP_SUBTRACT: return a - b;
+    case OP_MULTIPLY: return a * b;
+    case OP_DIVIDE:   return a / b;
+    case OP_MOD:      return a - b * floor( a / b );            // floored (D163)
+    default:          return 0.0;
+    }
+}
+
+// .x, .y or .z: 0, 1 or 2; else 3.
+static uint32_t Lowerer_component( const Lowerer *l, uint32_t unit, uint32_t name )
+{
+    if ( Lowerer_is( l, unit, name, "x" ) ) return 0;
+    if ( Lowerer_is( l, unit, name, "y" ) ) return 1;
+    if ( Lowerer_is( l, unit, name, "z" ) ) return 2;
+    return 3;
+}
+
+static bool Lowerer_scalar( const Lowerer *l, uint32_t unit, uint32_t node, double *value )
+{
+    if ( Lowerer_value( l, unit, node )->type != TYPE_SCALAR ) return false;
+
+    switch ( Lowerer_kind( l, unit, node ) )
+    {
+    case NODE_NUMBER:
+    {
+        uint32_t    length;
+        const char *text = Lowerer_text( l, unit, Lowerer_node( l, unit, node )->token, &length );
+        char        spelling[64];
+        if ( length >= sizeof( spelling ) ) return false;
+        memcpy( spelling, text, length );
+        spelling[ length ] = '\0';
+        *value = strtod( spelling, NULL ) * Lowerer_factorOf( l, unit, node );
+        return true;
+    }
+
+    case NODE_QUANTITY:
+    {
+        double inner;
+        if ( !Lowerer_scalar( l, unit, Lowerer_child( l, unit, node ), &inner ) ) return false;
+        *value = inner * Lowerer_factorOf( l, unit, node );
+        return true;
+    }
+
+    case NODE_NAME:
+    {
+        const Symbol *s = Lowerer_referent( l, unit, node );
+        if ( s == NULL ) return false;
+        if ( s->kind == SYM_BUILTIN_VALUE && Symbol_is( s, "pi" ) )
+        {
+            *value = IR_PI;
+            return true;
+        }
+        if ( s->kind != SYM_VALUE ) return false;                // `time`, a body, an element: no static value
+        return Lowerer_scalar( l, s->unit, Lowerer_valueNode( l, s ), value );
+    }
+
+    case NODE_UNARY:
+    {
+        TokenKind op = l->model->units[ unit ].tokens.data[ Lowerer_node( l, unit, node )->token ].kind;
+        if ( op != TOK_MINUS && op != TOK_PLUS ) return false;
+        if ( !Lowerer_scalar( l, unit, Lowerer_child( l, unit, node ), value ) ) return false;
+        if ( op == TOK_MINUS ) *value = -*value;
+        return true;
+    }
+
+    case NODE_BINARY:
+    {
+        uint32_t left  = Lowerer_child( l, unit, node );
+        uint32_t right = Lowerer_next( l, unit, left );
+        BinaryOp op;
+        double   a;
+        double   b;
+        if ( !Lowerer_binaryOp( l, unit, node, &op ) ) return false;
+        if ( !Lowerer_scalar( l, unit, left, &a ) || !Lowerer_scalar( l, unit, right, &b ) ) return false;
+        *value = BinaryOp_apply( op, a, b );
+        return true;
+    }
+
+    case NODE_CALL:
+        return Lowerer_staticCall( l, unit, node, value );
+
+    case NODE_ACCESS:                                            // a static point's or vector's component
+    {
+        uint32_t base = Lowerer_child( l, unit, node );
+        uint32_t c    = Lowerer_component( l, unit, Lowerer_next( l, unit, base ) );
+        double   p[3];
+        if ( c == 3 || !Lowerer_triple( l, unit, base, p ) ) return false;
+        *value = p[c];
+        return true;
+    }
+
+    default:
+        return false;
+    }
+}
+
+// Entries in brackets, each scaled by `scale`; exactly `count` of them.
+static bool Lowerer_entries( const Lowerer *l, uint32_t unit, uint32_t first, double scale, double *out, uint32_t count )
+{
+    uint32_t i = 0;
+    for ( uint32_t e = first ; e != 0 ; e = Lowerer_next( l, unit, e ) )
+    {
+        if ( i == count || !Lowerer_scalar( l, unit, e, &out[i] ) ) return false;
+        out[ i++ ] *= scale;
+    }
+    return i == count;
+}
+
+// A static point or vector, in SI.
+static bool Lowerer_triple( const Lowerer *l, uint32_t unit, uint32_t node, double p[3] )
+{
+    ValueType type = Lowerer_value( l, unit, node )->type;
+    if ( type != TYPE_POINT && type != TYPE_VECTOR ) return false;
+
+    switch ( Lowerer_kind( l, unit, node ) )
+    {
+    case NODE_POINT:
+    case NODE_LIST:
+        return Lowerer_entries( l, unit, Lowerer_child( l, unit, node ), Lowerer_factorOf( l, unit, node ), p, 3 );
+
+    case NODE_QUANTITY:
+    {
+        uint32_t inner = Lowerer_child( l, unit, node );
+        NodeKind kind  = Lowerer_kind( l, unit, inner );
+        if ( kind != NODE_POINT && kind != NODE_LIST ) return false;
+        return Lowerer_entries( l, unit, Lowerer_child( l, unit, inner ), Lowerer_factorOf( l, unit, node ), p, 3 );
+    }
+
+    case NODE_NAME:
+    {
+        const Symbol *s = Lowerer_valueSymbol( l, unit, node );
+        if ( s == NULL ) return false;
+        return Lowerer_triple( l, s->unit, Lowerer_valueNode( l, s ), p );
+    }
+
+    case NODE_UNARY:
+    {
+        TokenKind op = l->model->units[ unit ].tokens.data[ Lowerer_node( l, unit, node )->token ].kind;
+        if ( op != TOK_MINUS && op != TOK_PLUS ) return false;
+        if ( !Lowerer_triple( l, unit, Lowerer_child( l, unit, node ), p ) ) return false;
+        if ( op == TOK_MINUS ) for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = -p[i];
+        return true;
+    }
+
+    case NODE_BINARY:
+    {
+        uint32_t left  = Lowerer_child( l, unit, node );
+        uint32_t right = Lowerer_next( l, unit, left );
+        BinaryOp op;
+        double   a[3];
+        double   b[3];
+        double   s;
+        if ( !Lowerer_binaryOp( l, unit, node, &op ) ) return false;
+        switch ( op )
+        {
+        case OP_ADD:
+        case OP_SUBTRACT:
+            if ( !Lowerer_triple( l, unit, left, a ) || !Lowerer_triple( l, unit, right, b ) ) return false;
+            for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = op == OP_ADD ? a[i] + b[i] : a[i] - b[i];
+            return true;
+
+        case OP_MULTIPLY:
+            if ( Lowerer_scalar( l, unit, left, &s ) && Lowerer_triple( l, unit, right, a ) ) {}
+            else if ( Lowerer_triple( l, unit, left, a ) && Lowerer_scalar( l, unit, right, &s ) ) {}
+            else return false;
+            for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = s * a[i];
+            return true;
+
+        case OP_DIVIDE:
+            if ( !Lowerer_triple( l, unit, left, a ) || !Lowerer_scalar( l, unit, right, &s ) ) return false;
+            for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = a[i] / s;
+            return true;
+
+        default:
+            return false;
+        }
+    }
+
+    case NODE_CALL:                                              // mid(a, b) and avg(a, ...): the centroid (D40)
+    {
+        char name[16];
+        Lowerer_callee( l, unit, node, name, sizeof( name ) );
+        if ( strcmp( name, "mid" ) != 0 && strcmp( name, "avg" ) != 0 ) return false;
+        double   sum[3] = { 0.0, 0.0, 0.0 };
+        uint32_t n      = 0;
+        for ( uint32_t a = Lowerer_next( l, unit, Lowerer_child( l, unit, node ) ) ; a != 0 ; a = Lowerer_next( l, unit, a ) )
+        {
+            double q[3];
+            if ( !Lowerer_triple( l, unit, a, q ) ) return false;
+            for ( uint32_t i = 0 ; i < 3 ; i++ ) sum[i] += q[i];
+            n++;
+        }
+        if ( n == 0 ) return false;
+        for ( uint32_t i = 0 ; i < 3 ; i++ ) p[i] = sum[i] / n;
+        return true;
+    }
+
+    default:
+        return false;
+    }
+}
+
+// A static 3×3 matrix, row by row, in SI. A grid under a unit is typed as
+// a grid, and the quantity around it as the matrix, so the type isn't asked.
+static bool Lowerer_matrix( const Lowerer *l, uint32_t unit, uint32_t node, double m[9] )
+{
+    switch ( Lowerer_kind( l, unit, node ) )
+    {
+    case NODE_CALL:
+    {
+        char name[16];
+        Lowerer_callee( l, unit, node, name, sizeof( name ) );
+        if ( strcmp( name, "diag" ) != 0 ) return false;
+        double d[3];
+        if ( !Lowerer_entries( l, unit, Lowerer_next( l, unit, Lowerer_child( l, unit, node ) ), 1.0, d, 3 ) ) return false;
+        memset( m, 0, 9 * sizeof( double ) );
+        m[0] = d[0];
+        m[4] = d[1];
+        m[8] = d[2];
+        return true;
+    }
+
+    case NODE_GRID:
+    {
+        uint32_t row = Lowerer_child( l, unit, node );
+        for ( uint32_t r = 0 ; r < 3 ; r++, row = Lowerer_next( l, unit, row ) )
+        {
+            if ( row == 0 || !Lowerer_entries( l, unit, Lowerer_child( l, unit, row ), 1.0, &m[ 3 * r ], 3 ) ) return false;
+        }
+        return row == 0;
+    }
+
+    case NODE_QUANTITY:
+    {
+        if ( !Lowerer_matrix( l, unit, Lowerer_child( l, unit, node ), m ) ) return false;
+        double factor = Lowerer_factorOf( l, unit, node );
+        for ( uint32_t i = 0 ; i < 9 ; i++ ) m[i] *= factor;
+        return true;
+    }
+
+    case NODE_NAME:
+    {
+        const Symbol *s = Lowerer_valueSymbol( l, unit, node );
+        if ( s == NULL ) return false;
+        return Lowerer_matrix( l, s->unit, Lowerer_valueNode( l, s ), m );
+    }
+
+    default:
+        return false;
+    }
+}
+
+// An axis letter's index: X 0, Y 1, Z 2; else 3.
+static uint32_t Axis_index( char letter )
+{
+    return letter == 'X' ? 0 : letter == 'Y' ? 1 : letter == 'Z' ? 2 : 3;
+}
+
+// A point triad (§2.9): the origin, a point on the tag's first axis, and a
+// point toward its second. The types stage has checked the tag and that the
+// points are not collinear, when they are static.
+static bool Lowerer_triad( const Lowerer *l, uint32_t unit, uint32_t first, double axis[3][3] )
+{
+    double   p[3][3];
+    uint32_t e = first;
+    for ( uint32_t i = 0 ; i < 3 ; i++, e = Lowerer_next( l, unit, e ) )
+    {
+        if ( !Lowerer_triple( l, unit, e, p[i] ) ) return false;
+    }
+    uint32_t    length;
+    const char *tag = Lowerer_text( l, unit, Lowerer_node( l, unit, e )->token, &length );   // with its quotes
+    uint32_t    a   = Axis_index( tag[2] );
+    uint32_t    b   = Axis_index( tag[3] );
+    uint32_t    c   = 3 - a - b;
+
+    double u[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] };
+    double w[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
+    if ( !Vector_normalize( u ) ) return false;
+    double along = Vector_dot( w, u );
+    for ( uint32_t i = 0 ; i < 3 ; i++ ) w[i] -= along * u[i];
+    if ( !Vector_normalize( w ) ) return false;
+
+    double third[3];
+    if ( ( a + 1 ) % 3 == b ) Vector_cross( u, w, third );      // X then Y, Y then Z, Z then X
+    else                      Vector_cross( w, u, third );
+    for ( uint32_t i = 0 ; i < 3 ; i++ )
+    {
+        axis[a][i] = u[i];
+        axis[b][i] = w[i];
+        axis[c][i] = third[i];
+    }
+    return true;
+}
+
+// Euler or Tait–Bryan angles (D140): primed labels compose intrinsically,
+// unprimed ones about the fixed axes. `scale` is the unit after `|>`, if any.
+static bool Lowerer_euler( const Lowerer *l, uint32_t unit, uint32_t first, double scale, double axis[3][3] )
+{
+    double m[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    for ( uint32_t e = first ; e != 0 ; e = Lowerer_next( l, unit, e ) )
+    {
+        uint32_t    label = Lowerer_child( l, unit, e );
+        uint32_t    length;                                      // a primed label is longer than one letter
+        const char *text  = Lowerer_text( l, unit, Lowerer_node( l, unit, label )->token, &length );
+        double      angle;
+        if ( !Lowerer_scalar( l, unit, Lowerer_next( l, unit, label ), &angle ) ) return false;
+
+        double u[3] = { 0.0, 0.0, 0.0 };
+        u[ Axis_index( text[0] ) ] = 1.0;
+        double r[9];
+        Matrix_axisAngle( u, angle * scale, r );
+        if ( length > 1 ) Matrix_multiply( m, r, m );            // intrinsic: about the moved axes
+        else              Matrix_multiply( r, m, m );            // extrinsic: about the fixed ones
+    }
+    Rotation_fromMatrix( m, axis );
+    return true;
+}
+
+// A static orientation, as its axes.
+static bool Lowerer_rotation( const Lowerer *l, uint32_t unit, uint32_t node, double axis[3][3] )
+{
+    switch ( Lowerer_kind( l, unit, node ) )
+    {
+    case NODE_NAME:
+    {
+        const Symbol *s = Lowerer_valueSymbol( l, unit, node );
+        if ( s == NULL ) return false;
+        return Lowerer_rotation( l, s->unit, Lowerer_valueNode( l, s ), axis );
+    }
+
+    case NODE_QUANTITY:                                          // Euler angles under the unit after `|>`
+    {
+        uint32_t inner = Lowerer_child( l, unit, node );
+        if ( Lowerer_kind( l, unit, inner ) != NODE_ORIENTATION ) return false;
+        uint32_t first = Lowerer_child( l, unit, inner );
+        if ( Lowerer_kind( l, unit, first ) != NODE_PROPERTY ) return false;
+        return Lowerer_euler( l, unit, first, Lowerer_factorOf( l, unit, node ), axis );
+    }
+
+    case NODE_QUATERNION:
+    {
+        double   q[4];
+        uint32_t n = 0;
+        for ( uint32_t e = Lowerer_child( l, unit, node ) ; e != 0 ; e = Lowerer_next( l, unit, e ) )
+        {
+            if ( n == 4 || !Lowerer_scalar( l, unit, e, &q[n] ) ) return false;
+            n++;
+        }
+        if ( n == 1 ) { q[1] = 0.0; q[2] = 0.0; q[3] = 0.0; }
+        else if ( n != 4 ) return false;
+        double length = sqrt( q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] );
+        if ( !( length > 0.0 ) ) return false;
+        double w = q[0] / length, x = q[1] / length, y = q[2] / length, z = q[3] / length;
+        double m[9] = {
+            1 - 2 * ( y * y + z * z ), 2 * ( x * y - w * z ),     2 * ( x * z + w * y ),
+            2 * ( x * y + w * z ),     1 - 2 * ( x * x + z * z ), 2 * ( y * z - w * x ),
+            2 * ( x * z - w * y ),     2 * ( y * z + w * x ),     1 - 2 * ( x * x + y * y ),
+        };
+        Rotation_fromMatrix( m, axis );
+        return true;
+    }
+
+    case NODE_ORIENTATION:
+    {
+        uint32_t first = Lowerer_child( l, unit, node );
+        uint32_t count = 0;
+        uint32_t last  = 0;
+        for ( uint32_t e = first ; e != 0 ; e = Lowerer_next( l, unit, e ) )
+        {
+            count++;
+            last = e;
+        }
+        if ( Lowerer_kind( l, unit, first ) == NODE_PROPERTY ) return Lowerer_euler( l, unit, first, 1.0, axis );
+        if ( count == 1 && Lowerer_kind( l, unit, first ) == NODE_QUATERNION ) return Lowerer_rotation( l, unit, first, axis );
+        if ( count == 1 )                                        // a matrix
+        {
+            double m[9];
+            if ( !Lowerer_matrix( l, unit, first, m ) ) return false;
+            Matrix_snapToRotation( m );
+            Rotation_fromMatrix( m, axis );
+            return true;
+        }
+        if ( count == 2 )                                        // an angle and an axis
+        {
+            double angle;
+            double u[3];
+            if ( !Lowerer_scalar( l, unit, first, &angle ) ) return false;
+            if ( !Lowerer_triple( l, unit, Lowerer_next( l, unit, first ), u ) || !Vector_normalize( u ) ) return false;
+            double m[9];
+            Matrix_axisAngle( u, angle, m );
+            Rotation_fromMatrix( m, axis );
+            return true;
+        }
+        if ( count == 4 && Lowerer_kind( l, unit, last ) == NODE_STRING ) return Lowerer_triad( l, unit, first, axis );
+        return false;
+    }
+
+    default:
+        return false;
+    }
+}
+
+// A static frame: `<[ p, o ]>`, or a name for one.
+static bool Lowerer_frame( const Lowerer *l, uint32_t unit, uint32_t node, IrFrame *frame )
+{
+    switch ( Lowerer_kind( l, unit, node ) )
+    {
+    case NODE_NAME:
+    {
+        const Symbol *s = Lowerer_valueSymbol( l, unit, node );
+        if ( s == NULL ) return false;
+        return Lowerer_frame( l, s->unit, Lowerer_valueNode( l, s ), frame );
+    }
+
+    case NODE_FRAME:
+    {
+        uint32_t point = Lowerer_child( l, unit, node );
+        return Lowerer_triple( l, unit, point, frame->origin )
+            && Lowerer_rotation( l, unit, Lowerer_next( l, unit, point ), frame->axis );
+    }
+
+    default:
+        return false;
+    }
+}
+
+// The usual error for a value the IR can't compute.
+static bool Lowerer_failStatic( Lowerer *l, uint32_t unit, uint32_t node, const char *what )
+{
+    return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "not implemented yet: lowering this %s to the IR, which takes a value "
+                           "known before time starts here, built from literals, named values and built-in functions (D210)", what );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Properties
+//////////////////////////////////////////////////////////////////////////////
+
+static bool Lowerer_keyIs( const Lowerer *l, uint32_t unit, uint32_t key, const char *name )
+{
+    return Lowerer_is( l, unit, key, name );
+}
+
+// The value of property `name` in a block of statements, or 0.
+static uint32_t Lowerer_blockProperty( const Lowerer *l, uint32_t unit, uint32_t block, const char *name )
+{
+    for ( uint32_t s = Lowerer_child( l, unit, block ) ; s != 0 ; s = Lowerer_next( l, unit, s ) )
+    {
+        if ( Lowerer_kind( l, unit, s ) != NODE_DECLARATION || Lowerer_info( l, unit, s )->role != ROLE_PROPERTY ) continue;
+        uint32_t key = Lowerer_child( l, unit, s );
+        if ( Lowerer_keyIs( l, unit, key, name ) ) return Lowerer_child( l, unit, Lowerer_next( l, unit, key ) );
+    }
+    return 0;
+}
+
+// The value of property `name` on an element declaration, in either shape (D152), or 0.
+static uint32_t Lowerer_elementProperty( const Lowerer *l, uint32_t unit, uint32_t declaration, const char *name )
+{
+    uint32_t key   = Lowerer_child( l, unit, declaration );
+    uint32_t value = Lowerer_next( l, unit, key );
+    uint32_t head  = Lowerer_child( l, unit, value );
+    uint32_t rest  = Lowerer_next( l, unit, head );
+    if ( Lowerer_kind( l, unit, value ) == NODE_TYPED_BLOCK ) return Lowerer_blockProperty( l, unit, rest, name );
+
+    for ( uint32_t item = rest ; item != 0 ; item = Lowerer_next( l, unit, item ) )
+    {
+        if ( Lowerer_kind( l, unit, item ) != NODE_PROPERTY ) continue;
+        uint32_t itemKey = Lowerer_child( l, unit, item );
+        if ( Lowerer_keyIs( l, unit, itemKey, name ) ) return Lowerer_next( l, unit, itemKey );
+    }
+    return 0;
+}
+
+// An element's positional points (§4.3, D209), up to `room`. Returns the count.
+static uint32_t Lowerer_positional( const Lowerer *l, uint32_t unit, uint32_t declaration, uint32_t *points, uint32_t room )
+{
+    uint32_t key   = Lowerer_child( l, unit, declaration );
+    uint32_t value = Lowerer_next( l, unit, key );
+    if ( Lowerer_kind( l, unit, value ) != NODE_ITEMS ) return 0;
+    uint32_t count = 0;
+    for ( uint32_t item = Lowerer_next( l, unit, Lowerer_child( l, unit, value ) ) ; item != 0 ; item = Lowerer_next( l, unit, item ) )
+    {
+        if ( Lowerer_kind( l, unit, item ) == NODE_PROPERTY ) continue;
+        if ( count < room ) points[ count ] = item;
+        count++;
+    }
+    return count;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Systems, gravity and bodies
+//////////////////////////////////////////////////////////////////////////////
+
+// An axis letter of D219, as a unit vector in FLU.
+static void Axes_letterInFlu( char letter, double v[3] )
+{
+    v[0] = letter == 'F' ? 1.0 : letter == 'B' ? -1.0 : 0.0;
+    v[1] = letter == 'L' ? 1.0 : letter == 'R' ? -1.0 : 0.0;
+    v[2] = letter == 'U' ? 1.0 : letter == 'D' ? -1.0 : 0.0;
+}
+
+static bool tryLowerSystems( Lowerer *l )
+{
+    const Model *m    = l->model;
+    IrModel     *ir   = l->ir;
+    for ( uint32_t s = 1 ; s < m->symbolCount ; s++ )
+    {
+        const Symbol *system = &m->symbols[s];
+        if ( system->kind != SYM_SYSTEM || s == m->rootSystem ) continue;
+        return Lowerer_failAt( l, system->unit, system->token, "not implemented yet: the nested system '%.*s' in the IR; its placement in "
+                               "its parent waits on instantiation (D218)", (int)system->length, system->name );
+    }
+
+    const Symbol *root = &m->symbols[ m->rootSystem ];
+    ir->systems     = (IrSystem *)Lowerer_allocate( 1, sizeof( IrSystem ) );
+    ir->systemCount = 1;
+    IrSystem *out = &ir->systems[0];
+    out->name   = root->name;
+    out->length = root->length;
+    out->parent = 0;
+    Frame_identity( &out->pose );
+
+    uint32_t name  = Lowerer_child( l, root->unit, root->node );
+    uint32_t block = Lowerer_next( l, root->unit, name );
+    uint32_t code  = Lowerer_blockProperty( l, root->unit, block, "axes" );
+    uint32_t length;
+    const char *text = Lowerer_text( l, root->unit, Lowerer_node( l, root->unit, code )->token, &length );
+    if ( length != 3 ) return Lowerer_failAt( l, root->unit, Lowerer_at( l, root->unit, code ), "an 'axes:' code is three letters (D219)" );
+    memcpy( out->axes, text, 3 );
+    out->axes[3] = '\0';
+    for ( uint32_t i = 0 ; i < 3 ; i++ ) Axes_letterInFlu( text[i], ir->rootInFlu[i] );
+    return true;
+}
+
+static bool tryLowerGravity( Lowerer *l )
+{
+    const Model *m = l->model;
+    for ( uint32_t u = 0 ; u < m->unitCount ; u++ )
+    {
+        uint32_t node = m->gravityNode;
+        if ( node == 0 || node >= m->units[u].ast.count || Lowerer_kind( l, u, node ) != NODE_DECLARATION ) continue;
+        if ( Lowerer_info( l, u, node )->role != ROLE_PROPERTY ) continue;
+        uint32_t key = Lowerer_child( l, u, node );
+        if ( !Lowerer_keyIs( l, u, key, "gravity" ) ) continue;
+
+        uint32_t value = Lowerer_child( l, u, Lowerer_next( l, u, key ) );
+        if ( !Lowerer_triple( l, u, value, l->ir->gravity ) ) return Lowerer_failStatic( l, u, value, "gravity" );
+        return true;                                             // in the root's axes already (D220)
+    }
+    const Symbol *root = &m->symbols[ m->rootSystem ];
+    return Lowerer_failAt( l, root->unit, root->token, "the IR needs the model's 'gravity:' (§4.11, D31)" );
+}
+
+static bool tryLowerBodies( Lowerer *l )
+{
+    const Model *m     = l->model;
+    IrModel     *ir    = l->ir;
+    uint32_t     count = 1;                                      // the world
+    for ( uint32_t s = 1 ; s < m->symbolCount ; s++ ) count += m->symbols[s].kind == SYM_BODY ? 1 : 0;
+
+    ir->bodies    = (IrBody *)Lowerer_allocate( count, sizeof( IrBody ) );
+    ir->bodyCount = 1;
+    ir->bodies[0].name   = "world";
+    ir->bodies[0].length = 5;
+
+    for ( uint32_t s = 1 ; s < m->symbolCount ; s++ )
+    {
+        const Symbol *body = &m->symbols[s];
+        if ( body->kind != SYM_BODY ) continue;
+
+        uint32_t name    = Lowerer_child( l, body->unit, body->node );
+        uint32_t block   = Lowerer_next( l, body->unit, name );
+        uint32_t mass    = Lowerer_blockProperty( l, body->unit, block, "mass" );
+        uint32_t cg      = Lowerer_blockProperty( l, body->unit, block, "cg" );
+        uint32_t inertia = Lowerer_blockProperty( l, body->unit, block, "inertia" );
+
+        IrBody *out = &ir->bodies[ ir->bodyCount ];
+        out->name   = body->name;
+        out->length = body->length;
+        out->system = 0;                                         // the root: the only system yet
+        if ( !Lowerer_scalar( l, body->unit, mass, &out->mass ) )       return Lowerer_failStatic( l, body->unit, mass, "mass" );
+        if ( !Lowerer_triple( l, body->unit, cg, out->cg ) )            return Lowerer_failStatic( l, body->unit, cg, "cg" );
+        if ( !Lowerer_matrix( l, body->unit, inertia, out->inertia ) )  return Lowerer_failStatic( l, body->unit, inertia, "inertia" );
+        // The inertia's basis is the owning system's axes at the cg (§4.2, D221),
+        // which for the root are the root frame's.
+
+        l->bodyOf[s] = ir->bodyCount++;
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Joints
+//////////////////////////////////////////////////////////////////////////////
+
+static bool IrJointKind_of( const ElementInfo *type, IrJointKind *kind )
+{
+    static const char *const names[ IR_JOINT_KIND_COUNT ] = { "lock", "revolute", "prismatic", "spherical", "universal", "distance" };
+    for ( uint32_t k = 0 ; k < IR_JOINT_KIND_COUNT ; k++ )
+    {
+        if ( strcmp( type->name, names[k] ) == 0 )
+        {
+            *kind = (IrJointKind)k;
+            return true;
+        }
+    }
+    if ( strcmp( type->name, "spline" ) == 0 )                   // an alias of prismatic (D48)
+    {
+        *kind = IR_JOINT_PRISMATIC;
+        return true;
+    }
+    return false;
+}
+
+// An endpoint's IR body.
+static uint32_t Lowerer_endpoint( const Lowerer *l, uint32_t symbol )
+{
+    return l->model->symbols[ symbol ].kind == SYM_BODY ? l->bodyOf[ symbol ] : (uint32_t)IR_WORLD;
+}
+
+// A joint's placement, from its properties (§4.3).
+static bool tryPlaceJoint( Lowerer *l, const Symbol *s, IrJoint *joint )
+{
+    uint32_t unit = s->unit;
+    Frame_identity( &joint->frame );
+
+    switch ( joint->kind )
+    {
+    case IR_JOINT_LOCK:
+        return true;
+
+    case IR_JOINT_REVOLUTE:
+    case IR_JOINT_PRISMATIC:
+    {
+        uint32_t at   = Lowerer_elementProperty( l, unit, s->node, "at" );
+        uint32_t axis = Lowerer_elementProperty( l, unit, s->node, "axis" );
+        double   z[3];
+        if ( !Lowerer_triple( l, unit, at, joint->frame.origin ) ) return Lowerer_failStatic( l, unit, at, "point" );
+        if ( !Lowerer_triple( l, unit, axis, z ) )                 return Lowerer_failStatic( l, unit, axis, "axis" );
+        if ( !Vector_normalize( z ) )
+        {
+            return Lowerer_failAt( l, unit, Lowerer_at( l, unit, axis ), "a joint's axis must not be zero (§4.3)" );
+        }
+        Frame_alongZ( &joint->frame, z );
+        return true;
+    }
+
+    case IR_JOINT_SPHERICAL:
+    {
+        uint32_t at = Lowerer_elementProperty( l, unit, s->node, "at" );
+        if ( !Lowerer_triple( l, unit, at, joint->frame.origin ) ) return Lowerer_failStatic( l, unit, at, "point" );
+        return true;
+    }
+
+    case IR_JOINT_UNIVERSAL:
+    {
+        uint32_t frame = Lowerer_elementProperty( l, unit, s->node, "frame" );
+        if ( frame != 0 )
+        {
+            if ( !Lowerer_frame( l, unit, frame, &joint->frame ) ) return Lowerer_failStatic( l, unit, frame, "frame" );
+            return true;
+        }
+
+        // By points (D209): x along u × w, y along w × x, with u = a − c and w = b − c.
+        uint32_t points[3];
+        double   p[3][3];
+        if ( Lowerer_positional( l, unit, s->node, points, 3 ) != 3 ) return Lowerer_failAt( l, unit, s->token, "a universal takes 'frame:' or three points (§4.3)" );
+        for ( uint32_t i = 0 ; i < 3 ; i++ )
+        {
+            if ( !Lowerer_triple( l, unit, points[i], p[i] ) ) return Lowerer_failStatic( l, unit, points[i], "point" );
+        }
+        double u[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] };
+        double w[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
+        double x[3];
+        double y[3];
+        Vector_cross( u, w, x );
+        Vector_cross( w, x, y );
+        if ( !Vector_normalize( x ) || !Vector_normalize( y ) )
+        {
+            return Lowerer_failAt( l, unit, Lowerer_at( l, unit, points[0] ), "a universal's points c, a and b must not lie on one line (§4.3, D209)" );
+        }
+        memcpy( joint->frame.origin, p[0], sizeof( p[0] ) );
+        memcpy( joint->frame.axis[0], x, sizeof( x ) );
+        memcpy( joint->frame.axis[1], y, sizeof( y ) );
+        Vector_cross( x, y, joint->frame.axis[2] );
+        return true;
+    }
+
+    case IR_JOINT_DISTANCE:
+    {
+        uint32_t points[2];
+        if ( Lowerer_positional( l, unit, s->node, points, 2 ) != 2 ) return Lowerer_failAt( l, unit, s->token, "a distance takes two points (§4.3)" );
+        if ( !Lowerer_triple( l, unit, points[0], joint->frame.origin ) ) return Lowerer_failStatic( l, unit, points[0], "point" );
+        if ( !Lowerer_triple( l, unit, points[1], joint->point ) )        return Lowerer_failStatic( l, unit, points[1], "point" );
+        return true;
+    }
+
+    default:
+        return false;
+    }
+}
+
+static bool tryLowerJoints( Lowerer *l )
+{
+    const Model *m  = l->model;
+    IrModel     *ir = l->ir;
+    ir->joints = (IrJoint *)Lowerer_allocate( m->linkCount, sizeof( IrJoint ) );
+
+    for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
+    {
+        const Link   *link = &m->links[i];
+        const Symbol *c    = &m->symbols[ link->connector ];
+        IrJoint      *out  = &ir->joints[ ir->jointCount ];
+        uint32_t      at   = Lowerer_at( l, link->unit, link->node );
+
+        if ( c->type == NULL || !IrJointKind_of( c->type, &out->kind ) )
+        {
+            return Lowerer_failAt( l, link->unit, at, "not implemented yet: a %s in the IR", c->type != NULL ? c->type->name : "connector" );
+        }
+        out->name     = c->name;
+        out->length   = c->length;
+        out->type     = c->type;
+        out->system   = 0;
+        out->base     = Lowerer_endpoint( l, link->from );
+        out->follower = Lowerer_endpoint( l, link->to );
+
+        if ( c->kind == SYM_INSTANCE )
+        {
+            if ( !tryPlaceJoint( l, c, out ) ) return false;
+            l->jointOf[ link->connector ] = ir->jointCount + 1;
+        }
+        else
+        {
+            Frame_identity( &out->frame );                       // a fresh `<lock>` in a slot (D170)
+        }
+        ir->jointCount++;
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// The signal graph
+//////////////////////////////////////////////////////////////////////////////
+
+static uint32_t Lowerer_addSignal( Lowerer *l, IrSignalKind kind, ValueType type, Dimension dimension )
+{
+    IrModel *ir = l->ir;
+    if ( ir->signalCount == l->signalCapacity )
+    {
+        uint32_t  capacity = l->signalCapacity * 2;
+        IrSignal *grown    = (IrSignal *)realloc( ir->signals, capacity * sizeof( IrSignal ) );
+        if ( grown == NULL )
+        {
+            fprintf( stderr, "ombdc: out of memory\n" );
+            exit( 1 );
+        }
+        ir->signals       = grown;
+        l->signalCapacity = capacity;
+    }
+    IrSignal *s = &ir->signals[ ir->signalCount ];
+    memset( s, 0, sizeof( *s ) );
+    s->kind      = kind;
+    s->type      = type;
+    s->dimension = dimension;
+    return ir->signalCount++;
+}
+
+static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *signal );
+
+// A level word, for a placed point's ports and a DOF: .pos, .vel or .acc.
+static bool Lowerer_level( const Lowerer *l, uint32_t unit, uint32_t name, IrLevel *level )
+{
+    if      ( Lowerer_is( l, unit, name, "pos" ) ) *level = IR_LEVEL_POS;
+    else if ( Lowerer_is( l, unit, name, "vel" ) ) *level = IR_LEVEL_VEL;
+    else if ( Lowerer_is( l, unit, name, "acc" ) ) *level = IR_LEVEL_ACC;
+    else return false;
+    return true;
+}
+
+// A path read at run time (§4.8): a placed point's .pos, .vel or .acc, a
+// joint DOF's level, or the components of either.
+static bool tryLowerPath( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *signal )
+{
+    uint32_t names[8];
+    uint32_t count = 0;
+    uint32_t base  = node;
+    while ( Lowerer_kind( l, unit, base ) == NODE_ACCESS && count < 8 )
+    {
+        names[ count++ ] = Lowerer_next( l, unit, Lowerer_child( l, unit, base ) );
+        base = Lowerer_child( l, unit, base );
+    }
+    for ( uint32_t i = 0 ; i < count / 2 ; i++ )                // into reading order
+    {
+        uint32_t t = names[i];
+        names[i] = names[ count - 1 - i ];
+        names[ count - 1 - i ] = t;
+    }
+
+    const Model  *m    = l->model;
+    const Symbol *s    = Lowerer_referent( l, unit, base );
+    uint32_t      at   = Lowerer_at( l, unit, node );
+    uint32_t      next = 0;                                      // the first name not yet read
+    uint32_t      read = 0;                                      // the signal read so far
+
+    uint32_t body = 0;
+    double   point[3];
+    bool     placed = false;
+    if ( s != NULL && s->kind == SYM_BODY )
+    {
+        if ( count == 0 ) return Lowerer_failAt( l, unit, at, "a body is read through a placed point's ports (§4.8)" );
+        body   = l->bodyOf[ s - m->symbols ];
+        placed = true;
+        if ( Lowerer_is( l, unit, names[0], "cg" ) )
+        {
+            memcpy( point, l->ir->bodies[ body ].cg, sizeof( point ) );
+        }
+        else
+        {
+            const Symbol *found = NULL;
+            uint32_t      length;
+            const char   *text  = Lowerer_text( l, unit, Lowerer_node( l, unit, names[0] )->token, &length );
+            for ( uint32_t f = m->scopes[ s->ownScope ].firstSymbol ; f != 0 ; f = m->symbols[f].next )
+            {
+                const Symbol *member = &m->symbols[f];
+                if ( member->kind == SYM_VALUE && member->length == length && memcmp( member->name, text, length ) == 0 ) found = member;
+            }
+            if ( found == NULL || !Lowerer_triple( l, found->unit, Lowerer_valueNode( l, found ), point ) )
+            {
+                return Lowerer_failAt( l, unit, Lowerer_at( l, unit, names[0] ), "not implemented yet: reading this placed frame or point in the IR" );
+            }
+        }
+        next = 1;
+    }
+    else if ( s != NULL && s->kind == SYM_VALUE && m->scopes[ s->scope ].kind == SCOPE_BODY
+              && Lowerer_value( l, s->unit, s->node )->type == TYPE_POINT )
+    {
+        body   = l->bodyOf[ m->scopes[ s->scope ].owner ];
+        placed = true;
+        if ( !Lowerer_triple( l, s->unit, Lowerer_valueNode( l, s ), point ) ) return Lowerer_failStatic( l, unit, base, "placed point" );
+    }
+    else if ( s != NULL && s->kind == SYM_INSTANCE && l->jointOf[ s - m->symbols ] != 0 && count >= 2 )
+    {
+        const IrJoint *joint = &l->ir->joints[ l->jointOf[ s - m->symbols ] - 1 ];
+        uint32_t       length;
+        const char    *text  = Lowerer_text( l, unit, Lowerer_node( l, unit, names[0] )->token, &length );
+        const DofInfo *dof   = ElementInfo_findDof( joint->type, text, length );
+        IrLevel        level;
+        if ( dof == NULL || !Lowerer_level( l, unit, names[1], &level ) ) return Lowerer_failAt( l, unit, at, "not implemented yet: this DOF read in the IR" );
+
+        read = Lowerer_addSignal( l, IR_SIGNAL_DOF, TYPE_SCALAR, Lowerer_value( l, unit, node )->dimension );
+        IrSignal *out = &l->ir->signals[ read ];
+        out->joint = l->jointOf[ s - m->symbols ] - 1;
+        out->dof   = (uint32_t)( dof - joint->type->dofs );
+        out->level = level;
+        *signal    = read;
+        return true;
+    }
+    else if ( s != NULL && s->kind == SYM_VALUE )
+    {
+        if ( !tryLowerSignal( l, unit, base, &read ) ) return false;
+    }
+    else
+    {
+        return Lowerer_failAt( l, unit, at, "not implemented yet: this path in the IR" );
+    }
+
+    if ( placed )
+    {
+        IrLevel level;
+        if ( next >= count || !Lowerer_level( l, unit, names[ next ], &level ) )
+        {
+            return Lowerer_failAt( l, unit, at, "not implemented yet: this port of a placed point or frame in the IR" );
+        }
+        bool      position  = level == IR_LEVEL_POS;
+        int       time      = level == IR_LEVEL_POS ? 0 : level == IR_LEVEL_VEL ? -1 : -2;
+        read = Lowerer_addSignal( l, IR_SIGNAL_POINT, position ? TYPE_POINT : TYPE_VECTOR, Dimension_make( 1, 0, time, 0 ) );
+        IrSignal *out = &l->ir->signals[ read ];
+        out->body   = body;
+        out->system = l->ir->bodies[ body ].system;
+        out->level  = level;
+        memcpy( out->point, point, sizeof( point ) );
+        next++;
+    }
+
+    for ( ; next < count ; next++ )
+    {
+        uint32_t c = Lowerer_component( l, unit, names[ next ] );
+        if ( c == 3 ) return Lowerer_failAt( l, unit, Lowerer_at( l, unit, names[ next ] ), "not implemented yet: this member in the IR" );
+        Dimension dimension = l->ir->signals[ read ].dimension;
+        uint32_t  component = Lowerer_addSignal( l, IR_SIGNAL_COMPONENT, TYPE_SCALAR, dimension );
+        l->ir->signals[ component ].a         = read;
+        l->ir->signals[ component ].component = c;
+        read = component;
+    }
+    *signal = read;
+    return true;
+}
+
+// Lower an expression to a signal: folded to a constant when static.
+static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *signal )
+{
+    const Model     *m    = l->model;
+    const ValueInfo *v    = Lowerer_value( l, unit, node );
+    NodeKind         kind = Lowerer_kind( l, unit, node );
+    uint32_t         at   = Lowerer_at( l, unit, node );
+
+    // A named value: once, under its name.
+    const Symbol *s = Lowerer_referent( l, unit, node );
+    if ( s != NULL && s->kind == SYM_VALUE )
+    {
+        uint32_t index = (uint32_t)( s - m->symbols );
+        if ( l->signalOf[ index ] == 0 )
+        {
+            uint32_t named;
+            if ( !tryLowerSignal( l, s->unit, Lowerer_valueNode( l, s ), &named ) ) return false;
+            IrSignal *out = &l->ir->signals[ named ];
+            if ( out->name == NULL && out->kind != IR_SIGNAL_TIME )
+            {
+                out->name   = s->name;
+                out->length = s->length;
+            }
+            l->signalOf[ index ] = named;
+        }
+        *signal = l->signalOf[ index ];
+        return true;
+    }
+    if ( s != NULL && s->kind == SYM_BUILTIN_VALUE && Symbol_is( s, "time" ) )
+    {
+        if ( l->timeSignal == 0 ) l->timeSignal = Lowerer_addSignal( l, IR_SIGNAL_TIME, TYPE_SCALAR, v->dimension );
+        *signal = l->timeSignal;
+        return true;
+    }
+
+    // Anything else static: a constant.
+    double value[3];
+    if ( v->type == TYPE_SCALAR && Lowerer_scalar( l, unit, node, &value[0] ) )
+    {
+        *signal = Lowerer_addSignal( l, IR_SIGNAL_CONSTANT, TYPE_SCALAR, v->dimension );
+        l->ir->signals[ *signal ].value[0] = value[0];
+        return true;
+    }
+    if ( ( v->type == TYPE_POINT || v->type == TYPE_VECTOR ) && Lowerer_triple( l, unit, node, value ) )
+    {
+        *signal = Lowerer_addSignal( l, IR_SIGNAL_CONSTANT, v->type, v->dimension );
+        memcpy( l->ir->signals[ *signal ].value, value, sizeof( value ) );
+        return true;
+    }
+
+    switch ( kind )
+    {
+    case NODE_ACCESS:
+        return tryLowerPath( l, unit, node, signal );
+
+    case NODE_UNARY:
+    {
+        TokenKind op = m->units[ unit ].tokens.data[ Lowerer_node( l, unit, node )->token ].kind;
+        if ( v->type != TYPE_SCALAR || ( op != TOK_MINUS && op != TOK_PLUS ) ) break;
+        uint32_t operand;
+        if ( !tryLowerSignal( l, unit, Lowerer_child( l, unit, node ), &operand ) ) return false;
+        if ( op == TOK_PLUS )
+        {
+            *signal = operand;
+            return true;
+        }
+        *signal = Lowerer_addSignal( l, IR_SIGNAL_NEGATE, TYPE_SCALAR, v->dimension );
+        l->ir->signals[ *signal ].a = operand;
+        return true;
+    }
+
+    case NODE_BINARY:
+    {
+        uint32_t left  = Lowerer_child( l, unit, node );
+        uint32_t right = Lowerer_next( l, unit, left );
+        BinaryOp op;
+        if ( v->type != TYPE_SCALAR || !Lowerer_binaryOp( l, unit, node, &op ) ) break;
+        if ( Lowerer_value( l, unit, left )->type != TYPE_SCALAR || Lowerer_value( l, unit, right )->type != TYPE_SCALAR ) break;
+        uint32_t a;
+        uint32_t b;
+        if ( !tryLowerSignal( l, unit, left, &a ) || !tryLowerSignal( l, unit, right, &b ) ) return false;
+        *signal = Lowerer_addSignal( l, IR_SIGNAL_BINARY, TYPE_SCALAR, v->dimension );
+        IrSignal *out = &l->ir->signals[ *signal ];
+        out->a  = a;
+        out->b  = b;
+        out->op = op;
+        return true;
+    }
+
+    case NODE_CALL:
+    {
+        static const char *const functions[] = { "sin", "cos", "tan", "asin", "acos", "atan2", "sqrt", "exp", "log", "abs", "min", "max" };
+        char name[16];
+        Lowerer_callee( l, unit, node, name, sizeof( name ) );
+        const char *function = NULL;
+        for ( uint32_t i = 0 ; i < sizeof( functions ) / sizeof( functions[0] ) ; i++ )
+        {
+            if ( strcmp( name, functions[i] ) == 0 ) function = functions[i];
+        }
+        if ( function == NULL || v->type != TYPE_SCALAR ) break;
+
+        uint32_t args[8];
+        uint32_t n = 0;
+        for ( uint32_t arg = Lowerer_next( l, unit, Lowerer_child( l, unit, node ) ) ; arg != 0 ; arg = Lowerer_next( l, unit, arg ) )
+        {
+            if ( n == 8 || Lowerer_value( l, unit, arg )->type != TYPE_SCALAR ) return Lowerer_failAt( l, unit, at, "not implemented yet: this call in the IR" );
+            if ( !tryLowerSignal( l, unit, arg, &args[ n++ ] ) ) return false;
+        }
+
+        // atan2 takes two; min and max of more than two fold left, two at a time.
+        bool     fold   = strcmp( function, "min" ) == 0 || strcmp( function, "max" ) == 0;
+        uint32_t result = fold ? args[0] : 0;
+        for ( uint32_t i = fold ? 1 : 0 ; i < n ; i++ )
+        {
+            uint32_t call = Lowerer_addSignal( l, IR_SIGNAL_CALL, TYPE_SCALAR, v->dimension );
+            IrSignal *out = &l->ir->signals[ call ];
+            out->function = function;
+            out->a        = fold ? result : args[i];
+            out->b        = fold ? args[i] : ( n == 2 ? args[1] : 0 );
+            result        = call;
+            if ( !fold ) break;
+        }
+        *signal = result;
+        return true;
+    }
+
+    default:
+        break;
+    }
+    return Lowerer_failAt( l, unit, at, "not implemented yet: lowering this %s to a signal in the IR", NodeKind_name( kind ) );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Drivers and the simulation
+//////////////////////////////////////////////////////////////////////////////
+
+static bool tryLowerDriver( Lowerer *l, uint32_t unit, uint32_t statement )
+{
+    uint32_t target = Lowerer_child( l, unit, statement );
+    uint32_t source = Lowerer_next( l, unit, target );
+    uint32_t inner  = Lowerer_child( l, unit, target );
+    uint32_t level  = Lowerer_next( l, unit, inner );
+    uint32_t name   = Lowerer_child( l, unit, inner );
+    uint32_t dof    = Lowerer_next( l, unit, name );
+    uint32_t at     = Lowerer_at( l, unit, statement );
+
+    const Symbol *s     = Lowerer_referent( l, unit, name );
+    uint32_t      index = s != NULL ? l->jointOf[ s - l->model->symbols ] : 0;
+    if ( index == 0 ) return Lowerer_failAt( l, unit, at, "not implemented yet: this driver in the IR" );
+
+    const IrJoint *joint = &l->ir->joints[ index - 1 ];
+    uint32_t       length;
+    const char    *text  = Lowerer_text( l, unit, Lowerer_node( l, unit, dof )->token, &length );
+    const DofInfo *d     = ElementInfo_findDof( joint->type, text, length );
+    IrDriver       out   = {};
+    out.joint = index - 1;
+    out.dof   = (uint32_t)( d - joint->type->dofs );
+    if ( !Lowerer_level( l, unit, level, &out.level ) ) out.level = IR_LEVEL_EFFORT;   // .force or .torque, checked by the types stage
+
+    if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, Lowerer_at( l, unit, source ), "not implemented yet: a map in the IR" );
+    if ( !tryLowerSignal( l, unit, source, &out.signal ) ) return false;
+    l->ir->drivers[ l->ir->driverCount++ ] = out;
+    return true;
+}
+
+static bool tryLowerDrivers( Lowerer *l )
+{
+    const Model *m     = l->model;
+    uint32_t     count = 0;
+    for ( uint32_t u = 0 ; u < m->unitCount ; u++ )
+    {
+        for ( uint32_t i = 0 ; i < m->units[u].ast.count ; i++ ) count += m->units[u].ast.nodes[i].kind == NODE_DRIVE ? 1 : 0;
+    }
+    l->ir->drivers = (IrDriver *)Lowerer_allocate( count, sizeof( IrDriver ) );
+    for ( uint32_t u = 0 ; u < m->unitCount ; u++ )
+    {
+        for ( uint32_t i = 0 ; i < m->units[u].ast.count ; i++ )
+        {
+            if ( m->units[u].ast.nodes[i].kind == NODE_DRIVE && !tryLowerDriver( l, u, i ) ) return false;
+        }
+    }
+    return true;
+}
+
+// The text of a node's span, as written.
+static const char *Lowerer_span( const Lowerer *l, uint32_t unit, uint32_t node, uint32_t *length )
+{
+    const Unit  *u     = &l->model->units[ unit ];
+    const Token *first = &u->tokens.data[ Lowerer_node( l, unit, node )->firstToken ];
+    const Token *last  = &u->tokens.data[ Lowerer_node( l, unit, node )->lastToken ];
+    *length = last->offset + last->len - first->offset;
+    return u->source.text + first->offset;
+}
+
+static bool tryLowerOutputs( Lowerer *l, uint32_t unit, uint32_t block )
+{
+    IrModel *ir    = l->ir;
+    uint32_t count = 0;
+    for ( uint32_t s = Lowerer_child( l, unit, block ) ; s != 0 ; s = Lowerer_next( l, unit, s ) )
+    {
+        count += Lowerer_kind( l, unit, s ) == NODE_REFERENCE ? 1 : 0;
+    }
+    ir->outputs = (IrOutput *)Lowerer_allocate( count, sizeof( IrOutput ) );
+
+    for ( uint32_t s = Lowerer_child( l, unit, block ) ; s != 0 ; s = Lowerer_next( l, unit, s ) )
+    {
+        if ( Lowerer_kind( l, unit, s ) == NODE_REFERENCE )
+        {
+            uint32_t  path = Lowerer_child( l, unit, s );
+            IrOutput *out  = &ir->outputs[ ir->outputCount ];
+            out->name = Lowerer_span( l, unit, path, &out->length );
+            if ( !tryLowerSignal( l, unit, path, &out->signal ) ) return false;
+            ir->outputCount++;
+            continue;
+        }
+        if ( Lowerer_kind( l, unit, s ) != NODE_DECLARATION || Lowerer_info( l, unit, s )->role != ROLE_PROPERTY ) continue;
+
+        uint32_t key   = Lowerer_child( l, unit, s );
+        uint32_t value = Lowerer_child( l, unit, Lowerer_next( l, unit, key ) );
+        if ( !Lowerer_keyIs( l, unit, key, "update" ) ) continue;
+        double x;
+        if ( !Lowerer_scalar( l, unit, value, &x ) ) return Lowerer_failStatic( l, unit, value, "update" );
+        Dimension d    = Lowerer_value( l, unit, value )->dimension;
+        Dimension rate = Dimension_make( 0, 0, -1, 0 );
+        ir->outputPeriod = Dimension_equal( &d, &rate ) ? 1.0 / x : x;     // a rate or a period (D77)
+    }
+    return true;
+}
+
+static bool tryLowerSimulation( Lowerer *l )
+{
+    const Model *m = l->model;
+    if ( m->simulationNode == 0 ) return true;
+
+    uint32_t unit  = m->simulationUnit;
+    uint32_t block = Lowerer_child( l, unit, m->simulationNode );
+    for ( uint32_t s = Lowerer_child( l, unit, block ) ; s != 0 ; s = Lowerer_next( l, unit, s ) )
+    {
+        NodeKind kind = Lowerer_kind( l, unit, s );
+        if ( kind == NODE_DECLARATION && Lowerer_info( l, unit, s )->role == ROLE_PROPERTY )
+        {
+            uint32_t key = Lowerer_child( l, unit, s );
+            if ( !Lowerer_keyIs( l, unit, key, "horizon" ) ) continue;
+            uint32_t value = Lowerer_child( l, unit, Lowerer_next( l, unit, key ) );
+            if ( !Lowerer_scalar( l, unit, value, &l->ir->horizon ) ) return Lowerer_failStatic( l, unit, value, "horizon" );
+            continue;
+        }
+        if ( kind != NODE_SCOPE ) continue;
+
+        uint32_t name  = Lowerer_child( l, unit, s );
+        uint32_t inner = Lowerer_next( l, unit, name );
+        if ( Lowerer_is( l, unit, name, "outputs" ) )
+        {
+            if ( !tryLowerOutputs( l, unit, inner ) ) return false;
+        }
+        else if ( Lowerer_is( l, unit, name, "controls" ) && Lowerer_child( l, unit, inner ) != 0 )
+        {
+            return Lowerer_failAt( l, unit, Lowerer_at( l, unit, s ), "not implemented yet: 'controls' in the IR" );
+        }
+        // `signals` are lowered where they are used; `drivers` with the others.
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Public API
+//////////////////////////////////////////////////////////////////////////////
+
+bool tryLowerModel( const Model *model, IrModel *ir, LoadError *error )
+{
+    memset( ir, 0, sizeof( *ir ) );
+    if ( model->rootSystem == 0 )
+    {
+        error->unit = 0;
+        error->line = 1;
+        error->col  = 1;
+        snprintf( error->message, sizeof( error->message ), "the IR is lowered from a runnable model, with one system at the top "
+                                                            "level; this is a library text (D139)" );
+        return false;
+    }
+
+    Lowerer l = {};
+    l.model          = model;
+    l.error          = error;
+    l.ir             = ir;
+    l.bodyOf         = (uint32_t *)Lowerer_allocate( model->symbolCount, sizeof( uint32_t ) );
+    l.jointOf        = (uint32_t *)Lowerer_allocate( model->symbolCount, sizeof( uint32_t ) );
+    l.signalOf       = (uint32_t *)Lowerer_allocate( model->symbolCount, sizeof( uint32_t ) );
+    l.signalCapacity = 16;
+    ir->signals      = (IrSignal *)Lowerer_allocate( l.signalCapacity, sizeof( IrSignal ) );
+    ir->signalCount  = 1;                                        // signals[0] is no signal
+
+    bool ok = tryLowerSystems( &l )
+           && tryLowerGravity( &l )
+           && tryLowerBodies( &l )
+           && tryLowerJoints( &l )
+           && tryLowerDrivers( &l )
+           && tryLowerSimulation( &l );
+
+    free( l.bodyOf );
+    free( l.jointOf );
+    free( l.signalOf );
+    if ( !ok ) IrModel_free( ir );
+    return ok;
+}
+
+void IrModel_free( IrModel *ir )
+{
+    free( ir->systems );
+    free( ir->bodies );
+    free( ir->joints );
+    free( ir->signals );
+    free( ir->drivers );
+    free( ir->outputs );
+    memset( ir, 0, sizeof( *ir ) );
+}
+
+const char *IrJointKind_name( IrJointKind kind )
+{
+    switch ( kind )
+    {
+    case IR_JOINT_LOCK:      return "lock";
+    case IR_JOINT_REVOLUTE:  return "revolute";
+    case IR_JOINT_PRISMATIC: return "prismatic";
+    case IR_JOINT_SPHERICAL: return "spherical";
+    case IR_JOINT_UNIVERSAL: return "universal";
+    case IR_JOINT_DISTANCE:  return "distance";
+    default:                 return "?";
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// The dump
+//////////////////////////////////////////////////////////////////////////////
+
+static void Ir_append( char *buffer, uint32_t size, uint32_t *used, const char *format, ... )
+{
+    char    *out  = NULL;
+    uint32_t room = 0;
+    if ( buffer != NULL && *used < size )
+    {
+        out  = buffer + *used;
+        room = size - *used;
+    }
+
+    va_list args;
+    va_start( args, format );
+    int n = vsnprintf( out, room, format, args );
+    va_end( args );
+
+    if ( n > 0 ) *used += (uint32_t)n;
+}
+
+// The shortest spelling that reads back as the same double, and 0 for -0.
+// The search starts at the integer part's digits, so 10 prints as "10", not "1e+01".
+static void Ir_number( double x, char *text, uint32_t size )
+{
+    if ( x == 0.0 )
+    {
+        snprintf( text, size, "0" );
+        return;
+    }
+    int digits = fabs( x ) >= 1.0 ? (int)floor( log10( fabs( x ) ) ) + 1 : 1;
+    for ( int precision = digits < 17 ? digits : 17 ; precision <= 17 ; precision++ )
+    {
+        snprintf( text, size, "%.*g", precision, x );
+        if ( strtod( text, NULL ) == x ) return;
+    }
+}
+
+static void Ir_appendNumber( char *buffer, uint32_t size, uint32_t *used, double x )
+{
+    char text[32];
+    Ir_number( x, text, sizeof( text ) );
+    Ir_append( buffer, size, used, "%s", text );
+}
+
+static void Ir_appendTriple( char *buffer, uint32_t size, uint32_t *used, const double v[3] )
+{
+    Ir_append( buffer, size, used, "(" );
+    for ( uint32_t i = 0 ; i < 3 ; i++ )
+    {
+        if ( i > 0 ) Ir_append( buffer, size, used, " " );
+        Ir_appendNumber( buffer, size, used, v[i] );
+    }
+    Ir_append( buffer, size, used, ")" );
+}
+
+static void Ir_appendFrame( char *buffer, uint32_t size, uint32_t *used, const IrFrame *f )
+{
+    Ir_append( buffer, size, used, "origin " );
+    Ir_appendTriple( buffer, size, used, f->origin );
+    Ir_append( buffer, size, used, " x " );
+    Ir_appendTriple( buffer, size, used, f->axis[0] );
+    Ir_append( buffer, size, used, " y " );
+    Ir_appendTriple( buffer, size, used, f->axis[1] );
+    Ir_append( buffer, size, used, " z " );
+    Ir_appendTriple( buffer, size, used, f->axis[2] );
+}
+
+static const char *IrLevel_name( IrLevel level, bool rotational )
+{
+    switch ( level )
+    {
+    case IR_LEVEL_POS: return "pos";
+    case IR_LEVEL_VEL: return "vel";
+    case IR_LEVEL_ACC: return "acc";
+    default:           return rotational ? "torque" : "force";
+    }
+}
+
+static const char *BinaryOp_spelling( BinaryOp op )
+{
+    switch ( op )
+    {
+    case OP_ADD:      return "+";
+    case OP_SUBTRACT: return "-";
+    case OP_MULTIPLY: return "*";
+    case OP_DIVIDE:   return "/";
+    case OP_MOD:      return "mod";
+    default:          return "?";
+    }
+}
+
+static void Ir_appendSignal( const IrModel *ir, uint32_t index, char *buffer, uint32_t size, uint32_t *used )
+{
+    const IrSignal *s = &ir->signals[ index ];
+    Ir_append( buffer, size, used, "signal %u", index );
+    if ( s->name != NULL ) Ir_append( buffer, size, used, " %.*s", (int)s->length, s->name );
+    Ir_append( buffer, size, used, " = " );
+
+    switch ( s->kind )
+    {
+    case IR_SIGNAL_CONSTANT:
+        if ( s->type == TYPE_SCALAR ) Ir_appendNumber( buffer, size, used, s->value[0] );
+        else                          Ir_appendTriple( buffer, size, used, s->value );
+        break;
+
+    case IR_SIGNAL_TIME:
+        Ir_append( buffer, size, used, "time" );
+        break;
+
+    case IR_SIGNAL_POINT:
+    {
+        const IrBody *body = &ir->bodies[ s->body ];
+        Ir_append( buffer, size, used, "%.*s ", (int)body->length, body->name );
+        Ir_appendTriple( buffer, size, used, s->point );
+        Ir_append( buffer, size, used, ".%s in %.*s", IrLevel_name( s->level, false ),
+                   (int)ir->systems[ s->system ].length, ir->systems[ s->system ].name );
+        break;
+    }
+
+    case IR_SIGNAL_DOF:
+    {
+        const IrJoint *joint = &ir->joints[ s->joint ];
+        const DofInfo *dof   = &joint->type->dofs[ s->dof ];
+        Ir_append( buffer, size, used, "%.*s.%s.%s", (int)joint->length, joint->name, dof->name, IrLevel_name( s->level, dof->rotational ) );
+        break;
+    }
+
+    case IR_SIGNAL_COMPONENT:
+        Ir_append( buffer, size, used, "#%u.%c", s->a, "xyz"[ s->component ] );
+        break;
+
+    case IR_SIGNAL_NEGATE:
+        Ir_append( buffer, size, used, "-#%u", s->a );
+        break;
+
+    case IR_SIGNAL_BINARY:
+        Ir_append( buffer, size, used, "#%u %s #%u", s->a, BinaryOp_spelling( s->op ), s->b );
+        break;
+
+    case IR_SIGNAL_CALL:
+        if ( s->b != 0 ) Ir_append( buffer, size, used, "%s(#%u, #%u)", s->function, s->a, s->b );
+        else             Ir_append( buffer, size, used, "%s(#%u)", s->function, s->a );
+        break;
+
+    default:
+        Ir_append( buffer, size, used, "?" );
+        break;
+    }
+
+    char dimension[ DIMENSION_TEXT_SIZE ];
+    Dimension_format( &s->dimension, dimension, sizeof( dimension ) );
+    Ir_append( buffer, size, used, " : %s %s\n", ValueType_name( s->type ), dimension );
+}
+
+uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
+{
+    uint32_t used = 0;
+    if ( buffer != NULL && size > 0 ) buffer[0] = '\0';
+
+    for ( uint32_t i = 0 ; i < ir->systemCount ; i++ )
+    {
+        const IrSystem *s = &ir->systems[i];
+        Ir_append( buffer, size, &used, "system %u %.*s axes %s parent %u ", i, (int)s->length, s->name, s->axes, s->parent );
+        Ir_appendFrame( buffer, size, &used, &s->pose );
+        Ir_append( buffer, size, &used, "\n" );
+    }
+    Ir_append( buffer, size, &used, "root in FLU x " );
+    Ir_appendTriple( buffer, size, &used, ir->rootInFlu[0] );
+    Ir_append( buffer, size, &used, " y " );
+    Ir_appendTriple( buffer, size, &used, ir->rootInFlu[1] );
+    Ir_append( buffer, size, &used, " z " );
+    Ir_appendTriple( buffer, size, &used, ir->rootInFlu[2] );
+    Ir_append( buffer, size, &used, "\ngravity " );
+    Ir_appendTriple( buffer, size, &used, ir->gravity );
+    Ir_append( buffer, size, &used, "\n" );
+
+    for ( uint32_t i = 1 ; i < ir->bodyCount ; i++ )
+    {
+        const IrBody *b = &ir->bodies[i];
+        Ir_append( buffer, size, &used, "body %u %.*s system %u mass ", i, (int)b->length, b->name, b->system );
+        Ir_appendNumber( buffer, size, &used, b->mass );
+        Ir_append( buffer, size, &used, " cg " );
+        Ir_appendTriple( buffer, size, &used, b->cg );
+        Ir_append( buffer, size, &used, " inertia" );
+        for ( uint32_t r = 0 ; r < 3 ; r++ )
+        {
+            Ir_append( buffer, size, &used, " " );
+            Ir_appendTriple( buffer, size, &used, &b->inertia[ 3 * r ] );
+        }
+        Ir_append( buffer, size, &used, "\n" );
+    }
+
+    for ( uint32_t i = 0 ; i < ir->jointCount ; i++ )
+    {
+        const IrJoint *j        = &ir->joints[i];
+        const IrBody  *base     = &ir->bodies[ j->base ];
+        const IrBody  *follower = &ir->bodies[ j->follower ];
+        Ir_append( buffer, size, &used, "joint %u %.*s %s %.*s -> %.*s ", i, (int)j->length, j->name, IrJointKind_name( j->kind ),
+                   (int)base->length, base->name, (int)follower->length, follower->name );
+        Ir_appendFrame( buffer, size, &used, &j->frame );
+        if ( j->kind == IR_JOINT_DISTANCE )
+        {
+            Ir_append( buffer, size, &used, " to " );
+            Ir_appendTriple( buffer, size, &used, j->point );
+        }
+        Ir_append( buffer, size, &used, "\n" );
+    }
+
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ ) Ir_appendSignal( ir, i, buffer, size, &used );
+
+    for ( uint32_t i = 0 ; i < ir->driverCount ; i++ )
+    {
+        const IrDriver *d     = &ir->drivers[i];
+        const IrJoint  *joint = &ir->joints[ d->joint ];
+        const DofInfo  *dof   = &joint->type->dofs[ d->dof ];
+        Ir_append( buffer, size, &used, "driver %.*s.%s.%s <- #%u\n", (int)joint->length, joint->name, dof->name,
+                   IrLevel_name( d->level, dof->rotational ), d->signal );
+    }
+    for ( uint32_t i = 0 ; i < ir->outputCount ; i++ )
+    {
+        const IrOutput *o = &ir->outputs[i];
+        Ir_append( buffer, size, &used, "output %.*s <- #%u\n", (int)o->length, o->name, o->signal );
+    }
+
+    Ir_append( buffer, size, &used, "horizon " );
+    Ir_appendNumber( buffer, size, &used, ir->horizon );
+    Ir_append( buffer, size, &used, "\noutput period " );
+    Ir_appendNumber( buffer, size, &used, ir->outputPeriod );
+    Ir_append( buffer, size, &used, "\n" );
+    return used;
+}

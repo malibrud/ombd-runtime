@@ -14,4 +14,5 @@
 #include "resolve.cpp"
 #include "types.cpp"
 #include "assembly.cpp"
+#include "ir.cpp"
 #include "main.cpp"

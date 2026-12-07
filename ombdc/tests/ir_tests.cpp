@@ -1,0 +1,328 @@
+// ir_tests.cpp -- tests of lowering to the IR (Unreal.md U17, U18, U19).
+//
+// Each case is a model run through every stage and lowered. A passing case
+// lists lines its `--ir` dump must contain, each whole. A failing case gives
+// where the first error is, and a fragment of its message.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/assembly.h"
+#include "../src/ir.h"
+#include "../src/types.h"
+#include "unit_test.h"
+
+// Well-typed fillers, so that each case shows only what it lowers.
+#define TEST_IR_BODY "{ mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; }"
+
+// Run every stage and lower. `loaded` says whether the model needs freeing,
+// and `lowered` whether the IR does.
+static bool test_lower( Unit *units, uint32_t count, Model *model, IrModel *ir, LoadError *error, bool *loaded, bool *lowered )
+{
+    *lowered = false;
+    *loaded  = tryLoadModel( units, count, model, error );
+    if ( !*loaded || !tryCheckTypes( model, error ) || !tryCheckAssembly( model, error ) ) return false;
+    *lowered = tryLowerModel( model, ir, error );
+    return *lowered;
+}
+
+// The dump, which the caller frees.
+static char *test_irDump( const IrModel *ir )
+{
+    uint32_t size = IrModel_format( ir, NULL, 0 );
+    char    *dump = (char *)malloc( (size_t)size + 1 );
+    IrModel_format( ir, dump, size + 1 );
+    return dump;
+}
+
+// Is `line` one whole line of `dump`?
+static bool test_hasLine( const char *dump, const char *line, size_t length )
+{
+    const char *p = dump;
+    while ( *p != '\0' )
+    {
+        const char *end = strchr( p, '\n' );
+        size_t      n   = end != NULL ? (size_t)( end - p ) : strlen( p );
+        if ( n == length && memcmp( p, line, length ) == 0 ) return true;
+        if ( end == NULL ) break;
+        p = end + 1;
+    }
+    return false;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Models that lower
+//////////////////////////////////////////////////////////////////////////////
+
+struct IrCase
+{
+    const char *text;
+    const char *lines;           // lines the dump must hold, separated by '\n'
+};
+
+static IrCase irCases[] =
+{
+    // the world is body 0, so the first body is 1; values are in SI (U19)
+    { "system s { units: mm, g; axes: FLU;\nbodies { a { mass: 500; cg: (10, 20, 30); inertia: diag(1, 2, 3) kg-m2; } }\n}",
+      "body 1 a system 0 mass 0.5 cg (0.01 0.02 0.03) inertia (1 0 0) (0 2 0) (0 0 3)" },
+
+    // mid and avg are centroids (D40); a grid's unit scales every entry
+    { "system s { units: m; axes: FLU;\np = (0, 0, 0); q = (2, 4, 6); r = (1, 2, 0);\n"
+      "bodies { a { mass: 1 kg; cg: avg(p, q, r); inertia: [[1 0 0; 0 2 0; 0 0 4]] g-m2; } }\n}",
+      "body 1 a system 0 mass 1 cg (1 2 2) inertia (0.001 0 0) (0 0.002 0) (0 0 0.004)" },
+
+    // the root's axes, written in FLU (U19); gravity is read in them as written (D220)
+    { "gravity: [0, 0, 9.81] m/s2;\nsystem s { units: m; axes: FRD;\n}",
+      "root in FLU x (1 0 0) y (0 -1 0) z (0 0 -1)\ngravity (0 0 9.81)\nsystem 0 s axes FRD parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)" },
+
+    // a revolute's z is its axis, normalized; a prismatic's the same way
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (1, 2, 3), axis: [0, 0, 2];\nassembly { world <j> a; }\n}",
+      "joint 0 j revolute world -> a origin (1 2 3) x (1 0 0) y (0 1 0) z (0 0 1)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: prismatic { at: (0, 0, 0); axis: [1, 0, 0]; }\nassembly { world <j> a; }\n}",
+      "joint 0 j prismatic world -> a origin (0 0 0) x (0 1 0) y (0 0 1) z (1 0 0)" },
+
+    // a universal by its frame, a point triad (§2.9, D208)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\n"
+      "j: universal, frame: <[ (1, 0, 0), <| (1, 0, 0), (1, 0, 5), (2, 0, 0), \"OZX\" |> ]>;\nassembly { a <j> b; }\n}",
+      "joint 0 j universal a -> b origin (1 0 0) x (1 0 0) y (0 1 0) z (0 0 1)" },
+
+    // a universal by points (D209): x along u × w, y along w × x
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\n"
+      "j: universal, (0, 0, 0), (0, 0, 1), (1, 0, 0);\nassembly { a <j> b; }\n}",
+      "joint 0 j universal a -> b origin (0 0 0) x (0 1 0) y (0 0 1) z (1 0 0)" },
+
+    // orientations: an axis and an angle, a quaternion, and Euler angles, intrinsic and fixed (D140)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\n"
+      "j: universal, frame: <[ (0, 0, 0), <| 90 deg, [0, 0, 1] |> ]>;\nassembly { a <j> b; }\n}",
+      "joint 0 j universal a -> b origin (0 0 0) x (6.123233995736766e-17 1 0) y (-1 6.123233995736766e-17 0) z (0 0 1)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\n"
+      "j: universal, frame: <[ (0, 0, 0), <| <0; 1 0 0> |> ]>;\nassembly { a <j> b; }\n}",
+      "joint 0 j universal a -> b origin (0 0 0) x (1 0 0) y (0 -1 0) z (0 0 -1)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\n"
+      "j: universal, frame: <[ (0, 0, 0), <| Z: 90, Y': 0, X'': 180 |> deg ]>;\nassembly { a <j> b; }\n}",
+      "joint 0 j universal a -> b origin (0 0 0) x (6.123233995736766e-17 1 0) y (1 -6.123233995736766e-17 1.2246467991473532e-16) z (1.2246467991473532e-16 -7.498798913309288e-33 -1)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\n"
+      "j: universal, frame: <[ (0, 0, 0), <| Z: 90, Y: 0, X: 180 |> deg ]>;\nassembly { a <j> b; }\n}",
+      "joint 0 j universal a -> b origin (0 0 0) x (6.123233995736766e-17 -1 1.2246467991473532e-16) y (-1 -6.123233995736766e-17 7.498798913309288e-33) z (0 -1.2246467991473532e-16 -1)" },
+
+    // a distance joins p on the base to q on the follower (§4.3)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\n"
+      "j: distance, (0, 0, 0), (0, 0, 2);\nassembly { a <j> b; }\n}",
+      "joint 0 j distance a -> b origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1) to (0 0 2)" },
+
+    // a fresh lock in a slot (D170), and joints in the assembly's order
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: spherical, at: (0, 0, 1);\n"
+      "assembly { a <j> b; world <lock> a; }\n}",
+      "joint 0 j spherical a -> b origin (0 0 1) x (1 0 0) y (0 1 0) z (0 0 1)\n"
+      "joint 1 lock lock world -> a origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)" },
+
+    // a driver's source becomes a signal graph: named values keep their names, `time` is one node
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\n"
+      "assembly { world <j> a; }\nw = 2 rad/s;\nj.angle.pos <- 0.1 rad * sin(w * time) + 0.1 rad * cos(w * time);\n}",
+      "signal 1 = 0.1 : scalar A\nsignal 2 w = 2 : scalar T-1 A\nsignal 3 = time : scalar T\nsignal 4 = #2 * #3 : scalar A\n"
+      "signal 5 = sin(#4) : scalar 1\nsignal 6 = #1 * #5 : scalar A\nsignal 8 = #2 * #3 : scalar A\nsignal 9 = cos(#8) : scalar 1\n"
+      "signal 11 = #6 + #10 : scalar A\ndriver j.angle.pos <- #11" },
+
+    // a static source is folded to one constant; an effort driver (D215)
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: prismatic, at: (0, 0, 0), axis: [0, 0, 1];\n"
+      "assembly { world <j> a; }\nj.disp.force <- 2 * 3 N;\n}",
+      "signal 1 = 6 : scalar L M T-2\ndriver j.disp.force <- #1" },
+
+    // outputs read DOFs and placed points (§4.8, D82); `update:` as a rate is a period of 1/rate (D77)
+    { "system s { units: m, s; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, -1); inertia: diag(1, 1, 1) kg-m2; tip = (0, 0, -2); } }\n"
+      "j: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n}\n"
+      "simulation { horizon: 2 s; outputs { update: 50 Hz; j.angle.vel; a.tip.vel.x; a.cg.pos; } }",
+      "signal 1 = j.angle.vel : scalar T-1 A\nsignal 2 = a (0 0 -2).vel in s : vector L T-1\nsignal 3 = #2.x : scalar L T-1\n"
+      "signal 4 = a (0 0 -1).pos in s : point L\noutput j.angle.vel <- #1\noutput a.tip.vel.x <- #3\noutput a.cg.pos <- #4\n"
+      "horizon 2\noutput period 0.02" },
+
+    // min and max of more than two fold left
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\n"
+      "assembly { world <j> a; }\nj.angle.vel <- max(1 rad/s2 * time, -1 rad/s2 * time, 0.5 rad/s);\n}",
+      "signal 6 = 0.5 : scalar T-1 A\nsignal 7 = max(#3, #5) : scalar T-1 A\nsignal 8 = max(#7, #6) : scalar T-1 A\ndriver j.angle.vel <- #8" },
+};
+
+static void test_irCases( void )
+{
+    ut_beginModule( "IR" );
+    for ( uint32_t i = 0 ; i < sizeof( irCases ) / sizeof( irCases[0] ) ; i++ )
+    {
+        IrCase *kase = &irCases[i];
+
+        char shown[512];
+        test_showText( shown, sizeof( shown ), kase->text );
+
+        Unit     units[2];
+        uint32_t count = test_makeModelUnits( units, kase->text );
+        if ( count == 0 )
+        {
+            ut_reportTestResult( false, "%s", shown );
+            continue;
+        }
+
+        Model     model;
+        IrModel   ir;
+        LoadError error;
+        bool      loaded;
+        bool      lowered;
+        bool      pass    = test_lower( units, count, &model, &ir, &error, &loaded, &lowered );
+        char     *dump    = pass ? test_irDump( &ir ) : NULL;
+        const char *missing = NULL;
+        size_t      missingLength = 0;
+        for ( const char *line = kase->lines ; pass && *line != '\0' ; )
+        {
+            const char *end    = strchr( line, '\n' );
+            size_t      length = end != NULL ? (size_t)( end - line ) : strlen( line );
+            if ( !test_hasLine( dump, line, length ) )
+            {
+                pass          = false;
+                missing       = line;
+                missingLength = length;
+            }
+            line = end != NULL ? end + 1 : line + length;
+        }
+
+        ut_reportTestResult( pass, "%s", shown );
+        if ( !lowered )        printf( "        error at %u:%u: %s\n", error.line, error.col, error.message );
+        else if ( !pass )      printf( "        no line: %.*s\n        dump:\n%s", (int)missingLength, missing, dump );
+
+        free( dump );
+        if ( lowered ) IrModel_free( &ir );
+        if ( loaded )  Model_free( &model );
+        test_freeUnits( units, count );
+    }
+    ut_endModule();
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Models that don't
+//////////////////////////////////////////////////////////////////////////////
+
+struct IrErrorCase
+{
+    const char *text;
+    uint32_t    line;
+    uint32_t    col;
+    const char *fragment;
+};
+
+static IrErrorCase irErrorCases[] =
+{
+    // nested systems wait on instantiation (D218)
+    { "system s { units: m; axes: FLU;\nsystem t { units: m; axes: FLU;\n}\n}",
+      2, 8, "not implemented yet: the nested system 't' in the IR; its placement in its parent waits on instantiation (D218)" },
+
+    // force elements come later
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, rate: 1 N/m, free: 1 m, p1: (0, 0, 0) m, p2: (0, 0, 0) m;\n"
+      "assembly { world <c> a; }\n}", 4, 12, "not implemented yet: a TSDA in the IR" },
+
+    // signal arithmetic is on scalars only, for now
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
+      "signals { v = a.cg.vel + a.cg.vel; }\n}\nsimulation { outputs { v; } }", 5, 15, "not implemented yet: lowering this BINARY to a signal in the IR" },
+};
+
+static void test_irErrorCases( void )
+{
+    ut_beginModule( "IR errors" );
+    for ( uint32_t i = 0 ; i < sizeof( irErrorCases ) / sizeof( irErrorCases[0] ) ; i++ )
+    {
+        IrErrorCase *kase = &irErrorCases[i];
+
+        char shown[512];
+        test_showText( shown, sizeof( shown ), kase->text );
+
+        Unit     units[2];
+        uint32_t count = test_makeModelUnits( units, kase->text );
+        if ( count == 0 )
+        {
+            ut_reportTestResult( false, "%s", shown );
+            continue;
+        }
+
+        Model     model;
+        IrModel   ir;
+        LoadError error;
+        bool      loaded;
+        bool      lowered;
+        bool      ok   = test_lower( units, count, &model, &ir, &error, &loaded, &lowered );
+        bool      pass = !ok
+                      && error.unit == 0
+                      && error.line == kase->line
+                      && error.col  == kase->col
+                      && strstr( error.message, kase->fragment ) != NULL;
+
+        ut_reportTestResult( pass, "%s  at %u:%u", shown, kase->line, kase->col );
+        if ( ok )         printf( "        lowered without error\n" );
+        else if ( !pass ) printf( "        got %u:%u: %s\n", error.line, error.col, error.message );
+
+        if ( lowered ) IrModel_free( &ir );
+        if ( loaded )  Model_free( &model );
+        test_freeUnits( units, count );
+    }
+    ut_endModule();
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Golden dump
+//////////////////////////////////////////////////////////////////////////////
+
+// Lower `examplesDir/name.ombd` and compare its dump with `goldenDir/name.ir`.
+static void test_goldenIr( const char *examplesDir, const char *goldenDir, const char *name )
+{
+    char modelPath[1024];
+    char goldenPath[1024];
+    snprintf( modelPath,  sizeof( modelPath ),  "%s/%s.ombd", examplesDir, name );
+    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.ir",   goldenDir,   name );
+
+    Source source;
+    Source golden;
+    bool   haveModel  = tryReadFile( modelPath,  &source );
+    bool   haveGolden = tryReadFile( goldenPath, &golden );
+    bool   pass       = false;
+    char  *dump       = NULL;
+
+    if ( haveModel && haveGolden )
+    {
+        Unit unit;
+        if ( test_makeUnit( &unit, modelPath, source.text ) )
+        {
+            Model     model;
+            IrModel   ir;
+            LoadError error;
+            bool      loaded;
+            bool      lowered;
+            if ( test_lower( &unit, 1, &model, &ir, &error, &loaded, &lowered ) )
+            {
+                dump = test_irDump( &ir );
+                pass = strlen( dump ) == golden.size && memcmp( dump, golden.text, golden.size ) == 0;
+            }
+            else
+            {
+                printf( "        error at %u:%u: %s\n", error.line, error.col, error.message );
+            }
+            if ( lowered ) IrModel_free( &ir );
+            if ( loaded )  Model_free( &model );
+            test_freeUnit( &unit );
+        }
+    }
+    ut_reportTestResult( pass, "%s.ombd matches %s.ir", name, name );
+
+    free( dump );
+    if ( haveModel )  Source_free( &source );
+    if ( haveGolden ) Source_free( &golden );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// All IR tests
+//////////////////////////////////////////////////////////////////////////////
+
+void ir_ut( const char *examplesDir, const char *goldenDir )
+{
+    test_irCases();
+    test_irErrorCases();
+
+    ut_beginModule( "Golden IR" );
+    test_goldenIr( examplesDir, goldenDir, "Pendulum" );
+    test_goldenIr( examplesDir, goldenDir, "SliderCrank" );
+    ut_endModule();
+}

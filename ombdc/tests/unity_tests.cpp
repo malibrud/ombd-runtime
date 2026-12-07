@@ -13,6 +13,7 @@
 #include "../src/resolve.cpp"
 #include "../src/types.cpp"
 #include "../src/assembly.cpp"
+#include "../src/ir.cpp"
 
 #include "unit_test.cpp"
 #include "lexer_tests.cpp"
@@ -21,4 +22,5 @@
 #include "units_tests.cpp"
 #include "types_tests.cpp"
 #include "assembly_tests.cpp"
+#include "ir_tests.cpp"
 #include "test_main.cpp"

@@ -34,14 +34,14 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
 - The build fails unless every check passes:
   - `/W4 /WX`;
   - the unit tests, including the golden dumps `tests\*.tokens`, `tests\*.ast`, `tests\*.names`,
-    `tests\*.types` and `tests\*.assembly`;
+    `tests\*.types`, `tests\*.assembly` and `tests\*.ir`;
   - every `.ombd` under `../OMBD_Specification/Examples` parses.
 - **Unity-build names.** Every `static` shares one translation unit, so module helpers carry a
   prefix (`Parser_peek`), and test helpers `test_`.
 - **Style.** C-style C++: structs and free functions, `bool tryX(in, out*)` stages,
   `Type_function` operations. No classes, templates, exceptions or STL. No Chrono.
 - **Goldens.** Regenerate a golden with `build\ombdc.exe --tokens <model> > tests\<name>.tokens`
-  (or `--ast`, `--names`, `--types` or `--assembly` into the matching file) from cmd or bash. Review it by hand before checking it in.
+  (or `--ast`, `--names`, `--types`, `--assembly` or `--ir` into the matching file) from cmd or bash. Review it by hand before checking it in.
   PowerShell's `>` re-encodes the output, so don't use it.
 
 ### `chrono_rt_bench`

@@ -5,6 +5,7 @@
 //     ombdc --names file.ombd ...    load the files as one model and print its names
 //     ombdc --types file.ombd ...    load and type-check them, and print every value's type
 //     ombdc --assembly file.ombd ... load and check them through §3.7, and print the links
+//     ombdc --ir file.ombd ...       lower them to the IR and print it (Unreal.md U17-U19)
 //
 // Exit status: 0 on success, 1 on an error in a file, 2 on bad arguments.
 
@@ -22,6 +23,7 @@
 #include "resolve.h"
 #include "types.h"
 #include "assembly.h"
+#include "ir.h"
 
 static void printUsage( void )
 {
@@ -29,7 +31,8 @@ static void printUsage( void )
                      "       ombdc --ast file.ombd\n"
                      "       ombdc --names file.ombd ...\n"
                      "       ombdc --types file.ombd ...\n"
-                     "       ombdc --assembly file.ombd ...\n" );
+                     "       ombdc --assembly file.ombd ...\n"
+                     "       ombdc --ir file.ombd ...\n" );
 }
 
 // Write a dump to stdout as-is.
@@ -127,6 +130,7 @@ enum ModelStage
     STAGE_NAMES,                 // tryLoadModel
     STAGE_TYPES,                 // then tryCheckTypes
     STAGE_ASSEMBLY,              // then tryCheckAssembly
+    STAGE_IR,                    // then tryLowerModel
 };
 
 // Load the files as one model, run the stages up to `stage`, and print the
@@ -163,12 +167,20 @@ static int printModel( char **paths, uint32_t count, ModelStage stage )
         return 1;
     }
 
+    IrModel ir = {};
+    if ( stage >= STAGE_IR && !tryLowerModel( &model, &ir, &error ) )
+    {
+        LoadError_print( units, &error );
+        return 1;
+    }
+
     uint32_t size = 0;
     switch ( stage )
     {
     case STAGE_NAMES:    size = Model_format( &model, NULL, 0 );         break;
     case STAGE_TYPES:    size = Model_formatTypes( &model, NULL, 0 );    break;
     case STAGE_ASSEMBLY: size = Model_formatAssembly( &model, NULL, 0 ); break;
+    case STAGE_IR:       size = IrModel_format( &ir, NULL, 0 );          break;
     }
     char *dump = allocateDump( size );
     switch ( stage )
@@ -176,10 +188,12 @@ static int printModel( char **paths, uint32_t count, ModelStage stage )
     case STAGE_NAMES:    Model_format( &model, dump, size + 1 );         break;
     case STAGE_TYPES:    Model_formatTypes( &model, dump, size + 1 );    break;
     case STAGE_ASSEMBLY: Model_formatAssembly( &model, dump, size + 1 ); break;
+    case STAGE_IR:       IrModel_format( &ir, dump, size + 1 );          break;
     }
     writeDump( dump, size );
 
     free( dump );
+    IrModel_free( &ir );
     Model_free( &model );
     for ( uint32_t i = 0 ; i < count ; i++ )
     {
@@ -198,6 +212,7 @@ int main( int argc, char *argv[] )
     if ( argc >= 3 && strcmp( argv[1], "--names" ) == 0 )    return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_NAMES );
     if ( argc >= 3 && strcmp( argv[1], "--types" ) == 0 )    return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_TYPES );
     if ( argc >= 3 && strcmp( argv[1], "--assembly" ) == 0 ) return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_ASSEMBLY );
+    if ( argc >= 3 && strcmp( argv[1], "--ir" ) == 0 )       return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_IR );
 
     printUsage();
     return 2;

@@ -4,7 +4,7 @@
 //
 // <examples-dir> holds Pendulum.ombd and SliderCrank.ombd (the specification
 // repo's Examples); <golden-dir> holds their reviewed dumps (*.tokens, *.ast, *.names, *.types,
-// *.assembly).
+// *.assembly, *.ir).
 // Exit status: the number of failed tests, or 2 on bad arguments.
 
 #include <stdio.h>
@@ -16,6 +16,7 @@ void resolve_ut( const char *examplesDir, const char *goldenDir );
 void units_ut( void );
 void types_ut( const char *examplesDir, const char *goldenDir );
 void assembly_ut( const char *examplesDir, const char *goldenDir );
+void ir_ut( const char *examplesDir, const char *goldenDir );
 
 int main( int argc, char *argv[] )
 {
@@ -31,6 +32,7 @@ int main( int argc, char *argv[] )
     units_ut();
     types_ut( argv[1], argv[2] );
     assembly_ut( argv[1], argv[2] );
+    ir_ut( argv[1], argv[2] );
 
     return ut_reportTotals();
 }

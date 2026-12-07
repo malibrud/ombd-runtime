@@ -19,3 +19,6 @@
 
 # And the golden assembly dumps.
 *.assembly text eol=lf
+
+# And the golden IR dumps.
+*.ir text eol=lf

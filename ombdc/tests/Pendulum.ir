@@ -1,0 +1,7 @@
+system 0 pendulum axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bRod system 0 mass 10 cg (0 0 -0.5) inertia (0.833 0 0) (0 0.833 0) (0 0 0.002)
+joint 0 jAxle revolute world -> bRod origin (0 0 0) x (1 0 0) y (0 0 -1) z (0 1 0)
+horizon 0
+output period 0

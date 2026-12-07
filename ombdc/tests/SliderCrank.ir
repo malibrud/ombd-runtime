@@ -1,0 +1,17 @@
+system 0 sliderCrank axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bCrank system 0 mass 2 cg (0.025 0 0) inertia (0.001 0 0) (0 0.002 0) (0 0 0.001)
+body 2 bRod system 0 mass 0.6 cg (0.15 0 0) inertia (0.0001 0 0) (0 0.0021 0) (0 0 0.0021)
+body 3 bPiston system 0 mass 0.4 cg (0.25 0 0) inertia (0.0003 0 0) (0 0.0003 0) (0 0 0.0003)
+joint 0 jMain revolute world -> bCrank origin (0 0 0) x (1 0 0) y (0 0 -1) z (0 1 0)
+joint 1 jCrank spherical bCrank -> bRod origin (0.05 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 2 jWrist universal bRod -> bPiston origin (0.25 0 0) x (0 1 0) y (0 0 1) z (1 0 0)
+joint 3 jGuide prismatic world -> bPiston origin (0.25 0 0) x (0 1 0) y (0 0 1) z (1 0 0)
+signal 1 crank_speed = 31.41592653589793 : scalar T-1 A
+signal 2 = bPiston (0.25 0 0).pos in sliderCrank : point L
+signal 3 piston_x = #2.x : scalar L
+driver jMain.angle.vel <- #1
+output piston_x <- #3
+horizon 1
+output period 0.001
