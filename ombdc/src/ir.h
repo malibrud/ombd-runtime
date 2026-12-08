@@ -176,3 +176,8 @@ void IrModel_free( IrModel *ir );
 uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size );
 
 const char *IrJointKind_name( IrJointKind kind );
+
+// Write x as the shortest decimal that reads back as the same double, as
+// the dump does: 10 as "10", 0.1 as "0.1", and -0 as "0". Back ends use it
+// to emit numbers that round-trip exactly.
+void Ir_formatNumber( double x, char *text, uint32_t size );

@@ -15,4 +15,5 @@
 #include "types.cpp"
 #include "assembly.cpp"
 #include "ir.cpp"
+#include "../backends/chrono/chrono_backend.cpp"
 #include "main.cpp"

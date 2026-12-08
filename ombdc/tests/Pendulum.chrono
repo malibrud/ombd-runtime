@@ -1,0 +1,25 @@
+// pendulum_chrono.cpp -- written by `ombdc --backend chrono` (Unreal.md U20). Don't edit it.
+//
+// Build it with ombdc/backends/chrono/build_model.bat, against runtime/ombd_chrono.h.
+// Every number is SI, in the root system's frame (U19).
+
+#include "ombd_chrono.h"
+
+#include <math.h>
+
+using namespace chrono;
+
+void OmbdModel_build( OmbdModel *model )
+{
+    model->name = "pendulum";
+    model->system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+    model->horizon      = 0;
+    model->outputPeriod = 0;
+
+    // Bodies: mass, cg, and the inertia about the cg in root axes (diagonal, then xy xz yz).
+    Ombd_addWorld( model );
+    Ombd_addBody( model, "bRod", 10, ChVector3d( 0, 0, -0.5 ), ChMatrix33d( ChVector3d( 0.833, 0.833, 0.002 ), ChVector3d( 0, 0, 0 ) ) );  // 1
+
+    // Joints: base, follower, and the joint frame (origin, x, y, z).
+    Ombd_addJoint( model, "jAxle", OMBD_JOINT_REVOLUTE, 0, 1, Ombd_frame( ChVector3d( 0, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ), ChVector3d( 0, 0, 0 ) );
+}

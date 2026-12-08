@@ -1,0 +1,72 @@
+// sliderCrank_chrono.cpp -- written by `ombdc --backend chrono` (Unreal.md U20). Don't edit it.
+//
+// Build it with ombdc/backends/chrono/build_model.bat, against runtime/ombd_chrono.h.
+// Every number is SI, in the root system's frame (U19).
+
+#include "ombd_chrono.h"
+
+#include <math.h>
+
+using namespace chrono;
+
+namespace {
+
+// The signal graph (U17): one member per node, evaluated in index order.
+struct Signals
+{
+    double     s0;  // no signal
+    double     s1;  // crank_speed
+    ChVector3d s2;
+    double     s3;  // piston_x
+};
+
+void Signals_evaluate( const OmbdModel *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = 31.41592653589793;
+    s->s2 = Ombd_pointPos( model, 3, ChVector3d( 0, 0, 0 ) );
+    s->s3 = s->s2.x();
+}
+
+// jMain.angle.vel <- #1
+double Driver_0( const OmbdModel *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s1;
+}
+
+// The `outputs` dataset (D82), in order.
+void Outputs_evaluate( const OmbdModel *model, double t, double *values )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    values[0] = s.s3;
+}
+
+}  // namespace
+
+void OmbdModel_build( OmbdModel *model )
+{
+    model->name = "sliderCrank";
+    model->system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+    model->horizon      = 1;
+    model->outputPeriod = 0.001;
+
+    // Bodies: mass, cg, and the inertia about the cg in root axes (diagonal, then xy xz yz).
+    Ombd_addWorld( model );
+    Ombd_addBody( model, "bCrank", 2, ChVector3d( 0.025, 0, 0 ), ChMatrix33d( ChVector3d( 0.001, 0.002, 0.001 ), ChVector3d( 0, 0, 0 ) ) );  // 1
+    Ombd_addBody( model, "bRod", 0.6, ChVector3d( 0.15, 0, 0 ), ChMatrix33d( ChVector3d( 0.0001, 0.0021, 0.0021 ), ChVector3d( 0, 0, 0 ) ) );  // 2
+    Ombd_addBody( model, "bPiston", 0.4, ChVector3d( 0.25, 0, 0 ), ChMatrix33d( ChVector3d( 0.0003, 0.0003, 0.0003 ), ChVector3d( 0, 0, 0 ) ) );  // 3
+
+    // Joints: base, follower, and the joint frame (origin, x, y, z).
+    Ombd_addDrivenJoint( model, "jMain", OMBD_JOINT_REVOLUTE, 0, 1, Ombd_frame( ChVector3d( 0, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ), OMBD_LEVEL_VEL, Driver_0 );
+    Ombd_addJoint( model, "jCrank", OMBD_JOINT_SPHERICAL, 1, 2, Ombd_frame( ChVector3d( 0.05, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ), ChVector3d( 0, 0, 0 ) );
+    Ombd_addJoint( model, "jWrist", OMBD_JOINT_UNIVERSAL, 2, 3, Ombd_frame( ChVector3d( 0.25, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ), ChVector3d( 0, 0, 0 ) );
+    Ombd_addJoint( model, "jGuide", OMBD_JOINT_PRISMATIC, 0, 3, Ombd_frame( ChVector3d( 0.25, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ), ChVector3d( 0, 0, 0 ) );
+
+    model->outputNames = { "piston_x" };
+    model->outputs     = Outputs_evaluate;
+}

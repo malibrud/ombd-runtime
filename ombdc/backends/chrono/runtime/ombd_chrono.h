@@ -1,0 +1,118 @@
+// ombd_chrono.h -- what a generated <model>_chrono.cpp and the runner share (Unreal.md U20).
+//
+// `ombdc --backend chrono` writes one C++ file per model. It defines
+// OmbdModel_build, which fills an OmbdModel through the helpers below: the
+// bodies, the joints, the motors that realize drivers (D20), and the
+// `outputs` dataset (D82), with the signal graph (U17) compiled to C++.
+// runner.cpp owns main: the solver, the step loop and the CSV.
+//
+// Hand-written C++ against Chrono's API, so ombdc's style rules (U15) don't
+// bind it; ombdc itself never includes this file (U18).
+//
+// Every number is SI, in the root system's frame (U19), which is Chrono's
+// absolute frame here. Bodies start with their reference frame at the cg and
+// their axes along the root's, so the IR's inertia (about the cg, in root
+// axes) is the body-frame inertia as given.
+
+#pragma once
+#include <memory>
+#include <vector>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLink.h"
+#include "chrono/physics/ChSystemNSC.h"
+
+enum OmbdJointKind
+{
+    OMBD_JOINT_LOCK,
+    OMBD_JOINT_REVOLUTE,
+    OMBD_JOINT_PRISMATIC,
+    OMBD_JOINT_SPHERICAL,
+    OMBD_JOINT_UNIVERSAL,
+    OMBD_JOINT_DISTANCE,
+};
+
+enum OmbdLevel
+{
+    OMBD_LEVEL_POS,
+    OMBD_LEVEL_VEL,
+    OMBD_LEVEL_ACC,
+    OMBD_LEVEL_EFFORT,
+};
+
+struct OmbdModel;
+
+// A compiled signal: its value at time t, in SI, for the model's current state.
+typedef double ( *OmbdSignal )( const OmbdModel *model, double t );
+
+// The values of every output at time t, in the order of OmbdModel::outputNames.
+typedef void ( *OmbdOutputs )( const OmbdModel *model, double t, double *values );
+
+struct OmbdJoint
+{
+    const char   *name;
+    OmbdJointKind kind;
+    int           base;          // an index into OmbdModel::bodies; 0 is the world
+    int           follower;
+    chrono::ChFramed frame;      // the joint frame at assembly, root frame
+    std::shared_ptr<chrono::ChLink> link;
+};
+
+struct OmbdModel
+{
+    const char         *name;    // the root system's name
+    chrono::ChSystemNSC system;
+
+    std::vector<const char *>                     bodyNames;
+    std::vector<std::shared_ptr<chrono::ChBody>> bodies;     // [0] is the world
+    std::vector<OmbdJoint>                        joints;    // in IR order
+
+    std::vector<const char *> outputNames;
+    OmbdOutputs               outputs = nullptr;
+
+    double horizon      = 0;     // s; 0 when the model gives none
+    double outputPeriod = 0;     // s; 0 when the model gives none
+};
+
+// Written by ombdc, one per model.
+void OmbdModel_build( OmbdModel *model );
+
+// --- Helpers the generated file calls, in ombd_chrono.cpp -------------------
+
+// Add the fixed world as bodies[0].
+void Ombd_addWorld( OmbdModel *model );
+
+// Add a body; returns its index. `inertia` is about the cg, in root axes.
+int Ombd_addBody( OmbdModel *model, const char *name, double mass, const chrono::ChVector3d &cg,
+                  const chrono::ChMatrix33d &inertia );
+
+// A joint frame from its origin and three unit axes, all in the root frame.
+chrono::ChFramed Ombd_frame( const chrono::ChVector3d &origin, const chrono::ChVector3d &x, const chrono::ChVector3d &y,
+                             const chrono::ChVector3d &z );
+
+// Add a joint. `q` is a distance joint's second point; other kinds ignore it.
+void Ombd_addJoint( OmbdModel *model, const char *name, OmbdJointKind kind, int base, int follower,
+                    const chrono::ChFramed &frame, const chrono::ChVector3d &q );
+
+// Add a revolute or prismatic joint whose one DOF is driven at `level` by
+// `source` (D20): a Chrono motor in place of the plain joint.
+void Ombd_addDrivenJoint( OmbdModel *model, const char *name, OmbdJointKind kind, int base, int follower,
+                          const chrono::ChFramed &frame, OmbdLevel level, OmbdSignal source );
+
+// A point fixed to a body, given in the body's own frame: where it is, and
+// its velocity and acceleration, in the root frame.
+chrono::ChVector3d Ombd_pointPos( const OmbdModel *model, int body, const chrono::ChVector3d &local );
+chrono::ChVector3d Ombd_pointVel( const OmbdModel *model, int body, const chrono::ChVector3d &local );
+chrono::ChVector3d Ombd_pointAcc( const OmbdModel *model, int body, const chrono::ChVector3d &local );
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+double Ombd_dof( const OmbdModel *model, int joint, OmbdLevel level );
+
+// Find a joint by name; -1 if there is none.
+int Ombd_findJoint( const OmbdModel *model, const char *name );
+
+// Set a revolute or prismatic joint's DOF before the run starts, by moving
+// its follower about or along the joint axis, then re-assembling. A harness
+// hook for the M1 check, until the language spells initial conditions (D32).
+bool Ombd_setInitial( OmbdModel *model, int joint, double value );

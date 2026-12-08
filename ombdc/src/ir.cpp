@@ -1618,6 +1618,11 @@ static void Ir_number( double x, char *text, uint32_t size )
     }
 }
 
+void Ir_formatNumber( double x, char *text, uint32_t size )
+{
+    Ir_number( x, text, size );
+}
+
 static void Ir_appendNumber( char *buffer, uint32_t size, uint32_t *used, double x )
 {
     char text[32];

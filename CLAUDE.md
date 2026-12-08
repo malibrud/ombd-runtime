@@ -41,8 +41,21 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
 - **Style.** C-style C++: structs and free functions, `bool tryX(in, out*)` stages,
   `Type_function` operations. No classes, templates, exceptions or STL. No Chrono.
 - **Goldens.** Regenerate a golden with `build\ombdc.exe --tokens <model> > tests\<name>.tokens`
-  (or `--ast`, `--names`, `--types`, `--assembly` or `--ir` into the matching file) from cmd or bash. Review it by hand before checking it in.
+  (or `--ast`, `--names`, `--types`, `--assembly` or `--ir` into the matching file, and
+  `--backend chrono` into `tests\<name>.chrono`) from cmd or bash. Review it by hand before checking it in.
   PowerShell's `>` re-encodes the output, so don't use it.
+
+### The Chrono back end (`ombdc/backends/chrono/`)
+
+- **U20.** `chrono_backend.cpp` is part of `ombdc`'s unity build and only writes text.
+  `ombdc --backend chrono -o <dir>\<model>_chrono.cpp <model>.ombd` emits a model.
+  `build_model.bat <file>` compiles the emitted file with `runtime\ombd_chrono.cpp` and
+  `runtime\runner.cpp` into `<file>.exe`, using plain `cl` and no CMake.
+- **`runtime\` is hand-written C++ against Chrono's API.** `ombdc`'s style rules don't bind it.
+- **`build_model.bat`'s flags must match `cmake/ChronoImport.cmake`.** Both copy the installer's
+  `ChronoTargets.cmake`. Keep the two in step.
+- **M1 (U16).** Run `backends\chrono\m1.bat` after `ombdc\build.bat`. It emits, builds and runs
+  Pendulum, and checks its period against the closed form. It's Windows only, as Chrono is.
 
 ### `chrono_rt_bench`
 

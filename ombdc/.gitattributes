@@ -22,3 +22,6 @@
 
 # And the golden IR dumps.
 *.ir text eol=lf
+
+# And the Chrono back end's golden files.
+*.chrono text eol=lf
