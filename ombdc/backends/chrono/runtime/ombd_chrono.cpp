@@ -212,6 +212,75 @@ double Ombd_dof( const OmbdModel *model, int index, OmbdLevel level )
     }
 }
 
+// The angle between two directions, rad; robust near 0 and pi.
+static double Ombd_angleBetween( const ChVector3d &a, const ChVector3d &b )
+{
+    return atan2( a.Cross( b ).Length(), a.Dot( b ) );
+}
+
+// The angle of the rotation that takes frame 2's axes to frame 1's, rad.
+static double Ombd_rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )
+{
+    ChMatrix33d r   = r2.transpose() * r1;
+    double      sx  = r( 2, 1 ) - r( 1, 2 );
+    double      sy  = r( 0, 2 ) - r( 2, 0 );
+    double      sz  = r( 1, 0 ) - r( 0, 1 );
+    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );
+    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );
+    return atan2( sin, cos );
+}
+
+void Ombd_drift( const OmbdModel *model, int index, double *pos, double *rot )
+{
+    const OmbdJoint &joint = model->joints[ index ];
+    *pos = 0;
+    *rot = 0;
+
+    if ( joint.kind == OMBD_JOINT_DISTANCE )
+    {
+        const ChLinkDistance *distance = static_cast<const ChLinkDistance *>( joint.link.get() );
+        *pos = fabs( distance->GetCurrentDistance() - distance->GetImposedDistance() );
+        return;
+    }
+
+    ChFramed    frame1 = joint.link->GetFrame1Abs();
+    ChFramed    frame2 = joint.link->GetFrame2Abs();
+    ChMatrix33d r1     = frame1.GetRotMat();
+    ChMatrix33d r2     = frame2.GetRotMat();
+    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();
+
+    switch ( joint.kind )
+    {
+    case OMBD_JOINT_LOCK:
+        *pos = gap.Length();
+        *rot = Ombd_rotationAngle( r1, r2 );
+        break;
+    case OMBD_JOINT_REVOLUTE:
+        // The axes stay parallel; the angle about them is the free DOF.
+        *pos = gap.Length();
+        *rot = Ombd_angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case OMBD_JOINT_PRISMATIC:
+    {
+        // The gap off the axis, and any turn at all (rz is held too).
+        ChVector3d z = r2.GetAxisZ();
+        *pos = ( gap - z * gap.Dot( z ) ).Length();
+        *rot = Ombd_rotationAngle( r1, r2 );
+        break;
+    }
+    case OMBD_JOINT_SPHERICAL:
+        *pos = gap.Length();
+        break;
+    case OMBD_JOINT_UNIVERSAL:
+        // Frame 1 is the base: its x pin stays square to the follower's y pin.
+        *pos = gap.Length();
+        *rot = fabs( Ombd_angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case OMBD_JOINT_DISTANCE:
+        break;
+    }
+}
+
 int Ombd_findJoint( const OmbdModel *model, const char *name )
 {
     for ( size_t i = 0 ; i < model->joints.size() ; i++ )

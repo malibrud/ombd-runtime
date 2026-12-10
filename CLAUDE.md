@@ -56,6 +56,9 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   `ChronoTargets.cmake`. Keep the two in step.
 - **M1 (U16).** Run `backends\chrono\m1.bat` after `ombdc\build.bat`. It emits, builds and runs
   Pendulum, and checks its period against the closed form. It's Windows only, as Chrono is.
+- **M2 (U16).** `backends\chrono\m2.bat` does the same for SliderCrank. It checks the piston
+  against the slider-crank formula at the crank angle the run measured, and checks joint drift
+  (the runner's `--drift`, measured from the joint frames) against 1 µm and 1 µrad.
 
 ### `chrono_rt_bench`
 

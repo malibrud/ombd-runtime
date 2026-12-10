@@ -9,10 +9,13 @@
 //     --set joint.dof=value    set a revolute or prismatic DOF before the run (rad or m);
 //                              a harness hook for checks, until initial conditions are spelled (D32)
 //     --joints                 also write every revolute and prismatic DOF, as `joint.dof`
+//     --drift                  also write the worst joint drift (Ombd_drift), as `drift.pos` (m)
+//                              and `drift.rot` (rad)
 //     --out file.csv           write the dataset there (default: stdout)
 //
 // The dataset is CSV: `time`, the model's `outputs` (D82) in order, then
-// the joints with --joints. Every value is SI, in the frame the IR gives it.
+// the joints with --joints, then the drift with --drift. Every value is SI,
+// in the frame the IR gives it.
 //
 // The integrator is HHT with a direct sparse solver: this is the offline
 // reference (U14), so accuracy comes before speed. Single-threaded, so the
@@ -32,7 +35,7 @@ using namespace chrono;
 
 static void Runner_usage( void )
 {
-    fprintf( stderr, "usage: model [--horizon T] [--step h] [--period p] [--set joint.dof=value]... [--joints] [--out file.csv]\n" );
+    fprintf( stderr, "usage: model [--horizon T] [--step h] [--period p] [--set joint.dof=value]... [--joints] [--drift] [--out file.csv]\n" );
 }
 
 static bool Runner_number( const char *text, double *value )
@@ -42,7 +45,7 @@ static bool Runner_number( const char *text, double *value )
     return end != text && *end == '\0';
 }
 
-static void Runner_writeRow( FILE *out, const OmbdModel *model, bool joints, double *values )
+static void Runner_writeRow( FILE *out, const OmbdModel *model, bool joints, bool drift, double *values )
 {
     double t = model->system.GetChTime();
     fprintf( out, "%.17g", t );
@@ -55,6 +58,20 @@ static void Runner_writeRow( FILE *out, const OmbdModel *model, bool joints, dou
             OmbdJointKind kind = model->joints[i].kind;
             if ( kind == OMBD_JOINT_REVOLUTE || kind == OMBD_JOINT_PRISMATIC ) fprintf( out, ",%.17g", Ombd_dof( model, (int)i, OMBD_LEVEL_POS ) );
         }
+    }
+    if ( drift )
+    {
+        double worstPos = 0;
+        double worstRot = 0;
+        for ( size_t i = 0 ; i < model->joints.size() ; i++ )
+        {
+            double pos = 0;
+            double rot = 0;
+            Ombd_drift( model, (int)i, &pos, &rot );
+            if ( pos > worstPos ) worstPos = pos;
+            if ( rot > worstRot ) worstRot = rot;
+        }
+        fprintf( out, ",%.17g,%.17g", worstPos, worstRot );
     }
     fprintf( out, "\n" );
 }
@@ -80,6 +97,7 @@ int main( int argc, char *argv[] )
     double      step    = 1e-3;
     double      period  = model->outputPeriod;
     bool        joints  = false;
+    bool        drift   = false;
     const char *outPath = NULL;
 
     for ( int i = 1 ; i < argc ; i++ )
@@ -90,6 +108,11 @@ int main( int argc, char *argv[] )
         if ( strcmp( arg, "--joints" ) == 0 )
         {
             joints = true;
+            continue;
+        }
+        if ( strcmp( arg, "--drift" ) == 0 )
+        {
+            drift = true;
             continue;
         }
         if ( value == NULL )                     ok = false;
@@ -158,6 +181,7 @@ int main( int argc, char *argv[] )
             if ( j.kind == OMBD_JOINT_PRISMATIC ) fprintf( out, ",%s.disp", j.name );
         }
     }
+    if ( drift ) fprintf( out, ",drift.pos,drift.rot" );
     fprintf( out, "\n" );
 
     std::vector<double> values( model->outputNames.size() + 1 );
@@ -165,11 +189,11 @@ int main( int argc, char *argv[] )
     long long           every = llround( period / step );
     if ( every < 1 ) every = 1;
 
-    Runner_writeRow( out, model, joints, values.data() );
+    Runner_writeRow( out, model, joints, drift, values.data() );
     for ( long long n = 1 ; n <= steps ; n++ )
     {
         system.DoStepDynamics( step );
-        if ( n % every == 0 ) Runner_writeRow( out, model, joints, values.data() );
+        if ( n % every == 0 ) Runner_writeRow( out, model, joints, drift, values.data() );
     }
 
     if ( out != stdout ) fclose( out );

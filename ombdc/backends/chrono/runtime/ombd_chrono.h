@@ -109,6 +109,12 @@ chrono::ChVector3d Ombd_pointAcc( const OmbdModel *model, int body, const chrono
 // angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
 double Ombd_dof( const OmbdModel *model, int joint, OmbdLevel level );
 
+// How far a joint has drifted from what it constrains, measured from the
+// two joint frames rather than from Chrono's own residuals: `pos` in m (the
+// gap in the directions it holds) and `rot` in rad (the angle by which the
+// axes it holds have turned apart). Zero for a joint that is exactly closed.
+void Ombd_drift( const OmbdModel *model, int joint, double *pos, double *rot );
+
 // Find a joint by name; -1 if there is none.
 int Ombd_findJoint( const OmbdModel *model, const char *name );
 
