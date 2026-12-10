@@ -1,0 +1,11 @@
+system 0 springMass axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bMass system 0 mass 1 cg (0 0 0) inertia (0.001 0 0) (0 0.001 0) (0 0 0.001)
+joint 0 jGuide prismatic world -> bMass origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+force 0 spring TSDA world -> bMass p1 (0 0 0.5) p2 (0 0 0) rate 100 damping 1 free 0.5
+signal 1 = bMass (0 0 0).pos in springMass : point L
+signal 2 height = #1.z : scalar L
+output height <- #2
+horizon 5
+output period 0.001

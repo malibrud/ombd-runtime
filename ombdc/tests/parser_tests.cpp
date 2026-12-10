@@ -782,5 +782,6 @@ void parser_ut( const char *examplesDir, const char *goldenDir )
     ut_beginModule( "Golden ASTs" );
     test_goldenAst( examplesDir, goldenDir, "Pendulum" );
     test_goldenAst( examplesDir, goldenDir, "SliderCrank" );
+    test_goldenAst( examplesDir, goldenDir, "SpringMass" );
     ut_endModule();
 }

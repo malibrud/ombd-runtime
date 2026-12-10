@@ -136,6 +136,23 @@ static IrCase irCases[] =
       "signal 4 = a (0 0 -1).pos in s : point L\noutput j.angle.vel <- #1\noutput a.tip.vel.x <- #3\noutput a.cg.pos <- #4\n"
       "horizon 2\noutput period 0.02" },
 
+    // a TSDA is a force, not a joint (D22): an inline damper, its absent spring 0 (D158)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, damping: 3 N-s/m, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
+      "assembly { world <c> a; }\n}",
+      "force 0 c TSDA world -> a p1 (0 0 1) p2 (0 0 0) rate 0 damping 3 free 0" },
+
+    // an instance of a definition takes its law (D45); the left body carries p1 (D159);
+    // forces don't take joint indices
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\ncoil = TSDA, rate: 100 N/m, free: 500 mm;\n"
+      "c: coil, p1: (0, 0, 0) m, p2: (0, 0, 1) m;\nj: prismatic, at: (0, 0, 0), axis: [0, 0, 1];\nassembly { a <c> world; world <j> a; }\n}",
+      "force 0 c TSDA a -> world p1 (0 0 0) p2 (0 0 1) rate 100 damping 0 free 0.5\n"
+      "joint 0 j prismatic world -> a origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)" },
+
+    // a refinement overrides what it lists and keeps the rest of its base's law (D200)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\ncoil = TSDA, rate: 100 N/m, damping: 1 N-s/m, free: 0.5 m;\n"
+      "stiff = coil, rate: 200 N/m;\nc: stiff, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\nassembly { world <c> a; }\n}",
+      "force 0 c TSDA world -> a p1 (0 0 1) p2 (0 0 0) rate 200 damping 1 free 0.5" },
+
     // min and max of more than two fold left
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\n"
       "assembly { world <j> a; }\nj.angle.vel <- max(1 rad/s2 * time, -1 rad/s2 * time, 0.5 rad/s);\n}",
@@ -212,9 +229,17 @@ static IrErrorCase irErrorCases[] =
     { "system s { units: m; axes: FLU;\nsystem t { units: m; axes: FLU;\n}\n}",
       2, 8, "not implemented yet: the nested system 't' in the IR; its placement in its parent waits on instantiation (D218)" },
 
-    // force elements come later
+    // a TSDA acts along p1 -> p2, so they must differ (D46)
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, rate: 1 N/m, free: 1 m, p1: (0, 0, 0) m, p2: (0, 0, 0) m;\n"
-      "assembly { world <c> a; }\n}", 4, 12, "not implemented yet: a TSDA in the IR" },
+      "assembly { world <c> a; }\n}", 3, 1, "the TSDA 'c' has no line of action: its p1 and p2 are the same point (D46)" },
+
+    // D158: at least one of rate and damping, and free exactly with rate
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
+      "assembly { world <c> a; }\n}", 3, 1, "the TSDA 'c' gives neither 'rate' nor 'damping'; it needs at least one (D158)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\ncoil = TSDA, rate: 1 N/m;\nc: coil, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
+      "assembly { world <c> a; }\n}", 4, 1, "the TSDA 'c' gives 'rate' without 'free'; a spring needs its free length (D158)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, damping: 1 N-s/m, free: 1 m, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
+      "assembly { world <c> a; }\n}", 3, 1, "the TSDA 'c' gives 'free' without 'rate'; only a spring has a free length (D158)" },
 
     // signal arithmetic is on scalars only, for now
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
@@ -324,5 +349,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     ut_beginModule( "Golden IR" );
     test_goldenIr( examplesDir, goldenDir, "Pendulum" );
     test_goldenIr( examplesDir, goldenDir, "SliderCrank" );
+    test_goldenIr( examplesDir, goldenDir, "SpringMass" );
     ut_endModule();
 }

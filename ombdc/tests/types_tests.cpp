@@ -719,5 +719,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     ut_beginModule( "Golden types" );
     test_goldenTypes( examplesDir, goldenDir, "Pendulum" );
     test_goldenTypes( examplesDir, goldenDir, "SliderCrank" );
+    test_goldenTypes( examplesDir, goldenDir, "SpringMass" );
     ut_endModule();
 }

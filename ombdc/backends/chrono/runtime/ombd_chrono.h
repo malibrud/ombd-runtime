@@ -20,6 +20,7 @@
 
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChLink.h"
+#include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/physics/ChSystemNSC.h"
 
 enum OmbdJointKind
@@ -56,6 +57,17 @@ struct OmbdJoint
     int           follower;
     chrono::ChFramed frame;      // the joint frame at assembly, root frame
     std::shared_ptr<chrono::ChLink> link;
+    bool             driven;     // a driver realized as a Chrono motor (D20)
+    OmbdLevel        level;      // its level, when driven
+};
+
+// A force element (D44). It constrains nothing, so it has no drift.
+struct OmbdForce
+{
+    const char                          *name;
+    int                                  body1;  // carries p1; 0 is the world
+    int                                  body2;  // carries p2
+    std::shared_ptr<chrono::ChLinkTSDA>  link;
 };
 
 struct OmbdModel
@@ -66,6 +78,7 @@ struct OmbdModel
     std::vector<const char *>                     bodyNames;
     std::vector<std::shared_ptr<chrono::ChBody>> bodies;     // [0] is the world
     std::vector<OmbdJoint>                        joints;    // in IR order
+    std::vector<OmbdForce>                        forces;    // in IR order
 
     std::vector<const char *> outputNames;
     OmbdOutputs               outputs = nullptr;
@@ -99,6 +112,12 @@ void Ombd_addJoint( OmbdModel *model, const char *name, OmbdJointKind kind, int 
 void Ombd_addDrivenJoint( OmbdModel *model, const char *name, OmbdJointKind kind, int base, int follower,
                           const chrono::ChFramed &frame, OmbdLevel level, OmbdSignal source );
 
+// Add a TSDA between p1 on body1 and p2 on body2, both in the root frame as
+// assembled (D44–D46): a force -rate (length - free) - damping (d length/dt)
+// along the line between them, positive pushing them apart.
+void Ombd_addTsda( OmbdModel *model, const char *name, int body1, int body2, const chrono::ChVector3d &p1,
+                   const chrono::ChVector3d &p2, double rate, double damping, double free );
+
 // A point fixed to a body, given in the body's own frame: where it is, and
 // its velocity and acceleration, in the root frame.
 chrono::ChVector3d Ombd_pointPos( const OmbdModel *model, int body, const chrono::ChVector3d &local );
@@ -114,6 +133,15 @@ double Ombd_dof( const OmbdModel *model, int joint, OmbdLevel level );
 // gap in the directions it holds) and `rot` in rad (the angle by which the
 // axes it holds have turned apart). Zero for a joint that is exactly closed.
 void Ombd_drift( const OmbdModel *model, int joint, double *pos, double *rot );
+
+// Give the integrator the accelerations the forces imply at the start, with
+// positions and velocities as authored (D32). Chrono's HHT reads them as the
+// first step's starting accelerations; left at zero, the run lags by half a
+// step. Skipped, leaving them at zero, when a `.pos <-` or `.vel <-` driver
+// is present: it may ask for a position or speed the model isn't at, which
+// no finite acceleration reaches (the `.vel <-` Open item in Unreal.md).
+// Returns whether they were computed.
+bool Ombd_startAccelerations( OmbdModel *model );
 
 // Find a joint by name; -1 if there is none.
 int Ombd_findJoint( const OmbdModel *model, const char *name );

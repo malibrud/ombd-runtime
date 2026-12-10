@@ -59,6 +59,10 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
 - **M2 (U16).** `backends\chrono\m2.bat` does the same for SliderCrank. It checks the piston
   against the slider-crank formula at the crank angle the run measured, and checks joint drift
   (the runner's `--drift`, measured from the joint frames) against 1 µm and 1 µrad.
+- **M3 (U21).** `backends\chrono\m3.bat` runs SpringMass, the first TSDA, and checks its whole
+  trajectory against the damped oscillator's closed form. It caught the runner's half-step lag
+  from zero starting accelerations: the runner now computes them unless a `.pos <-` or `.vel <-`
+  driver is present.
 
 ### `chrono_rt_bench`
 

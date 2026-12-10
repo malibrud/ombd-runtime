@@ -71,6 +71,8 @@ static void Ombd_pushJoint( OmbdModel *model, const char *name, OmbdJointKind ki
     joint.follower = follower;
     joint.frame    = frame;
     joint.link     = link;
+    joint.driven   = false;
+    joint.level    = OMBD_LEVEL_POS;
     model->joints.push_back( joint );
 }
 
@@ -148,6 +150,29 @@ void Ombd_addDrivenJoint( OmbdModel *model, const char *name, OmbdJointKind kind
     motor->SetMotorFunction( function );
     motor->Initialize( model->bodies[ follower ], model->bodies[ base ], frame );
     Ombd_pushJoint( model, name, kind, base, follower, frame, motor );
+    model->joints.back().driven = true;
+    model->joints.back().level  = level;
+}
+
+void Ombd_addTsda( OmbdModel *model, const char *name, int body1, int body2, const ChVector3d &p1, const ChVector3d &p2,
+                   double rate, double damping, double free )
+{
+    // Chrono's linear TSDA is the IR's law, sign for sign: -k (l - l0) - r l'.
+    auto tsda = chrono_types::make_shared<ChLinkTSDA>();
+    tsda->Initialize( model->bodies[ body1 ], model->bodies[ body2 ], false, p1, p2 );
+    tsda->SetRestLength( free );
+    tsda->SetSpringCoefficient( rate );
+    tsda->SetDampingCoefficient( damping );
+    tsda->IsStiff( true );               // its Jacobians go to HHT's Newton steps
+    tsda->SetName( name );
+    model->system.AddLink( tsda );
+
+    OmbdForce force;
+    force.name  = name;
+    force.body1 = body1;
+    force.body2 = body2;
+    force.link  = tsda;
+    model->forces.push_back( force );
 }
 
 ChVector3d Ombd_pointPos( const OmbdModel *model, int body, const ChVector3d &local )
@@ -279,6 +304,31 @@ void Ombd_drift( const OmbdModel *model, int index, double *pos, double *rot )
     case OMBD_JOINT_DISTANCE:
         break;
     }
+}
+
+bool Ombd_startAccelerations( OmbdModel *model )
+{
+    for ( const OmbdJoint &joint : model->joints )
+    {
+        if ( joint.driven && ( joint.level == OMBD_LEVEL_POS || joint.level == OMBD_LEVEL_VEL ) ) return false;
+    }
+
+    // Chrono's acceleration-level assembly finds them by finite differences,
+    // which moves the state a little: keep the accelerations, and put the
+    // positions and velocities back exactly.
+    ChSystem &system = model->system;
+    system.Setup();
+    system.Update();
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );
+    double       t = 0;
+    system.StateGather( x, v, t );
+    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );
+    system.StateGatherAcceleration( a );
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    system.StateScatterAcceleration( a );
+    return true;
 }
 
 int Ombd_findJoint( const OmbdModel *model, const char *name )

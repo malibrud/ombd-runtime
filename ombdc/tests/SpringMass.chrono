@@ -1,0 +1,60 @@
+// springMass_chrono.cpp -- written by `ombdc --backend chrono` (Unreal.md U20). Don't edit it.
+//
+// Build it with ombdc/backends/chrono/build_model.bat, against runtime/ombd_chrono.h.
+// Every number is SI, in the root system's frame (U19).
+
+#include "ombd_chrono.h"
+
+#include <math.h>
+
+using namespace chrono;
+
+namespace {
+
+// The signal graph (U17): one member per node, evaluated in index order.
+struct Signals
+{
+    double     s0;  // no signal
+    ChVector3d s1;
+    double     s2;  // height
+};
+
+void Signals_evaluate( const OmbdModel *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = Ombd_pointPos( model, 1, ChVector3d( 0, 0, 0 ) );
+    s->s2 = s->s1.z();
+}
+
+// The `outputs` dataset (D82), in order.
+void Outputs_evaluate( const OmbdModel *model, double t, double *values )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    values[0] = s.s2;
+}
+
+}  // namespace
+
+void OmbdModel_build( OmbdModel *model )
+{
+    model->name = "springMass";
+    model->system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+    model->horizon      = 5;
+    model->outputPeriod = 0.001;
+
+    // Bodies: mass, cg, and the inertia about the cg in root axes (diagonal, then xy xz yz).
+    Ombd_addWorld( model );
+    Ombd_addBody( model, "bMass", 1, ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 0.001, 0.001, 0.001 ), ChVector3d( 0, 0, 0 ) ) );  // 1
+
+    // Joints: base, follower, and the joint frame (origin, x, y, z).
+    Ombd_addJoint( model, "jGuide", OMBD_JOINT_PRISMATIC, 0, 1, Ombd_frame( ChVector3d( 0, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ), ChVector3d( 0, 0, 0 ) );
+
+    // Force elements: the bodies carrying p1 and p2, the points, then rate, damping and free length.
+    Ombd_addTsda( model, "spring", 0, 1, ChVector3d( 0, 0, 0.5 ), ChVector3d( 0, 0, 0 ), 100, 1, 0.5 );
+
+    model->outputNames = { "height" };
+    model->outputs     = Outputs_evaluate;
+}

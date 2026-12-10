@@ -325,5 +325,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     ut_beginModule( "Golden assembly" );
     test_goldenAssembly( examplesDir, goldenDir, "Pendulum" );
     test_goldenAssembly( examplesDir, goldenDir, "SliderCrank" );
+    test_goldenAssembly( examplesDir, goldenDir, "SpringMass" );
     ut_endModule();
 }

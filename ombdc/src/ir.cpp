@@ -4,7 +4,7 @@
 //
 //   1. the systems, the root's axis code, and gravity
 //   2. the bodies, in declaration order
-//   3. the joints, one per link, in the assembly's order
+//   3. the joints and force elements, one per link, in the assembly's order
 //   4. the drivers, then `simulation`'s horizon and outputs; the signal graph
 //      grows from their sources, so it holds only what something uses
 //
@@ -1052,11 +1052,109 @@ static bool tryPlaceJoint( Lowerer *l, const Symbol *s, IrJoint *joint )
     }
 }
 
-static bool tryLowerJoints( Lowerer *l )
+//////////////////////////////////////////////////////////////////////////////
+// Force elements
+//////////////////////////////////////////////////////////////////////////////
+
+// Where an element's law property is given (D45, D200): on the instance
+// itself for an inline law, else on its definition, else on the nearest
+// definition that one refines. Returns the value node, or 0 when none gives
+// it, with its unit in *unit.
+static uint32_t Lowerer_lawProperty( const Lowerer *l, const Symbol *s, const char *name, uint32_t *unit )
+{
+    *unit = s->unit;
+    uint32_t value = Lowerer_elementProperty( l, s->unit, s->node, name );
+    if ( value != 0 ) return value;
+
+    // The instance's head names its definition, when it has one.
+    uint32_t key        = Lowerer_child( l, s->unit, s->node );
+    uint32_t head       = Lowerer_child( l, s->unit, Lowerer_next( l, s->unit, key ) );
+    uint32_t definition = Lowerer_info( l, s->unit, head )->symbol;
+    while ( definition != 0 && l->model->symbols[ definition ].kind == SYM_DEFINITION )
+    {
+        const Symbol *d = &l->model->symbols[ definition ];
+        value = Lowerer_elementProperty( l, d->unit, d->node, name );
+        if ( value != 0 )
+        {
+            *unit = d->unit;
+            return value;
+        }
+        definition = d->base;
+    }
+    return 0;
+}
+
+// A law's scalar in SI, or 0 when nothing gives it. *given says which.
+static bool Lowerer_lawScalar( Lowerer *l, const Symbol *s, const char *name, double *value, bool *given )
+{
+    uint32_t unit = 0;
+    uint32_t node = Lowerer_lawProperty( l, s, name, &unit );
+    *value = 0;
+    *given = node != 0;
+    if ( node == 0 ) return true;
+    if ( !Lowerer_scalar( l, unit, node, value ) ) return Lowerer_failStatic( l, unit, node, name );
+    return true;
+}
+
+static bool tryLowerTsda( Lowerer *l, const Link *link, const Symbol *c, IrForce *out )
+{
+    out->name   = c->name;
+    out->length = c->length;
+    out->system = 0;
+    out->kind   = IR_FORCE_TSDA;
+    out->body1  = Lowerer_endpoint( l, link->from );
+    out->body2  = Lowerer_endpoint( l, link->to );
+
+    // A TSDA in a slot has no points to act between (D45).
+    if ( c->kind != SYM_INSTANCE )
+    {
+        return Lowerer_failAt( l, link->unit, Lowerer_at( l, link->unit, link->node ), "a TSDA in the assembly is a positioned instance, "
+                               "with 'p1:' and 'p2:' (D45)" );
+    }
+
+    uint32_t p1 = Lowerer_elementProperty( l, c->unit, c->node, "p1" );
+    uint32_t p2 = Lowerer_elementProperty( l, c->unit, c->node, "p2" );
+    if ( !Lowerer_triple( l, c->unit, p1, out->p1 ) ) return Lowerer_failStatic( l, c->unit, p1, "point" );
+    if ( !Lowerer_triple( l, c->unit, p2, out->p2 ) ) return Lowerer_failStatic( l, c->unit, p2, "point" );
+    double span[3] = { out->p2[0] - out->p1[0], out->p2[1] - out->p1[1], out->p2[2] - out->p1[2] };
+    if ( Vector_dot( span, span ) == 0 )
+    {
+        return Lowerer_failAt( l, c->unit, c->token, "the TSDA '%.*s' has no line of action: its p1 and p2 are the same point (D46)",
+                               (int)c->length, c->name );
+    }
+
+    bool hasRate    = false;
+    bool hasDamping = false;
+    bool hasFree    = false;
+    if ( !Lowerer_lawScalar( l, c, "rate", &out->rate, &hasRate ) )          return false;
+    if ( !Lowerer_lawScalar( l, c, "damping", &out->damping, &hasDamping ) ) return false;
+    if ( !Lowerer_lawScalar( l, c, "free", &out->free, &hasFree ) )          return false;
+
+    // D158, checked here until the types stage follows definitions' laws.
+    if ( !hasRate && !hasDamping )
+    {
+        return Lowerer_failAt( l, c->unit, c->token, "the TSDA '%.*s' gives neither 'rate' nor 'damping'; it needs at least one (D158)",
+                               (int)c->length, c->name );
+    }
+    if ( hasRate != hasFree )
+    {
+        return Lowerer_failAt( l, c->unit, c->token, hasRate ? "the TSDA '%.*s' gives 'rate' without 'free'; a spring needs its free length (D158)"
+                                                             : "the TSDA '%.*s' gives 'free' without 'rate'; only a spring has a free length (D158)",
+                               (int)c->length, c->name );
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Links
+//////////////////////////////////////////////////////////////////////////////
+
+static bool tryLowerLinks( Lowerer *l )
 {
     const Model *m  = l->model;
     IrModel     *ir = l->ir;
     ir->joints = (IrJoint *)Lowerer_allocate( m->linkCount, sizeof( IrJoint ) );
+    ir->forces = (IrForce *)Lowerer_allocate( m->linkCount, sizeof( IrForce ) );
 
     for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
     {
@@ -1065,6 +1163,12 @@ static bool tryLowerJoints( Lowerer *l )
         IrJoint      *out  = &ir->joints[ ir->jointCount ];
         uint32_t      at   = Lowerer_at( l, link->unit, link->node );
 
+        if ( c->type != NULL && strcmp( c->type->name, "TSDA" ) == 0 )
+        {
+            if ( !tryLowerTsda( l, link, c, &ir->forces[ ir->forceCount ] ) ) return false;
+            ir->forceCount++;
+            continue;
+        }
         if ( c->type == NULL || !IrJointKind_of( c->type, &out->kind ) )
         {
             return Lowerer_failAt( l, link->unit, at, "not implemented yet: a %s in the IR", c->type != NULL ? c->type->name : "connector" );
@@ -1543,7 +1647,7 @@ bool tryLowerModel( const Model *model, IrModel *ir, LoadError *error )
     bool ok = tryLowerSystems( &l )
            && tryLowerGravity( &l )
            && tryLowerBodies( &l )
-           && tryLowerJoints( &l )
+           && tryLowerLinks( &l )
            && tryLowerDrivers( &l )
            && tryLowerSimulation( &l );
 
@@ -1559,6 +1663,7 @@ void IrModel_free( IrModel *ir )
     free( ir->systems );
     free( ir->bodies );
     free( ir->joints );
+    free( ir->forces );
     free( ir->signals );
     free( ir->drivers );
     free( ir->outputs );
@@ -1576,6 +1681,15 @@ const char *IrJointKind_name( IrJointKind kind )
     case IR_JOINT_UNIVERSAL: return "universal";
     case IR_JOINT_DISTANCE:  return "distance";
     default:                 return "?";
+    }
+}
+
+const char *IrForceKind_name( IrForceKind kind )
+{
+    switch ( kind )
+    {
+    case IR_FORCE_TSDA: return "TSDA";
+    default:            return "?";
     }
 }
 
@@ -1791,6 +1905,25 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
             Ir_append( buffer, size, &used, " to " );
             Ir_appendTriple( buffer, size, &used, j->point );
         }
+        Ir_append( buffer, size, &used, "\n" );
+    }
+
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        const IrForce *f     = &ir->forces[i];
+        const IrBody  *body1 = &ir->bodies[ f->body1 ];
+        const IrBody  *body2 = &ir->bodies[ f->body2 ];
+        Ir_append( buffer, size, &used, "force %u %.*s %s %.*s -> %.*s p1 ", i, (int)f->length, f->name, IrForceKind_name( f->kind ),
+                   (int)body1->length, body1->name, (int)body2->length, body2->name );
+        Ir_appendTriple( buffer, size, &used, f->p1 );
+        Ir_append( buffer, size, &used, " p2 " );
+        Ir_appendTriple( buffer, size, &used, f->p2 );
+        Ir_append( buffer, size, &used, " rate " );
+        Ir_appendNumber( buffer, size, &used, f->rate );
+        Ir_append( buffer, size, &used, " damping " );
+        Ir_appendNumber( buffer, size, &used, f->damping );
+        Ir_append( buffer, size, &used, " free " );
+        Ir_appendNumber( buffer, size, &used, f->free );
         Ir_append( buffer, size, &used, "\n" );
     }
 

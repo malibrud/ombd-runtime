@@ -12,9 +12,9 @@
 // `ombdc --ir` prints it for tests and review; the dump is not a contract.
 //
 // Not implemented yet, each with its own error: nested systems (their
-// placement waits on instantiation, D218), force elements, maps, controls
-// and inputs, frame ports (.att, .angvel), and signal arithmetic on anything
-// but scalars.
+// placement waits on instantiation, D218), force elements other than TSDA,
+// maps, controls and inputs, frame ports (.att, .angvel), and signal
+// arithmetic on anything but scalars.
 
 #pragma once
 #include <stdint.h>
@@ -88,6 +88,33 @@ struct IrJoint
     double             point[3]; // distance: q; else unused
 };
 
+enum IrForceKind
+{
+    IR_FORCE_TSDA,
+
+    IR_FORCE_KIND_COUNT          // the number of kinds; not a kind
+};
+
+// A force element and its one link (D44–D46). It constrains nothing: its
+// type classifies it, not the section it is written in (D22).
+//   TSDA   a force along the line from p1 to p2, as the two bodies carry
+//          them: -rate (length - free) - damping (d length / dt), positive
+//          pushing the points apart. An absent `rate` or `damping` is 0 (D158).
+struct IrForce
+{
+    const char  *name;
+    uint32_t     length;
+    uint32_t     system;
+    IrForceKind  kind;
+    uint32_t     body1;          // the body that carries p1: the left endpoint (D159), or IR_WORLD
+    uint32_t     body2;          // the body that carries p2
+    double       p1[3];          // m, root frame, at assembly
+    double       p2[3];
+    double       rate;           // N/m
+    double       damping;        // N·s/m
+    double       free;           // m; 0 when there is no `rate`
+};
+
 // A joint DOF's level (§4.3, §4.8, D215).
 enum IrLevel
 {
@@ -155,6 +182,7 @@ struct IrModel
     IrSystem *systems;   uint32_t systemCount;
     IrBody   *bodies;    uint32_t bodyCount;     // bodies[0] is the world
     IrJoint  *joints;    uint32_t jointCount;
+    IrForce  *forces;    uint32_t forceCount;
     IrSignal *signals;   uint32_t signalCount;   // signals[0] is unused
     IrDriver *drivers;   uint32_t driverCount;
     IrOutput *outputs;   uint32_t outputCount;
@@ -176,6 +204,7 @@ void IrModel_free( IrModel *ir );
 uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size );
 
 const char *IrJointKind_name( IrJointKind kind );
+const char *IrForceKind_name( IrForceKind kind );
 
 // Write x as the shortest decimal that reads back as the same double, as
 // the dump does: 10 as "10", 0.1 as "0.1", and -0 as "0". Back ends use it

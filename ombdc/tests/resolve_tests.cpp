@@ -751,5 +751,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     ut_beginModule( "Golden names" );
     test_goldenNames( examplesDir, goldenDir, "Pendulum" );
     test_goldenNames( examplesDir, goldenDir, "SliderCrank" );
+    test_goldenNames( examplesDir, goldenDir, "SpringMass" );
     ut_endModule();
 }

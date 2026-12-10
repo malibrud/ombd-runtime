@@ -1,0 +1,159 @@
+20:1 SOURCE
+  20:1 DECLARATION
+    20:1 NAME 'gravity'
+    20:10 ITEMS
+      20:10 QUANTITY
+        20:10 LIST
+          20:11 NUMBER '0'
+          20:14 NUMBER '0'
+          20:17 UNARY '-'
+            20:18 NUMBER '9.81'
+        20:24 UNIT 'm/s2'
+  22:1 SYSTEM
+    22:8 NAME 'springMass'
+    22:19 BLOCK
+      24:3 DECLARATION
+        24:3 NAME 'units'
+        24:10 ITEMS
+          24:10 NAME 'm'
+          24:13 NAME 'kg'
+      25:3 DECLARATION
+        25:3 NAME 'axes'
+        25:9 ITEMS
+          25:9 NAME 'FLU'
+      28:3 SCOPE
+        28:3 NAME 'points'
+        28:10 BLOCK
+          29:5 DEFINITION
+            29:5 NAME 'anchor'
+            29:14 ITEMS
+              29:14 POINT
+                29:15 NUMBER '0'
+                29:18 NUMBER '0'
+                29:21 NUMBER '0.5'
+          30:5 DEFINITION
+            30:5 NAME 'hook'
+            30:14 ITEMS
+              30:14 POINT
+                30:15 NUMBER '0'
+                30:18 NUMBER '0'
+                30:21 NUMBER '0'
+      35:3 SCOPE
+        35:3 NAME 'forces'
+        35:10 BLOCK
+          36:5 DEFINITION
+            36:5 NAME 'coil'
+            36:12 ITEMS
+              36:12 NAME 'TSDA'
+              36:18 PROPERTY
+                36:18 NAME 'rate'
+                36:24 QUANTITY
+                  36:24 NUMBER '100'
+                  36:28 UNIT 'N/m'
+              36:33 PROPERTY
+                36:33 NAME 'damping'
+                36:42 QUANTITY
+                  36:42 NUMBER '1'
+                  36:44 UNIT 'N-s/m'
+              36:51 PROPERTY
+                36:51 NAME 'free'
+                36:57 QUANTITY
+                  36:57 NUMBER '0.5'
+                  36:61 UNIT 'm'
+      39:3 SCOPE
+        39:3 NAME 'bodies'
+        39:10 BLOCK
+          40:5 SCOPE
+            40:5 NAME 'bMass'
+            40:11 BLOCK
+              40:13 DECLARATION
+                40:13 NAME 'mass'
+                40:19 ITEMS
+                  40:19 QUANTITY
+                    40:19 NUMBER '1'
+                    40:21 UNIT 'kg'
+              40:26 DECLARATION
+                40:26 NAME 'cg'
+                40:30 ITEMS
+                  40:30 NAME 'hook'
+              40:37 DECLARATION
+                40:37 NAME 'inertia'
+                40:46 ITEMS
+                  40:46 QUANTITY
+                    40:46 CALL
+                      40:46 NAME 'diag'
+                      40:51 NUMBER '0.001'
+                      40:58 NUMBER '0.001'
+                      40:65 NUMBER '0.001'
+                    40:72 UNIT 'kg-m2'
+      43:3 SCOPE
+        43:3 NAME 'joints'
+        43:10 BLOCK
+          44:5 DECLARATION
+            44:5 NAME 'jGuide'
+            44:13 ITEMS
+              44:13 NAME 'prismatic'
+              44:24 PROPERTY
+                44:24 NAME 'at'
+                44:28 NAME 'hook'
+              44:34 PROPERTY
+                44:34 NAME 'axis'
+                44:40 LIST
+                  44:41 NUMBER '0'
+                  44:44 NUMBER '0'
+                  44:47 NUMBER '1'
+          45:5 DECLARATION
+            45:5 NAME 'spring'
+            45:13 ITEMS
+              45:13 NAME 'coil'
+              45:19 PROPERTY
+                45:19 NAME 'p1'
+                45:23 NAME 'anchor'
+              45:31 PROPERTY
+                45:31 NAME 'p2'
+                45:35 NAME 'hook'
+      48:3 SCOPE
+        48:3 NAME 'assembly'
+        48:12 BLOCK
+          49:5 CHAIN
+            49:5 NAME 'world'
+            49:11 SLOT
+              49:12 NAME 'jGuide'
+            49:20 NAME 'bMass'
+          50:5 CHAIN
+            50:5 NAME 'world'
+            50:11 SLOT
+              50:12 NAME 'spring'
+            50:20 NAME 'bMass'
+      53:3 SCOPE
+        53:3 NAME 'signals'
+        53:11 BLOCK
+          54:5 DEFINITION
+            54:5 NAME 'height'
+            54:14 ITEMS
+              54:14 ACCESS
+                54:14 ACCESS
+                  54:14 ACCESS
+                    54:14 NAME 'bMass'
+                    54:20 NAME 'cg'
+                  54:23 NAME 'pos'
+                54:27 NAME 'z'
+  58:1 SIMULATION
+    58:12 BLOCK
+      59:3 DECLARATION
+        59:3 NAME 'horizon'
+        59:12 ITEMS
+          59:12 QUANTITY
+            59:12 NUMBER '5'
+            59:14 UNIT 's'
+      60:3 SCOPE
+        60:3 NAME 'outputs'
+        60:11 BLOCK
+          60:13 DECLARATION
+            60:13 NAME 'update'
+            60:21 ITEMS
+              60:21 QUANTITY
+                60:21 NUMBER '1'
+                60:23 UNIT 'ms'
+          60:27 REFERENCE
+            60:27 NAME 'height'

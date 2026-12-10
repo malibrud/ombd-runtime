@@ -276,5 +276,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     ut_beginModule( "Golden Chrono files" );
     test_goldenChrono( examplesDir, goldenDir, "Pendulum" );
     test_goldenChrono( examplesDir, goldenDir, "SliderCrank" );
+    test_goldenChrono( examplesDir, goldenDir, "SpringMass" );
     ut_endModule();
 }

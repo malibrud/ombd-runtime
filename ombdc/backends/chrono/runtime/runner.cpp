@@ -169,6 +169,13 @@ int main( int argc, char *argv[] )
     // (D32). A velocity-level assembly would start a `.vel <-` driver at
     // speed, but it desyncs the speed motor's integrated angle and the run
     // diverges; so such a driver reaches its speed over the first step.
+    //
+    // The accelerations at the start, though, follow from the forces, and
+    // HHT takes them as given: left at zero, the whole run lags by half a
+    // step. So they're computed, unless a motion driver makes the start
+    // impulsive (Ombd_startAccelerations).
+    Ombd_startAccelerations( model );
+
     // The header.
     fprintf( out, "time" );
     for ( size_t i = 0 ; i < model->outputNames.size() ; i++ ) fprintf( out, ",%s", model->outputNames[i] );

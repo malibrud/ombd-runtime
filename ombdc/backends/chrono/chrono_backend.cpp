@@ -424,6 +424,28 @@ uint32_t IrModel_formatChrono( const IrModel *ir, char *buffer, uint32_t size )
         }
     }
 
+    if ( ir->forceCount > 0 )
+    {
+        ChronoEmit_append( w, "\n    // Force elements: the bodies carrying p1 and p2, the points, then rate, damping and free length.\n" );
+    }
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        const IrForce *f = &ir->forces[i];
+        ChronoEmit_append( w, "    Ombd_addTsda( model, " );
+        ChronoEmit_string( w, f->name, f->length, "" );
+        ChronoEmit_append( w, ", %u, %u, ", f->body1, f->body2 );
+        ChronoEmit_vector( w, f->p1 );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_vector( w, f->p2 );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_number( w, f->rate );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_number( w, f->damping );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_number( w, f->free );
+        ChronoEmit_append( w, " );\n" );
+    }
+
     if ( ir->outputCount > 0 )
     {
         ChronoEmit_append( w, "\n    model->outputNames = { " );
