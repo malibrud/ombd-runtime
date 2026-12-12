@@ -2,7 +2,7 @@
 //
 //     m3_check springMass.csv
 //
-// Reads the runner's CSV (with --joints). The mass starts at rest with the
+// Reads ombd_run's CSV (with --joints). The mass starts at rest with the
 // spring at its free length (D32), so it is released m g / k above its static
 // rest and rings down as a damped oscillator. Measured from that rest,
 //

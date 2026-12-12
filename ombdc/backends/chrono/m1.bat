@@ -6,7 +6,7 @@ rem
 rem      m1.bat         (after ombdc\build.bat)
 rem
 rem  Pendulum.ombd hangs at rest and spells no start angle yet (D32), so the
-rem  run sets jAxle's angle with the runner's --set hook.
+rem  run sets jAxle's angle with ombd_run's --set hook.
 rem
 rem  ASCII + CRLF only: cmd mis-splits an LF-only batch file.
 rem ---------------------------------------------------------------------------
@@ -25,11 +25,13 @@ if not exist "%OUT%" mkdir "%OUT%"
 call backends\chrono\find_cl.bat
 if errorlevel 1 exit /b 1
 
-echo === ombdc --backend chrono ===
-build\ombdc.exe --backend chrono -o "%OUT%\pendulum_chrono.cpp" "%EXAMPLES%\Pendulum.ombd"
+echo === ombdc --backend chrono --adapter ===
+build\ombdc.exe --backend chrono --adapter -o "%OUT%" "%EXAMPLES%\Pendulum.ombd"
 if errorlevel 1 exit /b 1
 
-call backends\chrono\build_model.bat "%OUT%\pendulum_chrono.cpp"
+call backends\chrono\build_model.bat "%OUT%\pendulum"
+if errorlevel 1 exit /b 1
+call drivers\batch\build_driver.bat
 if errorlevel 1 exit /b 1
 
 echo === m1_check ===
@@ -40,7 +42,7 @@ if errorlevel 1 (
 )
 
 echo === run ===
-"%OUT%\pendulum_chrono.exe" --set jAxle.angle=%THETA0% --horizon 20 --step 1e-3 --joints --out "%OUT%\pendulum.csv"
+"build\ombd_run.exe" "%OUT%\pendulum.dll" --set jAxle.angle=%THETA0% --horizon 20 --step 1e-3 --joints --out "%OUT%\pendulum.csv"
 if errorlevel 1 exit /b 1
 
 "%OUT%\m1_check.exe" "%OUT%\pendulum.csv" %THETA0%

@@ -1,16 +1,22 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem  build_model.bat -- build a model's generated Chrono file into a program
-rem  (Unreal.md U20). No CMake: cl, called directly.
+rem  build_model.bat -- build a model's generated Chrono files (Unreal.md U20,
+rem  U22). No CMake: cl, called directly.
 rem
-rem      build_model.bat build\chrono\pendulum_chrono.cpp
-rem          -^> build\chrono\pendulum_chrono.exe, with Chrono's DLLs beside it
+rem      build_model.bat build\chrono\pendulum
+rem          build\chrono\pendulum_chrono.cpp + pendulum_ombd.cpp
+rem          -^> build\chrono\pendulum.dll, which any driver loads through
+rem             ombd_adapter.h (build_driver.bat builds ombd_run.exe)
 rem
-rem  The generated file is compiled with runtime\ombd_chrono.cpp and
-rem  runtime\runner.cpp. The flags match the installer's ChronoTargets.cmake,
-rem  as cmake\ChronoImport.cmake does for chrono_rt_bench; keep the two in step.
-rem  /arch:AVX2 is the one that matters: it changes Eigen's alignment, and
-rem  Eigen types cross the DLL boundary.
+rem      build_model.bat build\chrono\pendulum static
+rem          -^> build\chrono\pendulum_run.exe, the batch driver with the
+rem             model linked in under OMBD_FUNCTION_PREFIX=pendulum_
+rem
+rem  Either way Chrono's DLLs are copied beside the output. The flags match
+rem  the installer's ChronoTargets.cmake, as cmake\ChronoImport.cmake does
+rem  for chrono_rt_bench; keep the two in step. /arch:AVX2 is the one that
+rem  matters: it changes Eigen's alignment, and Eigen types cross the DLL
+rem  boundary.
 rem
 rem  CHRONO_ROOT  the Chrono install (default C:\dev\chrono); Release libraries only
 rem  EIGEN3_DIR   the Eigen it was built with (default C:\dev\eigen-5.0.0)
@@ -19,15 +25,23 @@ rem  ASCII + CRLF only: cmd mis-splits an LF-only batch file.
 rem ---------------------------------------------------------------------------
 setlocal
 if "%~1"=="" (
-    echo usage: build_model.bat model_chrono.cpp
+    echo usage: build_model.bat dir\model [static]
     exit /b 2
 )
-if not exist "%~1" (
-    echo build_model: %~1 not found
+set "BASE=%~f1"
+set "NAME=%~n1"
+set "OUTDIR=%~dp1"
+if not exist "%BASE%_chrono.cpp" (
+    echo build_model: %BASE%_chrono.cpp not found
+    exit /b 1
+)
+if not exist "%BASE%_ombd.cpp" (
+    echo build_model: %BASE%_ombd.cpp not found - write it with ombdc --backend chrono --adapter
     exit /b 1
 )
 
-set "RUNTIME=%~dp0runtime"
+set "ADAPTER=%~dp0..\..\adapter"
+set "DRIVER=%~dp0..\..\drivers\batch\ombd_run.cpp"
 if not defined CHRONO_ROOT set "CHRONO_ROOT=C:\dev\chrono"
 if not defined EIGEN3_DIR  set "EIGEN3_DIR=C:\dev\eigen-5.0.0"
 if not exist "%CHRONO_ROOT%\include\chrono\physics\ChSystem.h" (
@@ -42,23 +56,34 @@ if not exist "%EIGEN3_DIR%\Eigen\Core" (
 call "%~dp0find_cl.bat"
 if errorlevel 1 exit /b 1
 
-set "OUTDIR=%~dp1"
-set "EXE=%~dpn1.exe"
-set "OBJDIR=%~dpn1_obj"
-if not exist "%OBJDIR%" mkdir "%OBJDIR%"
-
 rem  From ChronoTargets.cmake (Chrono::core): defines, options and warnings.
 set CHRONO_DEFINES=/D_CRT_SECURE_NO_DEPRECATE /D_SCL_SECURE_NO_DEPRECATE /DNOMINMAX /DCH_IGNORE_DEPRECATED
 set CHRONO_OPTIONS=/arch:AVX2 /Zc:__cplusplus /EHsc /bigobj /wd4100 /wd4127 /wd4201 /wd4244 /wd4250 /wd4251 /wd4275 /wd4324 /wd4505 /wd5038
 set CHRONO_INCLUDES=/I"%CHRONO_ROOT%\include" /I"%CHRONO_ROOT%\include\chrono" /I"%CHRONO_ROOT%\include\chrono\collision\bullet" /I"%CHRONO_ROOT%\include\chrono_thirdparty\HACDv2" /I"%CHRONO_ROOT%\include\chrono_thirdparty\yaml-cpp\include" /I"%EIGEN3_DIR%"
 
 rem  The DLLs are Release builds, so this is always /MD /O2.
-set FLAGS=/nologo /std:c++17 /O2 /MD /DNDEBUG /W3 /MP %CHRONO_DEFINES% %CHRONO_OPTIONS% %CHRONO_INCLUDES% /I"%RUNTIME%"
+set FLAGS=/nologo /std:c++17 /O2 /MD /DNDEBUG /W3 /MP %CHRONO_DEFINES% %CHRONO_OPTIONS% %CHRONO_INCLUDES% /I"%ADAPTER%"
 
-echo === %~nx1 ===
-cl %FLAGS% /Fo"%OBJDIR%\\" /Fe"%EXE%" "%~f1" "%RUNTIME%\ombd_chrono.cpp" "%RUNTIME%\runner.cpp" /link "%CHRONO_ROOT%\lib\Chrono_core.lib"
+if /i "%~2"=="static" (
+    set "OBJDIR=%BASE%_run_obj"
+    set "TARGET=%BASE%_run.exe"
+    set MODE=/DOMBD_STATIC /DOMBD_FUNCTION_PREFIX=%NAME%_ /Fe"%BASE%_run.exe"
+    set SOURCES="%BASE%_chrono.cpp" "%BASE%_ombd.cpp" "%DRIVER%"
+) else if "%~2"=="" (
+    set "OBJDIR=%BASE%_obj"
+    set "TARGET=%BASE%.dll"
+    set MODE=/LD /DOMBD_EXPORTS /Fe"%BASE%.dll"
+    set SOURCES="%BASE%_chrono.cpp" "%BASE%_ombd.cpp"
+) else (
+    echo usage: build_model.bat dir\model [static]
+    exit /b 2
+)
+if not exist "%OBJDIR%" mkdir "%OBJDIR%"
+
+echo === %NAME% %~2 ===
+cl %FLAGS% %MODE% /Fo"%OBJDIR%\\" %SOURCES% /link "%CHRONO_ROOT%\lib\Chrono_core.lib"
 if errorlevel 1 (
-    echo build_model: %~nx1 FAILED
+    echo build_model: %NAME% FAILED
     exit /b 1
 )
 
@@ -71,5 +96,5 @@ for %%d in (Chrono_core.dll yaml-cpp.dll) do (
     )
 )
 
-echo build_model: %EXE%
+echo build_model: %TARGET%
 endlocal

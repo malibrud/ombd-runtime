@@ -1,9 +1,23 @@
-// chrono_backend.cpp -- the Chrono reference back end: IR -> <model>_chrono.cpp (Unreal.md U20).
+// chrono_backend.cpp -- the Chrono back end: IR -> the engine layer and its adapter (Unreal.md U20, U22).
+//
+// The Chrono calls, and their order, are those of U20's hand-written
+// runtime, so a model runs bit for bit as it did there:
+//   - Chrono constrains frame 1 on body 1 relative to frame 2 on body 2, so
+//     a revolute's or prismatic's body 1 is the follower and body 2 the base:
+//     a positive angle turns the follower about the base's z by the
+//     right-hand rule.
+//   - revolute, prismatic, spherical and lock are ChLinkMateGeneric with the
+//     frame's z as the free axis; a motor (rotation or linear) also acts on z.
+//   - universal is ChLinkUniversal, whose x on body 1 stays perpendicular to
+//     y on body 2: body 1 is the base, as D208's x is the base body's pin.
+//   - distance is ChLinkDistance between p on the base and q on the follower.
+//   - a TSDA is ChLinkTSDA, whose linear law is the IR's, sign for sign.
 
 #include "chrono_backend.h"
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 //////////////////////////////////////////////////////////////////////////////
@@ -85,7 +99,7 @@ bool tryCheckChrono( const IrModel *ir, BackendError *error )
 }
 
 //////////////////////////////////////////////////////////////////////////////
-// The file
+// Writing text
 //////////////////////////////////////////////////////////////////////////////
 
 struct ChronoWriter
@@ -146,35 +160,444 @@ static void ChronoEmit_string( ChronoWriter *w, const char *text, uint32_t lengt
     ChronoEmit_append( w, "%s\"", suffix );
 }
 
+static void ChronoEmit_frame( ChronoWriter *w, const IrFrame *f )
+{
+    ChronoEmit_append( w, "ChFramed( " );
+    ChronoEmit_vector( w, f->origin );
+    ChronoEmit_append( w, ", ChMatrix33d( " );
+    ChronoEmit_vector( w, f->axis[0] );
+    ChronoEmit_append( w, ", " );
+    ChronoEmit_vector( w, f->axis[1] );
+    ChronoEmit_append( w, ", " );
+    ChronoEmit_vector( w, f->axis[2] );
+    ChronoEmit_append( w, " ) )" );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Names
+//////////////////////////////////////////////////////////////////////////////
+
+enum { CHRONO_NAME_SIZE = 128 };
+
+// The generated code's identifiers: the namespace, and Model's members.
+struct ChronoNames
+{
+    char      space[CHRONO_NAME_SIZE];       // the root system's name
+    char    (*members)[CHRONO_NAME_SIZE];    // the bodies, then the joints, then the force elements
+    uint32_t  joints;                        // the first joint's index in members
+    uint32_t  forces;                        // the first force element's
+};
+
+// C++'s keywords, and the names the generated code already uses where a
+// member or the namespace would clash with them.
+static const char *const chronoReserved[] =
+{
+    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch",
+    "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept", "const", "consteval", "constexpr",
+    "constinit", "const_cast", "continue", "co_await", "co_return", "co_yield", "decltype", "default", "delete",
+    "do", "double", "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "float", "for",
+    "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "not_eq",
+    "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register", "reinterpret_cast",
+    "requires", "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast", "struct",
+    "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename",
+    "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
+    "Model", "chrono", "std",
+};
+
+static bool ChronoNames_isReserved( const char *text )
+{
+    for ( uint32_t i = 0 ; i < sizeof( chronoReserved ) / sizeof( chronoReserved[0] ) ; i++ )
+    {
+        if ( strcmp( text, chronoReserved[i] ) == 0 ) return true;
+    }
+    return false;
+}
+
+// `name` as a C++ identifier: any other character becomes '_', and a
+// reserved word gets a trailing '_'. Leaves room for a "_<n>" suffix.
+static void ChronoNames_identifier( const char *name, uint32_t length, char *out )
+{
+    uint32_t n = 0;
+    if ( length > 0 && name[0] >= '0' && name[0] <= '9' ) out[n++] = '_';
+    for ( uint32_t i = 0 ; i < length && n < CHRONO_NAME_SIZE - 16 ; i++ )
+    {
+        char c  = name[i];
+        bool ok = ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
+        out[n++] = ok ? c : '_';
+    }
+    if ( n == 0 )
+    {
+        memcpy( out, "unnamed", 7 );
+        n = 7;
+    }
+    out[n] = '\0';
+    if ( ChronoNames_isReserved( out ) )
+    {
+        out[n++] = '_';
+        out[n]   = '\0';
+    }
+}
+
+// Make members[index] from the name, with "_2", "_3", ... if an earlier
+// member has it: front_axle's anonymous `lock`s share one name, say.
+static void ChronoNames_add( ChronoNames *names, uint32_t index, const char *name, uint32_t length )
+{
+    char *out = names->members[index];
+    ChronoNames_identifier( name, length, out );
+    size_t base = strlen( out );
+    for ( uint32_t n = 2 ; ; n++ )
+    {
+        bool taken = false;
+        for ( uint32_t k = 0 ; k < index && !taken ; k++ ) taken = strcmp( names->members[k], out ) == 0;
+        if ( !taken ) return;
+        snprintf( out + base, CHRONO_NAME_SIZE - base, "_%u", n );
+    }
+}
+
+static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
+{
+    const IrSystem *root  = &ir->systems[0];
+    uint32_t        count = ir->bodyCount + ir->jointCount + ir->forceCount;
+
+    ChronoNames_identifier( root->name, root->length, names->space );
+    names->joints  = ir->bodyCount;
+    names->forces  = ir->bodyCount + ir->jointCount;
+    names->members = (char ( * )[CHRONO_NAME_SIZE])malloc( (size_t)count * CHRONO_NAME_SIZE );
+    if ( names->members == NULL ) return false;
+
+    for ( uint32_t i = 0 ; i < ir->bodyCount ; i++ )  ChronoNames_add( names, i, ir->bodies[i].name, ir->bodies[i].length );
+    for ( uint32_t i = 0 ; i < ir->jointCount ; i++ ) ChronoNames_add( names, names->joints + i, ir->joints[i].name, ir->joints[i].length );
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoNames_add( names, names->forces + i, ir->forces[i].name, ir->forces[i].length );
+    return true;
+}
+
+static void ChronoNames_free( ChronoNames *names )
+{
+    free( names->members );
+    names->members = NULL;
+}
+
+static const char *ChronoNames_body( const ChronoNames *names, uint32_t i )  { return names->members[i]; }
+static const char *ChronoNames_joint( const ChronoNames *names, uint32_t i ) { return names->members[ names->joints + i ]; }
+static const char *ChronoNames_force( const ChronoNames *names, uint32_t i ) { return names->members[ names->forces + i ]; }
+
+void IrModel_chronoFileName( const IrModel *ir, ChronoFile file, char *buffer, uint32_t size )
+{
+    char space[CHRONO_NAME_SIZE];
+    ChronoNames_identifier( ir->systems[0].name, ir->systems[0].length, space );
+    const char *suffix = file == CHRONO_FILE_HEADER ? "_chrono.h" : file == CHRONO_FILE_SOURCE ? "_chrono.cpp" : "_ombd.cpp";
+    snprintf( buffer, size, "%s%s", space, suffix );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// What the model holds
+//////////////////////////////////////////////////////////////////////////////
+
+static const IrDriver *ChronoEmit_driverOf( const IrModel *ir, uint32_t joint, uint32_t *index )
+{
+    for ( uint32_t i = 0 ; i < ir->driverCount ; i++ )
+    {
+        if ( ir->drivers[i].joint == joint )
+        {
+            *index = i;
+            return &ir->drivers[i];
+        }
+    }
+    return NULL;
+}
+
+// The Chrono class that realizes joint `j`.
+static const char *ChronoEmit_linkClass( const IrModel *ir, uint32_t j )
+{
+    uint32_t        index = 0;
+    const IrDriver *d     = ChronoEmit_driverOf( ir, j, &index );
+    bool            rev   = ir->joints[j].kind == IR_JOINT_REVOLUTE;
+    if ( d != NULL )
+    {
+        switch ( d->level )
+        {
+        case IR_LEVEL_POS: return rev ? "ChLinkMotorRotationAngle" : "ChLinkMotorLinearPosition";
+        case IR_LEVEL_VEL: return rev ? "ChLinkMotorRotationSpeed" : "ChLinkMotorLinearSpeed";
+        default:           return rev ? "ChLinkMotorRotationTorque" : "ChLinkMotorLinearForce";
+        }
+    }
+    switch ( ir->joints[j].kind )
+    {
+    case IR_JOINT_UNIVERSAL: return "ChLinkUniversal";
+    case IR_JOINT_DISTANCE:  return "ChLinkDistance";
+    default:                 return "ChLinkMateGeneric";
+    }
+}
+
+// The link classes in the order their headers are included, each with its header's name.
+static const char *const chronoLinkHeaders[][2] =
+{
+    { "ChLinkMateGeneric",         "ChLinkMate" },
+    { "ChLinkUniversal",           "ChLinkUniversal" },
+    { "ChLinkDistance",            "ChLinkDistance" },
+    { "ChLinkMotorRotationAngle",  "ChLinkMotorRotationAngle" },
+    { "ChLinkMotorRotationSpeed",  "ChLinkMotorRotationSpeed" },
+    { "ChLinkMotorRotationTorque", "ChLinkMotorRotationTorque" },
+    { "ChLinkMotorLinearPosition", "ChLinkMotorLinearPosition" },
+    { "ChLinkMotorLinearSpeed",    "ChLinkMotorLinearSpeed" },
+    { "ChLinkMotorLinearForce",    "ChLinkMotorLinearForce" },
+};
+
+static bool ChronoEmit_hasDofSignal( const IrModel *ir )
+{
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
+    {
+        if ( ir->signals[i].kind == IR_SIGNAL_DOF ) return true;
+    }
+    return false;
+}
+
+// A `.pos <-` or `.vel <-` driver: it may ask for a position or speed the
+// model isn't at, so the start is impulsive and start() leaves the
+// accelerations at zero (U21).
+static const IrDriver *ChronoEmit_motionDriver( const IrModel *ir )
+{
+    for ( uint32_t i = 0 ; i < ir->driverCount ; i++ )
+    {
+        if ( ir->drivers[i].level == IR_LEVEL_POS || ir->drivers[i].level == IR_LEVEL_VEL ) return &ir->drivers[i];
+    }
+    return NULL;
+}
+
+// The outputs dataset's columns: a point or vector output is three.
+static uint32_t ChronoEmit_outputColumns( const IrModel *ir )
+{
+    uint32_t columns = 0;
+    for ( uint32_t i = 0 ; i < ir->outputCount ; i++ ) columns += ir->signals[ ir->outputs[i].signal ].type == TYPE_SCALAR ? 1 : 3;
+    return columns;
+}
+
 static const char *ChronoEmit_axis( uint32_t k )
 {
     return k == 0 ? "x" : k == 1 ? "y" : "z";
 }
 
-static const char *ChronoEmit_jointKind( IrJointKind kind )
+static const char *ChronoEmit_levelName( const IrJoint *j, const IrDriver *d )
 {
-    switch ( kind )
+    switch ( d->level )
     {
-    case IR_JOINT_LOCK:      return "OMBD_JOINT_LOCK";
-    case IR_JOINT_REVOLUTE:  return "OMBD_JOINT_REVOLUTE";
-    case IR_JOINT_PRISMATIC: return "OMBD_JOINT_PRISMATIC";
-    case IR_JOINT_SPHERICAL: return "OMBD_JOINT_SPHERICAL";
-    case IR_JOINT_UNIVERSAL: return "OMBD_JOINT_UNIVERSAL";
-    case IR_JOINT_DISTANCE:  return "OMBD_JOINT_DISTANCE";
-    default:                 return "?";
+    case IR_LEVEL_POS: return "pos";
+    case IR_LEVEL_VEL: return "vel";
+    default:           return j->type->dofs[ d->dof ].rotational ? "torque" : "force";
     }
 }
 
-static const char *ChronoEmit_level( IrLevel level )
-{
-    switch ( level )
-    {
-    case IR_LEVEL_POS: return "OMBD_LEVEL_POS";
-    case IR_LEVEL_VEL: return "OMBD_LEVEL_VEL";
-    case IR_LEVEL_ACC: return "OMBD_LEVEL_ACC";
-    default:           return "OMBD_LEVEL_EFFORT";
-    }
-}
+//////////////////////////////////////////////////////////////////////////////
+// Fixed text: the helpers the generated files carry
+//////////////////////////////////////////////////////////////////////////////
+
+static const char chronoTextLevel[] =
+    "enum Level\n"
+    "{\n"
+    "    LEVEL_POS,\n"
+    "    LEVEL_VEL,\n"
+    "    LEVEL_ACC,\n"
+    "};\n";
+
+static const char chronoTextDof[] =
+    "// A revolute or prismatic joint's one DOF, follower relative to base: the\n"
+    "// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.\n"
+    "// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.\n"
+    "double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )\n"
+    "{\n"
+    "    ChFramed   frame1 = link.GetFrame1Abs();\n"
+    "    ChFramed   frame2 = link.GetFrame2Abs();\n"
+    "    ChVector3d z      = frame2.GetRotMat().GetAxisZ();\n"
+    "    ChVector3d w2     = base.GetAngVelParent();\n"
+    "    ChVector3d a2     = base.GetAngAccParent();\n"
+    "    ChVector3d zDot   = w2.Cross( z );\n"
+    "    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );\n"
+    "\n"
+    "    if ( revolute )\n"
+    "    {\n"
+    "        ChVector3d w = follower.GetAngVelParent() - w2;\n"
+    "        ChVector3d a = follower.GetAngAccParent() - a2;\n"
+    "        switch ( level )\n"
+    "        {\n"
+    "        case LEVEL_POS:\n"
+    "        {\n"
+    "            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();\n"
+    "            return atan2( r( 1, 0 ), r( 0, 0 ) );\n"
+    "        }\n"
+    "        case LEVEL_VEL: return w.Dot( z );\n"
+    "        default:        return a.Dot( z ) + w.Dot( zDot );\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.\n"
+    "    ChVector3d local1 = link.GetFrame1Rel().GetPos();\n"
+    "    ChVector3d local2 = link.GetFrame2Rel().GetPos();\n"
+    "    ChVector3d r      = frame1.GetPos() - frame2.GetPos();\n"
+    "    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );\n"
+    "    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );\n"
+    "    switch ( level )\n"
+    "    {\n"
+    "    case LEVEL_POS: return r.Dot( z );\n"
+    "    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );\n"
+    "    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );\n"
+    "    }\n"
+    "}\n";
+
+static const char chronoTextKind[] =
+    "enum Kind\n"
+    "{\n"
+    "    JOINT_LOCK,\n"
+    "    JOINT_REVOLUTE,\n"
+    "    JOINT_PRISMATIC,\n"
+    "    JOINT_SPHERICAL,\n"
+    "    JOINT_UNIVERSAL,\n"
+    "    JOINT_DISTANCE,\n"
+    "};\n";
+
+static const char chronoTextDrift[] =
+    "// The angle between two directions, rad; robust near 0 and pi.\n"
+    "double angleBetween( const ChVector3d &a, const ChVector3d &b )\n"
+    "{\n"
+    "    return atan2( a.Cross( b ).Length(), a.Dot( b ) );\n"
+    "}\n"
+    "\n"
+    "// The angle of the rotation that takes frame 2's axes to frame 1's, rad.\n"
+    "double rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )\n"
+    "{\n"
+    "    ChMatrix33d r   = r2.transpose() * r1;\n"
+    "    double      sx  = r( 2, 1 ) - r( 1, 2 );\n"
+    "    double      sy  = r( 0, 2 ) - r( 2, 0 );\n"
+    "    double      sz  = r( 1, 0 ) - r( 0, 1 );\n"
+    "    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );\n"
+    "    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );\n"
+    "    return atan2( sin, cos );\n"
+    "}\n"
+    "\n"
+    "// How far a joint has drifted from what it constrains, measured from its\n"
+    "// two frames rather than from Chrono's own residuals: `pos` in m (the gap\n"
+    "// in the directions it holds) and `rot` in rad (the angle by which the\n"
+    "// axes it holds have turned apart). Zero for a joint exactly closed.\n"
+    "void drift( const ChLink &link, Kind kind, double *pos, double *rot )\n"
+    "{\n"
+    "    *pos = 0;\n"
+    "    *rot = 0;\n"
+    "\n"
+    "    if ( kind == JOINT_DISTANCE )\n"
+    "    {\n"
+    "        const ChLinkDistance &distance = static_cast<const ChLinkDistance &>( link );\n"
+    "        *pos = fabs( distance.GetCurrentDistance() - distance.GetImposedDistance() );\n"
+    "        return;\n"
+    "    }\n"
+    "\n"
+    "    ChFramed    frame1 = link.GetFrame1Abs();\n"
+    "    ChFramed    frame2 = link.GetFrame2Abs();\n"
+    "    ChMatrix33d r1     = frame1.GetRotMat();\n"
+    "    ChMatrix33d r2     = frame2.GetRotMat();\n"
+    "    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();\n"
+    "\n"
+    "    switch ( kind )\n"
+    "    {\n"
+    "    case JOINT_LOCK:\n"
+    "        *pos = gap.Length();\n"
+    "        *rot = rotationAngle( r1, r2 );\n"
+    "        break;\n"
+    "    case JOINT_REVOLUTE:\n"
+    "        // The axes stay parallel; the angle about them is the free DOF.\n"
+    "        *pos = gap.Length();\n"
+    "        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );\n"
+    "        break;\n"
+    "    case JOINT_PRISMATIC:\n"
+    "    {\n"
+    "        // The gap off the axis, and any turn at all (rz is held too).\n"
+    "        ChVector3d z = r2.GetAxisZ();\n"
+    "        *pos = ( gap - z * gap.Dot( z ) ).Length();\n"
+    "        *rot = rotationAngle( r1, r2 );\n"
+    "        break;\n"
+    "    }\n"
+    "    case JOINT_SPHERICAL:\n"
+    "        *pos = gap.Length();\n"
+    "        break;\n"
+    "    case JOINT_UNIVERSAL:\n"
+    "        // Frame 1 is the base: its x pin stays square to the follower's y pin.\n"
+    "        *pos = gap.Length();\n"
+    "        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );\n"
+    "        break;\n"
+    "    case JOINT_DISTANCE:\n"
+    "        break;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "// Fold one joint's drift into the worst so far.\n"
+    "void worstDrift( const ChLink &link, Kind kind, double *worstPos, double *worstRot )\n"
+    "{\n"
+    "    double pos = 0;\n"
+    "    double rot = 0;\n"
+    "    drift( link, kind, &pos, &rot );\n"
+    "    if ( pos > *worstPos ) *worstPos = pos;\n"
+    "    if ( rot > *worstRot ) *worstRot = rot;\n"
+    "}\n";
+
+static const char chronoTextSetInitial[] =
+    "// Set a revolute or prismatic joint's DOF before the run starts, by moving\n"
+    "// its follower about or along the joint axis, then re-assembling. A harness\n"
+    "// hook, until the language spells initial conditions (D32).\n"
+    "void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool revolute, double value )\n"
+    "{\n"
+    "    ChFramed   frame2 = link.GetFrame2Abs();\n"
+    "    ChVector3d origin = frame2.GetPos();\n"
+    "    ChVector3d z      = frame2.GetRotMat().GetAxisZ();\n"
+    "\n"
+    "    if ( revolute )\n"
+    "    {\n"
+    "        ChQuaterniond turn;\n"
+    "        turn.SetFromAngleAxis( value, z );\n"
+    "        follower.SetPos( origin + turn.Rotate( follower.GetPos() - origin ) );\n"
+    "        follower.SetRot( turn * follower.GetRot() );\n"
+    "    }\n"
+    "    else\n"
+    "    {\n"
+    "        follower.SetPos( follower.GetPos() + z * value );\n"
+    "    }\n"
+    "\n"
+    "    // The motor of a driven DOF would fight this, and other joints on the\n"
+    "    // follower may now be violated: let Chrono close them.\n"
+    "    system.DoAssembly( AssemblyAnalysis::Level::POSITION );\n"
+    "}\n";
+
+static const char chronoTextConfigureSolver[] =
+    "void configureSolver( ChSystem &system )\n"
+    "{\n"
+    "    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );\n"
+    "    system.SetTimestepperType( ChTimestepper::Type::HHT );\n"
+    "    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );\n"
+    "    hht->SetAlpha( 0 );                  // no numerical damping\n"
+    "    hht->SetMaxIters( 20 );\n"
+    "    hht->SetAbsTolerances( 1e-10 );\n"
+    "    hht->SetStepControl( false );\n"
+    "}\n";
+
+static const char chronoTextStart[] =
+    "void start( ChSystem &system )\n"
+    "{\n"
+    "    // Chrono's acceleration-level assembly finds them by finite differences,\n"
+    "    // which moves the state a little: keep the accelerations, and put the\n"
+    "    // positions and velocities back exactly.\n"
+    "    system.Setup();\n"
+    "    system.Update();\n"
+    "    ChState      x( system.GetNumCoordsPosLevel(), &system );\n"
+    "    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );\n"
+    "    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );\n"
+    "    double       t = 0;\n"
+    "    system.StateGather( x, v, t );\n"
+    "    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );\n"
+    "    system.StateGatherAcceleration( a );\n"
+    "    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
+    "    system.StateScatterAcceleration( a );\n"
+    "}\n";
+
+//////////////////////////////////////////////////////////////////////////////
+// The signal graph
+//////////////////////////////////////////////////////////////////////////////
 
 static const char *ChronoEmit_operator( BinaryOp op )
 {
@@ -196,7 +619,12 @@ static const char *ChronoEmit_function( const char *name )
     return name;
 }
 
-static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, uint32_t index )
+static const char *ChronoEmit_level( IrLevel level )
+{
+    return level == IR_LEVEL_POS ? "LEVEL_POS" : level == IR_LEVEL_VEL ? "LEVEL_VEL" : "LEVEL_ACC";
+}
+
+static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, uint32_t index )
 {
     const IrSignal *s = &ir->signals[ index ];
     ChronoEmit_append( w, "    s->s%u = ", index );
@@ -221,16 +649,22 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, uint32_t inde
         {
             local[k] = s->body == IR_WORLD ? s->point[k] : s->point[k] - ir->bodies[ s->body ].cg[k];
         }
-        const char *read = s->level == IR_LEVEL_POS ? "Pos" : s->level == IR_LEVEL_VEL ? "Vel" : "Acc";
-        ChronoEmit_append( w, "Ombd_point%s( model, %u, ", read, s->body );
+        const char *read = s->level == IR_LEVEL_POS ? "TransformPointLocalToParent"
+                         : s->level == IR_LEVEL_VEL ? "PointSpeedLocalToParent" : "PointAccelerationLocalToParent";
+        ChronoEmit_append( w, "model->%s->%s( ", ChronoNames_body( names, s->body ), read );
         ChronoEmit_vector( w, local );
         ChronoEmit_append( w, " )" );
         break;
     }
 
     case IR_SIGNAL_DOF:
-        ChronoEmit_append( w, "Ombd_dof( model, %u, %s )", s->joint, ChronoEmit_level( s->level ) );
+    {
+        const IrJoint *j = &ir->joints[ s->joint ];
+        ChronoEmit_append( w, "dof( *model->%s, *model->%s, *model->%s, %s, %s )", ChronoNames_joint( names, s->joint ),
+                           ChronoNames_body( names, j->base ), ChronoNames_body( names, j->follower ),
+                           j->kind == IR_JOINT_REVOLUTE ? "true" : "false", ChronoEmit_level( s->level ) );
         break;
+    }
 
     case IR_SIGNAL_COMPONENT:
         ChronoEmit_append( w, "s->s%u.%s()", s->a, ChronoEmit_axis( s->component ) );
@@ -257,9 +691,10 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, uint32_t inde
     ChronoEmit_append( w, ";\n" );
 }
 
-static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir )
+// The graph and the drivers, inside the source's anonymous namespace.
+static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
 {
-    ChronoEmit_append( w, "// The signal graph (U17): one member per node, evaluated in index order.\n"
+    ChronoEmit_append( w, "\n// The signal graph (U17): one member per node, evaluated in index order.\n"
                           "struct Signals\n"
                           "{\n"
                           "    double     s0;  // no signal\n" );
@@ -271,12 +706,12 @@ static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir )
         ChronoEmit_append( w, "\n" );
     }
     ChronoEmit_append( w, "};\n\n"
-                          "void Signals_evaluate( const OmbdModel *model, double t, Signals *s )\n"
+                          "void Signals_evaluate( const Model *model, double t, Signals *s )\n"
                           "{\n"
                           "    (void)model;\n"
                           "    (void)t;\n"
                           "    s->s0 = 0;\n" );
-    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ ) ChronoEmit_signal( w, ir, i );
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ ) ChronoEmit_signal( w, ir, names, i );
     ChronoEmit_append( w, "}\n" );
 
     for ( uint32_t i = 0 ; i < ir->driverCount ; i++ )
@@ -284,20 +719,306 @@ static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir )
         const IrDriver *d = &ir->drivers[i];
         const IrJoint  *j = &ir->joints[ d->joint ];
         ChronoEmit_append( w, "\n// %.*s.%s.%s <- #%u\n", (int)j->length, j->name, j->type->dofs[ d->dof ].name,
-                           d->level == IR_LEVEL_POS ? "pos" : d->level == IR_LEVEL_VEL ? "vel" : j->type->dofs[ d->dof ].rotational ? "torque" : "force",
-                           d->signal );
-        ChronoEmit_append( w, "double Driver_%u( const OmbdModel *model, double t )\n"
+                           ChronoEmit_levelName( j, d ), d->signal );
+        ChronoEmit_append( w, "double Driver_%u( const Model *model, double t )\n"
                               "{\n"
                               "    Signals s;\n"
                               "    Signals_evaluate( model, t, &s );\n"
                               "    return s.s%u;\n"
                               "}\n", i, d->signal );
     }
+}
 
-    if ( ir->outputCount > 0 )
+//////////////////////////////////////////////////////////////////////////////
+// <model>_chrono.h
+//////////////////////////////////////////////////////////////////////////////
+
+static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
+{
+    const char *ns      = names->space;
+    uint32_t    columns = ChronoEmit_outputColumns( ir );
+
+    ChronoEmit_append( w, "// %s_chrono.h -- %s on Chrono: the engine layer, written by `ombdc --backend chrono`\n"
+                          "// (Unreal.md U22). Don't edit it.\n"
+                          "//\n"
+                          "// It depends on Chrono alone. Every number is SI, in the root system's frame\n"
+                          "// (U19), which is Chrono's absolute frame here: each body starts with its\n"
+                          "// reference frame at its cg and its axes along the root's.\n"
+                          "//\n"
+                          "//     %s::Model model;                 // must outlive the system's use of it\n"
+                          "//     %s::build( system, &model );     // adds the model to a ChSystem you own\n"
+                          "//     %s::configureSolver( system );   // optional: the reference settings (U14)\n"
+                          "//     %s::start( system );             // the starting state, before the first step\n"
+                          "//     system.DoStepDynamics( h );\n",
+                       ns, sources, ns, ns, ns, ns );
+    if ( columns > 0 ) ChronoEmit_append( w, "//     %s::outputs( &model, system.GetChTime(), values );\n", ns );
+    ChronoEmit_append( w, "\n"
+                          "#pragma once\n"
+                          "#include <memory>\n"
+                          "\n"
+                          "#include \"chrono/physics/ChBody.h\"\n" );
+    for ( uint32_t c = 0 ; c < sizeof( chronoLinkHeaders ) / sizeof( chronoLinkHeaders[0] ) ; c++ )
     {
-        ChronoEmit_append( w, "\n// The `outputs` dataset (D82), in order.\n"
-                              "void Outputs_evaluate( const OmbdModel *model, double t, double *values )\n"
+        bool used = false;
+        for ( uint32_t j = 0 ; j < ir->jointCount && !used ; j++ ) used = strcmp( ChronoEmit_linkClass( ir, j ), chronoLinkHeaders[c][0] ) == 0;
+        if ( used ) ChronoEmit_append( w, "#include \"chrono/physics/%s.h\"\n", chronoLinkHeaders[c][1] );
+    }
+    if ( ir->forceCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChLinkTSDA.h\"\n" );
+    ChronoEmit_append( w, "#include \"chrono/physics/ChSystem.h\"\n"
+                          "\n"
+                          "namespace %s {\n"
+                          "\n"
+                          "// The model's parts, by their names in %s. build() fills it.\n"
+                          "struct Model\n"
+                          "{\n"
+                          "    // Bodies. world is fixed.\n",
+                       ns, sources );
+    for ( uint32_t i = 0 ; i < ir->bodyCount ; i++ )
+    {
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChBody> %s;\n", ChronoNames_body( names, i ) );
+    }
+
+    if ( ir->jointCount > 0 ) ChronoEmit_append( w, "\n    // Joints: kind, base -> follower.\n" );
+    for ( uint32_t i = 0 ; i < ir->jointCount ; i++ )
+    {
+        const IrJoint  *j     = &ir->joints[i];
+        uint32_t        index = 0;
+        const IrDriver *d     = ChronoEmit_driverOf( ir, i, &index );
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::%s> %s;  // %s, %.*s -> %.*s", ChronoEmit_linkClass( ir, i ),
+                           ChronoNames_joint( names, i ), IrJointKind_name( j->kind ),
+                           (int)ir->bodies[ j->base ].length, ir->bodies[ j->base ].name,
+                           (int)ir->bodies[ j->follower ].length, ir->bodies[ j->follower ].name );
+        if ( d != NULL ) ChronoEmit_append( w, "; driven at .%s", ChronoEmit_levelName( j, d ) );
+        ChronoEmit_append( w, "\n" );
+    }
+
+    if ( ir->forceCount > 0 ) ChronoEmit_append( w, "\n    // Force elements: p1's body -> p2's.\n" );
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        const IrForce *f = &ir->forces[i];
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLinkTSDA> %s;  // %s, %.*s -> %.*s\n", ChronoNames_force( names, i ),
+                           IrForceKind_name( f->kind ), (int)ir->bodies[ f->body1 ].length, ir->bodies[ f->body1 ].name,
+                           (int)ir->bodies[ f->body2 ].length, ir->bodies[ f->body2 ].name );
+    }
+
+    ChronoEmit_append( w, "\n    // Inputs and open ports, which the host writes before each step (D80, U22): none.\n"
+                          "};\n"
+                          "\n" );
+
+    if ( columns > 0 )
+    {
+        ChronoEmit_append( w, "// The `outputs` dataset (D82), as columns: a point or vector is three.\n"
+                              "const int outputCount = %u;\n"
+                              "extern const char *const outputNames[outputCount];\n"
+                              "\n", columns );
+    }
+    else
+    {
+        ChronoEmit_append( w, "// The model has no `outputs` dataset (D82).\n"
+                              "const int outputCount = 0;\n"
+                              "\n" );
+    }
+
+    ChronoEmit_append( w, "// Add the model to `system`, as authored and at rest (D32): gravity, then the\n"
+                          "// bodies, joints and force elements. Its drivers read `model` as the system runs.\n"
+                          "void build( chrono::ChSystem &system, Model *model );\n"
+                          "\n"
+                          "// The reference solver settings (U14): HHT without numerical damping, and a\n"
+                          "// direct sparse solver. Optional, and numerics only (D35, D102).\n"
+                          "void configureSolver( chrono::ChSystem &system );\n"
+                          "\n"
+                          "// The starting state's accelerations. Call it once, after build() and any\n"
+                          "// change to the starting position, before the first step: HHT reads them,\n"
+                          "// and left at zero the whole run lags by half a step (U21).\n"
+                          "void start( chrono::ChSystem &system );\n" );
+    if ( columns > 0 )
+    {
+        ChronoEmit_append( w, "\n"
+                              "// The outputs at time t, for the system's current state: outputCount values.\n"
+                              "void outputs( const Model *model, double t, double values[] );\n" );
+    }
+    ChronoEmit_append( w, "\n}  // namespace %s\n", ns );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// <model>_chrono.cpp
+//////////////////////////////////////////////////////////////////////////////
+
+static void ChronoEmit_body( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, uint32_t i )
+{
+    const IrBody *b           = &ir->bodies[i];
+    const double *m           = b->inertia;
+    double        diagonal[3] = { m[0], m[4], m[8] };
+    double        off[3]      = { m[1], m[2], m[5] };
+    const char   *member      = ChronoNames_body( names, i );
+
+    ChronoEmit_append( w, "\n    // %.*s\n", (int)b->length, b->name );
+    ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ChBody>();\n", member );
+    ChronoEmit_append( w, "    model->%s->SetName( ", member );
+    ChronoEmit_string( w, b->name, b->length, "" );
+    ChronoEmit_append( w, " );\n    model->%s->SetMass( ", member );
+    ChronoEmit_number( w, b->mass );
+    ChronoEmit_append( w, " );\n    model->%s->SetInertia( ChMatrix33d( ", member );
+    ChronoEmit_vector( w, diagonal );
+    ChronoEmit_append( w, ", " );
+    ChronoEmit_vector( w, off );
+    ChronoEmit_append( w, " ) );\n    model->%s->SetPos( ", member );
+    ChronoEmit_vector( w, b->cg );
+    ChronoEmit_append( w, " );\n    system.AddBody( model->%s );\n", member );
+}
+
+static void ChronoEmit_joint( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, uint32_t i )
+{
+    const IrJoint  *j        = &ir->joints[i];
+    uint32_t        index    = 0;
+    const IrDriver *d        = ChronoEmit_driverOf( ir, i, &index );
+    const char     *member   = ChronoNames_joint( names, i );
+    const char     *base     = ChronoNames_body( names, j->base );
+    const char     *follower = ChronoNames_body( names, j->follower );
+    const char     *cls      = ChronoEmit_linkClass( ir, i );
+
+    ChronoEmit_append( w, "\n    // %.*s: %s, %.*s -> %.*s", (int)j->length, j->name, IrJointKind_name( j->kind ),
+                       (int)ir->bodies[ j->base ].length, ir->bodies[ j->base ].name,
+                       (int)ir->bodies[ j->follower ].length, ir->bodies[ j->follower ].name );
+    if ( d != NULL )
+    {
+        ChronoEmit_append( w, "; %.*s.%s.%s <- #%u\n", (int)j->length, j->name, j->type->dofs[ d->dof ].name,
+                           ChronoEmit_levelName( j, d ), d->signal );
+        ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<%s>();\n"
+                              "    auto driver%u = chrono_types::make_shared<ChFunctionLambda>();\n"
+                              "    driver%u->SetFunction( [model]( double t ) { return Driver_%u( model, t ); } );\n"
+                              "    model->%s->SetMotorFunction( driver%u );\n"
+                              "    model->%s->Initialize( model->%s, model->%s, ",
+                           member, cls, index, index, index, member, index, member, follower, base );
+        ChronoEmit_frame( w, &j->frame );
+        ChronoEmit_append( w, " );\n" );
+    }
+    else
+    {
+        ChronoEmit_append( w, "\n" );
+        switch ( j->kind )
+        {
+        case IR_JOINT_UNIVERSAL:
+            // Body 1 is the base (D208).
+            ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ChLinkUniversal>();\n"
+                                  "    model->%s->Initialize( model->%s, model->%s, ", member, member, base, follower );
+            ChronoEmit_frame( w, &j->frame );
+            ChronoEmit_append( w, " );\n" );
+            break;
+
+        case IR_JOINT_DISTANCE:
+            ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ChLinkDistance>();\n"
+                                  "    model->%s->Initialize( model->%s, model->%s, false, ", member, member, base, follower );
+            ChronoEmit_vector( w, j->frame.origin );
+            ChronoEmit_append( w, ", " );
+            ChronoEmit_vector( w, j->point );
+            ChronoEmit_append( w, " );\n" );
+            break;
+
+        default:
+        {
+            // Which of x, y, z, rx, ry, rz each kind holds.
+            IrJointKind kind = j->kind;
+            bool        z    = kind != IR_JOINT_PRISMATIC;
+            bool        rxy  = kind != IR_JOINT_SPHERICAL;
+            bool        rz   = kind == IR_JOINT_LOCK || kind == IR_JOINT_PRISMATIC;
+            ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ChLinkMateGeneric>( true, true, %s, %s, %s, %s );\n"
+                                  "    model->%s->Initialize( model->%s, model->%s, ",
+                               member, z ? "true" : "false", rxy ? "true" : "false", rxy ? "true" : "false", rz ? "true" : "false",
+                               member, follower, base );
+            ChronoEmit_frame( w, &j->frame );
+            ChronoEmit_append( w, " );\n" );
+            break;
+        }
+        }
+    }
+    ChronoEmit_append( w, "    model->%s->SetName( ", member );
+    ChronoEmit_string( w, j->name, j->length, "" );
+    ChronoEmit_append( w, " );\n    system.AddLink( model->%s );\n", member );
+}
+
+static void ChronoEmit_force( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, uint32_t i )
+{
+    const IrForce *f      = &ir->forces[i];
+    const char    *member = ChronoNames_force( names, i );
+
+    ChronoEmit_append( w, "\n    // %.*s: %s from p1 on %.*s to p2 on %.*s\n", (int)f->length, f->name, IrForceKind_name( f->kind ),
+                       (int)ir->bodies[ f->body1 ].length, ir->bodies[ f->body1 ].name,
+                       (int)ir->bodies[ f->body2 ].length, ir->bodies[ f->body2 ].name );
+    ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ChLinkTSDA>();\n"
+                          "    model->%s->Initialize( model->%s, model->%s, false, ",
+                       member, member, ChronoNames_body( names, f->body1 ), ChronoNames_body( names, f->body2 ) );
+    ChronoEmit_vector( w, f->p1 );
+    ChronoEmit_append( w, ", " );
+    ChronoEmit_vector( w, f->p2 );
+    ChronoEmit_append( w, " );\n    model->%s->SetRestLength( ", member );
+    ChronoEmit_number( w, f->free );
+    ChronoEmit_append( w, " );  // m\n    model->%s->SetSpringCoefficient( ", member );
+    ChronoEmit_number( w, f->rate );
+    ChronoEmit_append( w, " );  // N/m\n    model->%s->SetDampingCoefficient( ", member );
+    ChronoEmit_number( w, f->damping );
+    ChronoEmit_append( w, " );  // N s/m\n"
+                          "    model->%s->IsStiff( true );  // its Jacobians reach HHT's Newton steps\n"
+                          "    model->%s->SetName( ", member, member );
+    ChronoEmit_string( w, f->name, f->length, "" );
+    ChronoEmit_append( w, " );\n    system.AddLink( model->%s );\n", member );
+}
+
+static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
+{
+    const char *ns      = names->space;
+    bool        graph   = ir->driverCount > 0 || ir->outputCount > 0;
+    bool        dofs    = ChronoEmit_hasDofSignal( ir );
+    uint32_t    columns = ChronoEmit_outputColumns( ir );
+
+    ChronoEmit_append( w, "// %s_chrono.cpp -- %s on Chrono: the engine layer, written by `ombdc --backend chrono`\n"
+                          "// (Unreal.md U22). Don't edit it.\n"
+                          "//\n"
+                          "// It depends on Chrono alone; %s_chrono.h says how to use it.\n"
+                          "\n"
+                          "#include \"%s_chrono.h\"\n"
+                          "\n"
+                          "#include <math.h>\n"
+                          "\n",
+                       ns, sources, ns, ns );
+    if ( ir->driverCount > 0 ) ChronoEmit_append( w, "#include \"chrono/functions/ChFunctionLambda.h\"\n" );
+    ChronoEmit_append( w, "#include \"chrono/solver/ChDirectSolverLS.h\"\n"
+                          "#include \"chrono/timestepper/ChTimestepperHHT.h\"\n"
+                          "\n"
+                          "using namespace chrono;\n"
+                          "\n"
+                          "namespace %s {\n", ns );
+
+    if ( graph )
+    {
+        ChronoEmit_append( w, "\nnamespace {\n" );
+        if ( dofs ) ChronoEmit_append( w, "\n%s\n%s", chronoTextLevel, chronoTextDof );
+        ChronoEmit_signals( w, ir, names );
+        ChronoEmit_append( w, "\n}  // namespace\n" );
+    }
+
+    if ( columns > 0 )
+    {
+        ChronoEmit_append( w, "\nconst char *const outputNames[outputCount] = { " );
+        for ( uint32_t i = 0 ; i < ir->outputCount ; i++ )
+        {
+            const IrOutput *o = &ir->outputs[i];
+            if ( i > 0 ) ChronoEmit_append( w, ", " );
+            if ( ir->signals[ o->signal ].type == TYPE_SCALAR )
+            {
+                ChronoEmit_string( w, o->name, o->length, "" );
+                continue;
+            }
+            for ( uint32_t k = 0 ; k < 3 ; k++ )
+            {
+                char suffix[3] = { '.', ChronoEmit_axis( k )[0], '\0' };
+                if ( k > 0 ) ChronoEmit_append( w, ", " );
+                ChronoEmit_string( w, o->name, o->length, suffix );
+            }
+        }
+        ChronoEmit_append( w, " };\n"
+                              "\n"
+                              "void outputs( const Model *model, double t, double values[] )\n"
                               "{\n"
                               "    Signals s;\n"
                               "    Signals_evaluate( model, t, &s );\n" );
@@ -317,159 +1038,365 @@ static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir )
         }
         ChronoEmit_append( w, "}\n" );
     }
-}
 
-static void ChronoEmit_frame( ChronoWriter *w, const IrFrame *f )
-{
-    ChronoEmit_append( w, "Ombd_frame( " );
-    ChronoEmit_vector( w, f->origin );
-    for ( uint32_t k = 0 ; k < 3 ; k++ )
-    {
-        ChronoEmit_append( w, ", " );
-        ChronoEmit_vector( w, f->axis[k] );
-    }
-    ChronoEmit_append( w, " )" );
-}
-
-static const IrDriver *ChronoEmit_driverOf( const IrModel *ir, uint32_t joint, uint32_t *index )
-{
-    for ( uint32_t i = 0 ; i < ir->driverCount ; i++ )
-    {
-        if ( ir->drivers[i].joint == joint )
-        {
-            *index = i;
-            return &ir->drivers[i];
-        }
-    }
-    return NULL;
-}
-
-uint32_t IrModel_formatChrono( const IrModel *ir, char *buffer, uint32_t size )
-{
-    ChronoWriter    writer = { buffer, size, 0 };
-    ChronoWriter   *w      = &writer;
-    const IrSystem *root   = &ir->systems[0];
-    bool            graph  = ir->driverCount > 0 || ir->outputCount > 0;
-
-    ChronoEmit_append( w, "// %.*s_chrono.cpp -- written by `ombdc --backend chrono` (Unreal.md U20). Don't edit it.\n"
-                          "//\n"
-                          "// Build it with ombdc/backends/chrono/build_model.bat, against runtime/ombd_chrono.h.\n"
-                          "// Every number is SI, in the root system's frame (U19).\n"
-                          "\n"
-                          "#include \"ombd_chrono.h\"\n"
-                          "\n"
-                          "#include <math.h>\n"
-                          "\n"
-                          "using namespace chrono;\n",
-                       (int)root->length, root->name );
-
-    if ( graph )
-    {
-        ChronoEmit_append( w, "\nnamespace {\n\n" );
-        ChronoEmit_signals( w, ir );
-        ChronoEmit_append( w, "\n}  // namespace\n" );
-    }
-
-    ChronoEmit_append( w, "\nvoid OmbdModel_build( OmbdModel *model )\n{\n    model->name = " );
-    ChronoEmit_string( w, root->name, root->length, "" );
-    ChronoEmit_append( w, ";\n    model->system.SetGravitationalAcceleration( " );
+    ChronoEmit_append( w, "\nvoid build( ChSystem &system, Model *model )\n"
+                          "{\n"
+                          "    system.SetGravitationalAcceleration( " );
     ChronoEmit_vector( w, ir->gravity );
-    ChronoEmit_append( w, " );\n    model->horizon      = " );
-    ChronoEmit_number( w, ir->horizon );
-    ChronoEmit_append( w, ";\n    model->outputPeriod = " );
-    ChronoEmit_number( w, ir->outputPeriod );
-    ChronoEmit_append( w, ";\n\n    // Bodies: mass, cg, and the inertia about the cg in root axes (diagonal, then xy xz yz).\n"
-                          "    Ombd_addWorld( model );\n" );
+    ChronoEmit_append( w, " );\n"
+                          "\n"
+                          "    // Bodies: mass, the inertia about the cg in root axes (diagonal, then\n"
+                          "    // xy xz yz), and the cg.\n"
+                          "    model->%s = chrono_types::make_shared<ChBody>();\n"
+                          "    model->%s->SetName( \"world\" );\n"
+                          "    model->%s->SetFixed( true );\n"
+                          "    system.AddBody( model->%s );\n",
+                       ChronoNames_body( names, 0 ), ChronoNames_body( names, 0 ), ChronoNames_body( names, 0 ), ChronoNames_body( names, 0 ) );
+    for ( uint32_t i = 1 ; i < ir->bodyCount ; i++ ) ChronoEmit_body( w, ir, names, i );
 
-    for ( uint32_t i = 1 ; i < ir->bodyCount ; i++ )
+    if ( ir->jointCount > 0 ) ChronoEmit_append( w, "\n    // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).\n" );
+    for ( uint32_t i = 0 ; i < ir->jointCount ; i++ ) ChronoEmit_joint( w, ir, names, i );
+
+    if ( ir->forceCount > 0 ) ChronoEmit_append( w, "\n    // Force elements: p1 and p2 in the root frame, as assembled.\n" );
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoEmit_force( w, ir, names, i );
+    ChronoEmit_append( w, "}\n\n%s\n", chronoTextConfigureSolver );
+
+    const IrDriver *motion = ChronoEmit_motionDriver( ir );
+    if ( motion == NULL )
     {
-        const IrBody *b = &ir->bodies[i];
-        const double *m = b->inertia;
-        double        diagonal[3] = { m[0], m[4], m[8] };
-        double        off[3]      = { m[1], m[2], m[5] };
-        ChronoEmit_append( w, "    Ombd_addBody( model, " );
-        ChronoEmit_string( w, b->name, b->length, "" );
-        ChronoEmit_append( w, ", " );
-        ChronoEmit_number( w, b->mass );
-        ChronoEmit_append( w, ", " );
-        ChronoEmit_vector( w, b->cg );
-        ChronoEmit_append( w, ", ChMatrix33d( " );
-        ChronoEmit_vector( w, diagonal );
-        ChronoEmit_append( w, ", " );
-        ChronoEmit_vector( w, off );
-        ChronoEmit_append( w, " ) );  // %u\n", i );
+        ChronoEmit_append( w, "%s", chronoTextStart );
     }
+    else
+    {
+        const IrJoint *j = &ir->joints[ motion->joint ];
+        ChronoEmit_append( w, "void start( ChSystem &system )\n"
+                              "{\n"
+                              "    // %.*s.%s.%s <- may ask for a position or speed the model isn't at,\n"
+                              "    // which no finite acceleration reaches: the starting accelerations stay\n"
+                              "    // at zero, and the run lags by half a step (Unreal.md U21, Open).\n"
+                              "    (void)system;\n"
+                              "}\n",
+                           (int)j->length, j->name, j->type->dofs[ motion->dof ].name, ChronoEmit_levelName( j, motion ) );
+    }
+    ChronoEmit_append( w, "\n}  // namespace %s\n", ns );
+}
 
-    ChronoEmit_append( w, "\n    // Joints: base, follower, and the joint frame (origin, x, y, z).\n" );
+//////////////////////////////////////////////////////////////////////////////
+// <model>_ombd.cpp
+//////////////////////////////////////////////////////////////////////////////
+
+static const char *ChronoEmit_kind( IrJointKind kind )
+{
+    switch ( kind )
+    {
+    case IR_JOINT_LOCK:      return "JOINT_LOCK";
+    case IR_JOINT_REVOLUTE:  return "JOINT_REVOLUTE";
+    case IR_JOINT_PRISMATIC: return "JOINT_PRISMATIC";
+    case IR_JOINT_SPHERICAL: return "JOINT_SPHERICAL";
+    case IR_JOINT_UNIVERSAL: return "JOINT_UNIVERSAL";
+    default:                 return "JOINT_DISTANCE";
+    }
+}
+
+static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
+{
+    const char     *ns       = names->space;
+    const IrSystem *root     = &ir->systems[0];
+    uint32_t        columns  = ChronoEmit_outputColumns( ir );
+    uint32_t        oneDof   = 0;
+    uint32_t        settable = 0;
+    bool            distance = false;
     for ( uint32_t i = 0 ; i < ir->jointCount ; i++ )
     {
-        const IrJoint  *j = &ir->joints[i];
-        uint32_t        driverIndex = 0;
-        const IrDriver *d = ChronoEmit_driverOf( ir, i, &driverIndex );
-        if ( d != NULL ) ChronoEmit_append( w, "    Ombd_addDrivenJoint( model, " );
-        else             ChronoEmit_append( w, "    Ombd_addJoint( model, " );
-        ChronoEmit_string( w, j->name, j->length, "" );
-        ChronoEmit_append( w, ", %s, %u, %u, ", ChronoEmit_jointKind( j->kind ), j->base, j->follower );
-        ChronoEmit_frame( w, &j->frame );
-        if ( d != NULL )
-        {
-            ChronoEmit_append( w, ", %s, Driver_%u );\n", ChronoEmit_level( d->level ), driverIndex );
-        }
-        else
-        {
-            double none[3] = { 0, 0, 0 };
-            ChronoEmit_append( w, ", " );
-            ChronoEmit_vector( w, j->kind == IR_JOINT_DISTANCE ? j->point : none );
-            ChronoEmit_append( w, " );\n" );
-        }
+        const IrJoint *j = &ir->joints[i];
+        if ( ChronoEmit_hasOneDof( j->kind ) ) oneDof++;
+        if ( ChronoEmit_hasOneDof( j->kind ) && j->follower != IR_WORLD ) settable++;
+        if ( j->kind == IR_JOINT_DISTANCE ) distance = true;
     }
 
-    if ( ir->forceCount > 0 )
-    {
-        ChronoEmit_append( w, "\n    // Force elements: the bodies carrying p1 and p2, the points, then rate, damping and free length.\n" );
-    }
-    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
-    {
-        const IrForce *f = &ir->forces[i];
-        ChronoEmit_append( w, "    Ombd_addTsda( model, " );
-        ChronoEmit_string( w, f->name, f->length, "" );
-        ChronoEmit_append( w, ", %u, %u, ", f->body1, f->body2 );
-        ChronoEmit_vector( w, f->p1 );
-        ChronoEmit_append( w, ", " );
-        ChronoEmit_vector( w, f->p2 );
-        ChronoEmit_append( w, ", " );
-        ChronoEmit_number( w, f->rate );
-        ChronoEmit_append( w, ", " );
-        ChronoEmit_number( w, f->damping );
-        ChronoEmit_append( w, ", " );
-        ChronoEmit_number( w, f->free );
-        ChronoEmit_append( w, " );\n" );
-    }
+    ChronoEmit_append( w, "// %s_ombd.cpp -- the OMBD adapter over %s_chrono.h, written by\n"
+                          "// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.\n"
+                          "//\n"
+                          "// It implements ombd_adapter.h, the C interface every engine's adapter\n"
+                          "// shares, so a driver runs %s without knowing it's Chrono underneath.\n"
+                          "// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it\n"
+                          "// statically with an OMBD_FUNCTION_PREFIX.\n"
+                          "\n"
+                          "#include \"ombd_adapter.h\"\n"
+                          "#include \"%s_chrono.h\"\n"
+                          "\n"
+                          "#include <math.h>\n"
+                          "#include <string.h>\n"
+                          "\n",
+                       ns, ns, sources, ns );
+    if ( distance ) ChronoEmit_append( w, "#include \"chrono/physics/ChLinkDistance.h\"\n" );
+    ChronoEmit_append( w, "#include \"chrono/physics/ChSystemNSC.h\"\n"
+                          "\n"
+                          "using namespace chrono;\n"
+                          "\n"
+                          "// One run of the model: the system it owns, and the model's parts.\n"
+                          "struct OmbdInstance\n"
+                          "{\n"
+                          "    ChSystemNSC system;\n"
+                          "    %s::Model model;\n"
+                          "};\n"
+                          "\n"
+                          "namespace {\n", ns );
 
-    if ( ir->outputCount > 0 )
+    if ( oneDof > 0 )   ChronoEmit_append( w, "\n%s\n%s", chronoTextLevel, chronoTextDof );
+    if ( ir->jointCount > 0 ) ChronoEmit_append( w, "\n%s\n%s", chronoTextKind, chronoTextDrift );
+    if ( settable > 0 ) ChronoEmit_append( w, "\n%s", chronoTextSetInitial );
+
+    if ( oneDof > 0 )
     {
-        ChronoEmit_append( w, "\n    model->outputNames = { " );
-        // A point or vector output is three columns, .x, .y and .z.
-        for ( uint32_t i = 0 ; i < ir->outputCount ; i++ )
+        ChronoEmit_append( w, "\n// The revolute and prismatic joints' DOFs, in IR order.\n"
+                              "const char *const jointNames[] = { " );
+        uint32_t n = 0;
+        for ( uint32_t i = 0 ; i < ir->jointCount ; i++ )
         {
-            const IrOutput *o = &ir->outputs[i];
-            if ( i > 0 ) ChronoEmit_append( w, ", " );
-            if ( ir->signals[ o->signal ].type == TYPE_SCALAR )
-            {
-                ChronoEmit_string( w, o->name, o->length, "" );
-                continue;
-            }
-            for ( uint32_t k = 0 ; k < 3 ; k++ )
-            {
-                char suffix[3] = { '.', ChronoEmit_axis( k )[0], '\0' };
-                if ( k > 0 ) ChronoEmit_append( w, ", " );
-                ChronoEmit_string( w, o->name, o->length, suffix );
-            }
+            const IrJoint *j = &ir->joints[i];
+            if ( !ChronoEmit_hasOneDof( j->kind ) ) continue;
+            if ( n++ > 0 ) ChronoEmit_append( w, ", " );
+            ChronoEmit_string( w, j->name, j->length, j->kind == IR_JOINT_REVOLUTE ? ".angle" : ".disp" );
         }
-        ChronoEmit_append( w, " };\n    model->outputs     = Outputs_evaluate;\n" );
+        ChronoEmit_append( w, " };\n" );
     }
-    ChronoEmit_append( w, "}\n" );
 
-    if ( buffer != NULL && size > 0 ) buffer[ writer.used < size ? writer.used : size - 1 ] = '\0';
-    return writer.used;
+    ChronoEmit_append( w, "\nconst OmbdDescription description =\n"
+                          "{\n"
+                          "    OMBD_ADAPTER_VERSION,\n"
+                          "    " );
+    ChronoEmit_string( w, root->name, root->length, "" );
+    ChronoEmit_append( w, ",\n    " );
+    ChronoEmit_string( w, sources, (uint32_t)strlen( sources ), "" );
+    ChronoEmit_append( w, ",\n    \"chrono\",\n    " );
+    ChronoEmit_number( w, ir->horizon );
+    ChronoEmit_append( w, ",  // horizon, s (0: none given)\n    " );
+    ChronoEmit_number( w, ir->outputPeriod );
+    ChronoEmit_append( w, ",  // output period, s (0: none given)\n" );
+    if ( columns > 0 ) ChronoEmit_append( w, "    %s::outputCount, %s::outputNames,\n", ns, ns );
+    else               ChronoEmit_append( w, "    0, nullptr,  // outputs: none\n" );
+    ChronoEmit_append( w, "    0, nullptr,  // inputs and open ports (D80, U22): none\n"
+                          "    0, nullptr,  // knobs (D35): none yet\n" );
+    if ( oneDof > 0 ) ChronoEmit_append( w, "    %u, jointNames,\n", oneDof );
+    else              ChronoEmit_append( w, "    0, nullptr,  // one-DOF joints: none\n" );
+    ChronoEmit_append( w, "};\n"
+                          "\n"
+                          "}  // namespace\n" );
+
+    // The entry points.
+    ChronoEmit_append( w, "\n"
+                          "int OMBD_NAME( ombd_version )( void )\n"
+                          "{\n"
+                          "    return OMBD_ADAPTER_VERSION;\n"
+                          "}\n"
+                          "\n"
+                          "const OmbdDescription *OMBD_NAME( ombd_describe )( void )\n"
+                          "{\n"
+                          "    return &description;\n"
+                          "}\n"
+                          "\n"
+                          "OmbdInstance *OMBD_NAME( ombd_instantiate )( void )\n"
+                          "{\n"
+                          "    OmbdInstance *instance = nullptr;\n"
+                          "    try\n"
+                          "    {\n"
+                          "        instance = new OmbdInstance();\n"
+                          "        %s::build( instance->system, &instance->model );\n"
+                          "        %s::configureSolver( instance->system );\n"
+                          "        return instance;\n"
+                          "    }\n"
+                          "    catch ( ... )\n"
+                          "    {\n"
+                          "        delete instance;\n"
+                          "        return nullptr;\n"
+                          "    }\n"
+                          "}\n"
+                          "\n"
+                          "void OMBD_NAME( ombd_free )( OmbdInstance *instance )\n"
+                          "{\n"
+                          "    delete instance;\n"
+                          "}\n"
+                          "\n"
+                          "int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )\n"
+                          "{\n"
+                          "    (void)instance;\n"
+                          "    (void)name;\n"
+                          "    (void)value;\n"
+                          "    return OMBD_UNKNOWN_NAME;\n"
+                          "}\n"
+                          "\n"
+                          "int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )\n"
+                          "{\n",
+                       ns, ns );
+    if ( settable == 0 )
+    {
+        ChronoEmit_append( w, "    (void)instance;\n"
+                              "    (void)joint;\n"
+                              "    (void)value;\n"
+                              "    return OMBD_UNKNOWN_NAME;\n"
+                              "}\n" );
+    }
+    else
+    {
+        ChronoEmit_append( w, "    %s::Model &m = instance->model;\n"
+                              "    try\n"
+                              "    {\n", ns );
+        for ( uint32_t i = 0 ; i < ir->jointCount ; i++ )
+        {
+            const IrJoint *j = &ir->joints[i];
+            if ( !ChronoEmit_hasOneDof( j->kind ) || j->follower == IR_WORLD ) continue;
+            ChronoEmit_append( w, "        if ( strcmp( joint, " );
+            ChronoEmit_string( w, j->name, j->length, "" );
+            ChronoEmit_append( w, " ) == 0 )\n"
+                                  "        {\n"
+                                  "            setInitial( instance->system, *m.%s, *m.%s, %s, value );\n"
+                                  "            return OMBD_OK;\n"
+                                  "        }\n",
+                               ChronoNames_joint( names, i ), ChronoNames_body( names, j->follower ),
+                               j->kind == IR_JOINT_REVOLUTE ? "true" : "false" );
+        }
+        ChronoEmit_append( w, "    }\n"
+                              "    catch ( ... )\n"
+                              "    {\n"
+                              "        return OMBD_ERROR;\n"
+                              "    }\n"
+                              "    return OMBD_UNKNOWN_NAME;\n"
+                              "}\n" );
+    }
+
+    ChronoEmit_append( w, "\n"
+                          "int OMBD_NAME( ombd_start )( OmbdInstance *instance )\n"
+                          "{\n"
+                          "    try\n"
+                          "    {\n"
+                          "        %s::start( instance->system );\n"
+                          "        return OMBD_OK;\n"
+                          "    }\n"
+                          "    catch ( ... )\n"
+                          "    {\n"
+                          "        return OMBD_ERROR;\n"
+                          "    }\n"
+                          "}\n"
+                          "\n"
+                          "int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )\n"
+                          "{\n"
+                          "    (void)instance;\n"
+                          "    (void)values;\n"
+                          "    return OMBD_OK;\n"
+                          "}\n"
+                          "\n"
+                          "int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )\n"
+                          "{\n"
+                          "    try\n"
+                          "    {\n"
+                          "        instance->system.DoStepDynamics( h );\n"
+                          "        return OMBD_OK;\n"
+                          "    }\n"
+                          "    catch ( ... )\n"
+                          "    {\n"
+                          "        return OMBD_ERROR;\n"
+                          "    }\n"
+                          "}\n"
+                          "\n"
+                          "double OMBD_NAME( ombd_time )( const OmbdInstance *instance )\n"
+                          "{\n"
+                          "    return instance->system.GetChTime();\n"
+                          "}\n"
+                          "\n"
+                          "int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )\n"
+                          "{\n",
+                       ns );
+    if ( columns > 0 ) ChronoEmit_append( w, "    %s::outputs( &instance->model, instance->system.GetChTime(), values );\n", ns );
+    else               ChronoEmit_append( w, "    (void)instance;\n    (void)values;\n" );
+    ChronoEmit_append( w, "    return OMBD_OK;\n"
+                          "}\n"
+                          "\n"
+                          "int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )\n"
+                          "{\n" );
+    if ( oneDof == 0 )
+    {
+        ChronoEmit_append( w, "    (void)instance;\n    (void)values;\n" );
+    }
+    else
+    {
+        ChronoEmit_append( w, "    const %s::Model &m = instance->model;\n", ns );
+        uint32_t n = 0;
+        for ( uint32_t i = 0 ; i < ir->jointCount ; i++ )
+        {
+            const IrJoint *j = &ir->joints[i];
+            if ( !ChronoEmit_hasOneDof( j->kind ) ) continue;
+            ChronoEmit_append( w, "    values[%u] = dof( *m.%s, *m.%s, *m.%s, %s, LEVEL_POS );\n", n++, ChronoNames_joint( names, i ),
+                               ChronoNames_body( names, j->base ), ChronoNames_body( names, j->follower ),
+                               j->kind == IR_JOINT_REVOLUTE ? "true" : "false" );
+        }
+    }
+    ChronoEmit_append( w, "    return OMBD_OK;\n"
+                          "}\n"
+                          "\n"
+                          "int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )\n"
+                          "{\n"
+                          "    *pos = 0;\n"
+                          "    *rot = 0;\n" );
+    if ( ir->jointCount == 0 )
+    {
+        ChronoEmit_append( w, "    (void)instance;\n" );
+    }
+    else
+    {
+        ChronoEmit_append( w, "    const %s::Model &m = instance->model;\n", ns );
+        for ( uint32_t i = 0 ; i < ir->jointCount ; i++ )
+        {
+            ChronoEmit_append( w, "    worstDrift( *m.%s, %s, pos, rot );\n", ChronoNames_joint( names, i ), ChronoEmit_kind( ir->joints[i].kind ) );
+        }
+    }
+    ChronoEmit_append( w, "    return OMBD_OK;\n"
+                          "}\n" );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// The files
+//////////////////////////////////////////////////////////////////////////////
+
+static void ChronoEmit_file( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources, ChronoFile file )
+{
+    switch ( file )
+    {
+    case CHRONO_FILE_HEADER:  ChronoEmit_header( w, ir, names, sources );  break;
+    case CHRONO_FILE_SOURCE:  ChronoEmit_source( w, ir, names, sources );  break;
+    case CHRONO_FILE_ADAPTER: ChronoEmit_adapter( w, ir, names, sources ); break;
+    default:                  break;
+    }
+}
+
+static uint32_t ChronoEmit_finish( ChronoWriter *w )
+{
+    if ( w->buffer != NULL && w->size > 0 ) w->buffer[ w->used < w->size ? w->used : w->size - 1 ] = '\0';
+    return w->used;
+}
+
+uint32_t IrModel_formatChrono( const IrModel *ir, const char *sources, ChronoFile file, char *buffer, uint32_t size )
+{
+    ChronoWriter writer = { buffer, size, 0 };
+    ChronoNames  names;
+    if ( !ChronoNames_make( ir, &names ) ) return ChronoEmit_finish( &writer );
+    ChronoEmit_file( &writer, ir, &names, sources, file );
+    ChronoNames_free( &names );
+    return ChronoEmit_finish( &writer );
+}
+
+uint32_t IrModel_formatChronoAll( const IrModel *ir, const char *sources, bool adapter, char *buffer, uint32_t size )
+{
+    ChronoWriter writer = { buffer, size, 0 };
+    ChronoNames  names;
+    if ( !ChronoNames_make( ir, &names ) ) return ChronoEmit_finish( &writer );
+    for ( uint32_t f = 0 ; f < (uint32_t)( adapter ? CHRONO_FILE_COUNT : CHRONO_FILE_ADAPTER ) ; f++ )
+    {
+        char name[CHRONO_NAME_SIZE + 16];
+        IrModel_chronoFileName( ir, (ChronoFile)f, name, sizeof( name ) );
+        ChronoEmit_append( &writer, "%s//// %s\n", f > 0 ? "\n" : "", name );
+        ChronoEmit_file( &writer, ir, &names, sources, (ChronoFile)f );
+    }
+    ChronoNames_free( &names );
+    return ChronoEmit_finish( &writer );
 }

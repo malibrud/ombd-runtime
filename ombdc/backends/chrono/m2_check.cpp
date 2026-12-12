@@ -2,7 +2,7 @@
 //
 //     m2_check sliderCrank.csv
 //
-// Reads the runner's CSV (with --joints --drift) and accepts the run on two
+// Reads ombd_run's CSV (with --joints --drift) and accepts the run on two
 // checks:
 //
 //   1. The slider. At every row, the piston's position along the stroke, both
@@ -143,7 +143,7 @@ int main( int argc, char *argv[] )
         if ( value[ M2_DRIFT_POS ] > worstPos ) worstPos = value[ M2_DRIFT_POS ];
         if ( value[ M2_DRIFT_ROT ] > worstRot ) worstRot = value[ M2_DRIFT_ROT ];
 
-        // Unwrap the angle, which the runner gives in (-pi, pi].
+        // Unwrap the angle, which ombd_run gives in (-pi, pi].
         if ( rows > 0 )
         {
             double step = theta - previous;

@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U14) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U22) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -34,7 +34,8 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
 - The build fails unless every check passes:
   - `/W4 /WX`;
   - the unit tests, including the golden dumps `tests\*.tokens`, `tests\*.ast`, `tests\*.names`,
-    `tests\*.types`, `tests\*.assembly` and `tests\*.ir`;
+    `tests\*.types`, `tests\*.assembly` and `tests\*.ir`, and the Chrono back end's golden files
+    `tests\*.chrono`;
   - every `.ombd` under `../OMBD_Specification/Examples` parses.
 - **Unity-build names.** Every `static` shares one translation unit, so module helpers carry a
   prefix (`Parser_peek`), and test helpers `test_`.
@@ -42,27 +43,40 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   `Type_function` operations. No classes, templates, exceptions or STL. No Chrono.
 - **Goldens.** Regenerate a golden with `build\ombdc.exe --tokens <model> > tests\<name>.tokens`
   (or `--ast`, `--names`, `--types`, `--assembly` or `--ir` into the matching file, and
-  `--backend chrono` into `tests\<name>.chrono`) from cmd or bash. Review it by hand before checking it in.
+  `--backend chrono --adapter`, which prints all three files, into `tests\<name>.chrono`) from cmd
+  or bash. Review it by hand before checking it in.
   PowerShell's `>` re-encodes the output, so don't use it.
 
 ### The Chrono back end (`ombdc/backends/chrono/`)
 
-- **U20.** `chrono_backend.cpp` is part of `ombdc`'s unity build and only writes text.
-  `ombdc --backend chrono -o <dir>\<model>_chrono.cpp <model>.ombd` emits a model.
-  `build_model.bat <file>` compiles the emitted file with `runtime\ombd_chrono.cpp` and
-  `runtime\runner.cpp` into `<file>.exe`, using plain `cl` and no CMake.
-- **`runtime\` is hand-written C++ against Chrono's API.** `ombdc`'s style rules don't bind it.
+- **Three layers (U22).** `chrono_backend.cpp` is part of `ombdc`'s unity build and only writes
+  text. `ombdc --backend chrono [--adapter] -o <dir> <model>.ombd` writes:
+  - **the engine layer**, `<model>_chrono.h` and `<model>_chrono.cpp`: pure Chrono, in a namespace
+    named after the model. It provides `build(ChSystem&, Model*)` on a system the caller owns,
+    `outputs()`, `start()` and an optional `configureSolver()`.
+  - **with `--adapter`, `<model>_ombd.cpp`**: it implements `adapter\ombd_adapter.h`, the
+    hand-written standard C interface every engine's adapter shares.
+- **The engine layer depends on Chrono alone.** No OMBD include or call; comments may name the
+  `.ombd`. The tests check this in every emitted file. Anything the model needs at run time is
+  emitted into it.
+- **Drivers use only `ombd_adapter.h`.** `drivers\batch\ombd_run.cpp` is the batch driver (CSV,
+  `--set`, `--joints`, `--drift`). `drivers\batch\build_driver.bat` builds `build\ombd_run.exe`.
+  Hand-written; `ombdc`'s style rules don't bind it, and it needs no engine's headers.
+- **`build_model.bat <dir>\<model>`** compiles the two generated `.cpp` files into
+  `<model>.dll` for `ombd_run.exe <model>.dll`. `build_model.bat <dir>\<model> static` links them
+  with the driver into `<model>_run.exe`, under `OMBD_FUNCTION_PREFIX`. Plain `cl`, no CMake.
 - **`build_model.bat`'s flags must match `cmake/ChronoImport.cmake`.** Both copy the installer's
   `ChronoTargets.cmake`. Keep the two in step.
 - **M1 (U16).** Run `backends\chrono\m1.bat` after `ombdc\build.bat`. It emits, builds and runs
   Pendulum, and checks its period against the closed form. It's Windows only, as Chrono is.
 - **M2 (U16).** `backends\chrono\m2.bat` does the same for SliderCrank. It checks the piston
   against the slider-crank formula at the crank angle the run measured, and checks joint drift
-  (the runner's `--drift`, measured from the joint frames) against 1 µm and 1 µrad.
+  (`ombd_run`'s `--drift`, measured from the joint frames) against 1 µm and 1 µrad.
 - **M3 (U21).** `backends\chrono\m3.bat` runs SpringMass, the first TSDA, and checks its whole
-  trajectory against the damped oscillator's closed form. It caught the runner's half-step lag
-  from zero starting accelerations: the runner now computes them unless a `.pos <-` or `.vel <-`
-  driver is present.
+  trajectory against the damped oscillator's closed form. It caught a half-step lag from zero
+  starting accelerations: the engine layer's `start()` now computes them unless a `.pos <-` or
+  `.vel <-` driver is present. It also runs the static build and requires the same CSV byte for
+  byte.
 
 ### `chrono_rt_bench`
 

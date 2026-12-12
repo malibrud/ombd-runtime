@@ -1,13 +1,86 @@
-// sliderCrank_chrono.cpp -- written by `ombdc --backend chrono` (Unreal.md U20). Don't edit it.
+//// sliderCrank_chrono.h
+// sliderCrank_chrono.h -- SliderCrank.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
 //
-// Build it with ombdc/backends/chrono/build_model.bat, against runtime/ombd_chrono.h.
-// Every number is SI, in the root system's frame (U19).
+// It depends on Chrono alone. Every number is SI, in the root system's frame
+// (U19), which is Chrono's absolute frame here: each body starts with its
+// reference frame at its cg and its axes along the root's.
+//
+//     sliderCrank::Model model;                 // must outlive the system's use of it
+//     sliderCrank::build( system, &model );     // adds the model to a ChSystem you own
+//     sliderCrank::configureSolver( system );   // optional: the reference settings (U14)
+//     sliderCrank::start( system );             // the starting state, before the first step
+//     system.DoStepDynamics( h );
+//     sliderCrank::outputs( &model, system.GetChTime(), values );
 
-#include "ombd_chrono.h"
+#pragma once
+#include <memory>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkUniversal.h"
+#include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/physics/ChSystem.h"
+
+namespace sliderCrank {
+
+// The model's parts, by their names in SliderCrank.ombd. build() fills it.
+struct Model
+{
+    // Bodies. world is fixed.
+    std::shared_ptr<chrono::ChBody> world;
+    std::shared_ptr<chrono::ChBody> bCrank;
+    std::shared_ptr<chrono::ChBody> bRod;
+    std::shared_ptr<chrono::ChBody> bPiston;
+
+    // Joints: kind, base -> follower.
+    std::shared_ptr<chrono::ChLinkMotorRotationSpeed> jMain;  // revolute, world -> bCrank; driven at .vel
+    std::shared_ptr<chrono::ChLinkMateGeneric> jCrank;  // spherical, bCrank -> bRod
+    std::shared_ptr<chrono::ChLinkUniversal> jWrist;  // universal, bRod -> bPiston
+    std::shared_ptr<chrono::ChLinkMateGeneric> jGuide;  // prismatic, world -> bPiston
+
+    // Inputs and open ports, which the host writes before each step (D80, U22): none.
+};
+
+// The `outputs` dataset (D82), as columns: a point or vector is three.
+const int outputCount = 1;
+extern const char *const outputNames[outputCount];
+
+// Add the model to `system`, as authored and at rest (D32): gravity, then the
+// bodies, joints and force elements. Its drivers read `model` as the system runs.
+void build( chrono::ChSystem &system, Model *model );
+
+// The reference solver settings (U14): HHT without numerical damping, and a
+// direct sparse solver. Optional, and numerics only (D35, D102).
+void configureSolver( chrono::ChSystem &system );
+
+// The starting state's accelerations. Call it once, after build() and any
+// change to the starting position, before the first step: HHT reads them,
+// and left at zero the whole run lags by half a step (U21).
+void start( chrono::ChSystem &system );
+
+// The outputs at time t, for the system's current state: outputCount values.
+void outputs( const Model *model, double t, double values[] );
+
+}  // namespace sliderCrank
+
+//// sliderCrank_chrono.cpp
+// sliderCrank_chrono.cpp -- SliderCrank.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone; sliderCrank_chrono.h says how to use it.
+
+#include "sliderCrank_chrono.h"
 
 #include <math.h>
 
+#include "chrono/functions/ChFunctionLambda.h"
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+
 using namespace chrono;
+
+namespace sliderCrank {
 
 namespace {
 
@@ -20,53 +93,459 @@ struct Signals
     double     s3;  // piston_x
 };
 
-void Signals_evaluate( const OmbdModel *model, double t, Signals *s )
+void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
     s->s1 = 31.41592653589793;
-    s->s2 = Ombd_pointPos( model, 3, ChVector3d( 0, 0, 0 ) );
+    s->s2 = model->bPiston->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
     s->s3 = s->s2.x();
 }
 
 // jMain.angle.vel <- #1
-double Driver_0( const OmbdModel *model, double t )
+double Driver_0( const Model *model, double t )
 {
     Signals s;
     Signals_evaluate( model, t, &s );
     return s.s1;
 }
 
-// The `outputs` dataset (D82), in order.
-void Outputs_evaluate( const OmbdModel *model, double t, double *values )
+}  // namespace
+
+const char *const outputNames[outputCount] = { "piston_x" };
+
+void outputs( const Model *model, double t, double values[] )
 {
     Signals s;
     Signals_evaluate( model, t, &s );
     values[0] = s.s3;
 }
 
+void build( ChSystem &system, Model *model )
+{
+    system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    // Bodies: mass, the inertia about the cg in root axes (diagonal, then
+    // xy xz yz), and the cg.
+    model->world = chrono_types::make_shared<ChBody>();
+    model->world->SetName( "world" );
+    model->world->SetFixed( true );
+    system.AddBody( model->world );
+
+    // bCrank
+    model->bCrank = chrono_types::make_shared<ChBody>();
+    model->bCrank->SetName( "bCrank" );
+    model->bCrank->SetMass( 2 );
+    model->bCrank->SetInertia( ChMatrix33d( ChVector3d( 0.001, 0.002, 0.001 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bCrank->SetPos( ChVector3d( 0.025, 0, 0 ) );
+    system.AddBody( model->bCrank );
+
+    // bRod
+    model->bRod = chrono_types::make_shared<ChBody>();
+    model->bRod->SetName( "bRod" );
+    model->bRod->SetMass( 0.6 );
+    model->bRod->SetInertia( ChMatrix33d( ChVector3d( 0.0001, 0.0021, 0.0021 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bRod->SetPos( ChVector3d( 0.15, 0, 0 ) );
+    system.AddBody( model->bRod );
+
+    // bPiston
+    model->bPiston = chrono_types::make_shared<ChBody>();
+    model->bPiston->SetName( "bPiston" );
+    model->bPiston->SetMass( 0.4 );
+    model->bPiston->SetInertia( ChMatrix33d( ChVector3d( 0.0003, 0.0003, 0.0003 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bPiston->SetPos( ChVector3d( 0.25, 0, 0 ) );
+    system.AddBody( model->bPiston );
+
+    // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
+
+    // jMain: revolute, world -> bCrank; jMain.angle.vel <- #1
+    model->jMain = chrono_types::make_shared<ChLinkMotorRotationSpeed>();
+    auto driver0 = chrono_types::make_shared<ChFunctionLambda>();
+    driver0->SetFunction( [model]( double t ) { return Driver_0( model, t ); } );
+    model->jMain->SetMotorFunction( driver0 );
+    model->jMain->Initialize( model->bCrank, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
+    model->jMain->SetName( "jMain" );
+    system.AddLink( model->jMain );
+
+    // jCrank: spherical, bCrank -> bRod
+    model->jCrank = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->jCrank->Initialize( model->bRod, model->bCrank, ChFramed( ChVector3d( 0.05, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->jCrank->SetName( "jCrank" );
+    system.AddLink( model->jCrank );
+
+    // jWrist: universal, bRod -> bPiston
+    model->jWrist = chrono_types::make_shared<ChLinkUniversal>();
+    model->jWrist->Initialize( model->bRod, model->bPiston, ChFramed( ChVector3d( 0.25, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
+    model->jWrist->SetName( "jWrist" );
+    system.AddLink( model->jWrist );
+
+    // jGuide: prismatic, world -> bPiston
+    model->jGuide = chrono_types::make_shared<ChLinkMateGeneric>( true, true, false, true, true, true );
+    model->jGuide->Initialize( model->bPiston, model->world, ChFramed( ChVector3d( 0.25, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
+    model->jGuide->SetName( "jGuide" );
+    system.AddLink( model->jGuide );
+}
+
+void configureSolver( ChSystem &system )
+{
+    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
+    system.SetTimestepperType( ChTimestepper::Type::HHT );
+    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
+    hht->SetAlpha( 0 );                  // no numerical damping
+    hht->SetMaxIters( 20 );
+    hht->SetAbsTolerances( 1e-10 );
+    hht->SetStepControl( false );
+}
+
+void start( ChSystem &system )
+{
+    // jMain.angle.vel <- may ask for a position or speed the model isn't at,
+    // which no finite acceleration reaches: the starting accelerations stay
+    // at zero, and the run lags by half a step (Unreal.md U21, Open).
+    (void)system;
+}
+
+}  // namespace sliderCrank
+
+//// sliderCrank_ombd.cpp
+// sliderCrank_ombd.cpp -- the OMBD adapter over sliderCrank_chrono.h, written by
+// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.
+//
+// It implements ombd_adapter.h, the C interface every engine's adapter
+// shares, so a driver runs SliderCrank.ombd without knowing it's Chrono underneath.
+// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it
+// statically with an OMBD_FUNCTION_PREFIX.
+
+#include "ombd_adapter.h"
+#include "sliderCrank_chrono.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "chrono/physics/ChSystemNSC.h"
+
+using namespace chrono;
+
+// One run of the model: the system it owns, and the model's parts.
+struct OmbdInstance
+{
+    ChSystemNSC system;
+    sliderCrank::Model model;
+};
+
+namespace {
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+enum Kind
+{
+    JOINT_LOCK,
+    JOINT_REVOLUTE,
+    JOINT_PRISMATIC,
+    JOINT_SPHERICAL,
+    JOINT_UNIVERSAL,
+    JOINT_DISTANCE,
+};
+
+// The angle between two directions, rad; robust near 0 and pi.
+double angleBetween( const ChVector3d &a, const ChVector3d &b )
+{
+    return atan2( a.Cross( b ).Length(), a.Dot( b ) );
+}
+
+// The angle of the rotation that takes frame 2's axes to frame 1's, rad.
+double rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )
+{
+    ChMatrix33d r   = r2.transpose() * r1;
+    double      sx  = r( 2, 1 ) - r( 1, 2 );
+    double      sy  = r( 0, 2 ) - r( 2, 0 );
+    double      sz  = r( 1, 0 ) - r( 0, 1 );
+    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );
+    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );
+    return atan2( sin, cos );
+}
+
+// How far a joint has drifted from what it constrains, measured from its
+// two frames rather than from Chrono's own residuals: `pos` in m (the gap
+// in the directions it holds) and `rot` in rad (the angle by which the
+// axes it holds have turned apart). Zero for a joint exactly closed.
+void drift( const ChLink &link, Kind kind, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+
+    if ( kind == JOINT_DISTANCE )
+    {
+        const ChLinkDistance &distance = static_cast<const ChLinkDistance &>( link );
+        *pos = fabs( distance.GetCurrentDistance() - distance.GetImposedDistance() );
+        return;
+    }
+
+    ChFramed    frame1 = link.GetFrame1Abs();
+    ChFramed    frame2 = link.GetFrame2Abs();
+    ChMatrix33d r1     = frame1.GetRotMat();
+    ChMatrix33d r2     = frame2.GetRotMat();
+    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();
+
+    switch ( kind )
+    {
+    case JOINT_LOCK:
+        *pos = gap.Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    case JOINT_REVOLUTE:
+        // The axes stay parallel; the angle about them is the free DOF.
+        *pos = gap.Length();
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_PRISMATIC:
+    {
+        // The gap off the axis, and any turn at all (rz is held too).
+        ChVector3d z = r2.GetAxisZ();
+        *pos = ( gap - z * gap.Dot( z ) ).Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    }
+    case JOINT_SPHERICAL:
+        *pos = gap.Length();
+        break;
+    case JOINT_UNIVERSAL:
+        // Frame 1 is the base: its x pin stays square to the follower's y pin.
+        *pos = gap.Length();
+        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case JOINT_DISTANCE:
+        break;
+    }
+}
+
+// Fold one joint's drift into the worst so far.
+void worstDrift( const ChLink &link, Kind kind, double *worstPos, double *worstRot )
+{
+    double pos = 0;
+    double rot = 0;
+    drift( link, kind, &pos, &rot );
+    if ( pos > *worstPos ) *worstPos = pos;
+    if ( rot > *worstRot ) *worstRot = rot;
+}
+
+// Set a revolute or prismatic joint's DOF before the run starts, by moving
+// its follower about or along the joint axis, then re-assembling. A harness
+// hook, until the language spells initial conditions (D32).
+void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool revolute, double value )
+{
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d origin = frame2.GetPos();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+
+    if ( revolute )
+    {
+        ChQuaterniond turn;
+        turn.SetFromAngleAxis( value, z );
+        follower.SetPos( origin + turn.Rotate( follower.GetPos() - origin ) );
+        follower.SetRot( turn * follower.GetRot() );
+    }
+    else
+    {
+        follower.SetPos( follower.GetPos() + z * value );
+    }
+
+    // The motor of a driven DOF would fight this, and other joints on the
+    // follower may now be violated: let Chrono close them.
+    system.DoAssembly( AssemblyAnalysis::Level::POSITION );
+}
+
+// The revolute and prismatic joints' DOFs, in IR order.
+const char *const jointNames[] = { "jMain.angle", "jGuide.disp" };
+
+const OmbdDescription description =
+{
+    OMBD_ADAPTER_VERSION,
+    "sliderCrank",
+    "SliderCrank.ombd",
+    "chrono",
+    1,  // horizon, s (0: none given)
+    0.001,  // output period, s (0: none given)
+    sliderCrank::outputCount, sliderCrank::outputNames,
+    0, nullptr,  // inputs and open ports (D80, U22): none
+    0, nullptr,  // knobs (D35): none yet
+    2, jointNames,
+};
+
 }  // namespace
 
-void OmbdModel_build( OmbdModel *model )
+int OMBD_NAME( ombd_version )( void )
 {
-    model->name = "sliderCrank";
-    model->system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
-    model->horizon      = 1;
-    model->outputPeriod = 0.001;
+    return OMBD_ADAPTER_VERSION;
+}
 
-    // Bodies: mass, cg, and the inertia about the cg in root axes (diagonal, then xy xz yz).
-    Ombd_addWorld( model );
-    Ombd_addBody( model, "bCrank", 2, ChVector3d( 0.025, 0, 0 ), ChMatrix33d( ChVector3d( 0.001, 0.002, 0.001 ), ChVector3d( 0, 0, 0 ) ) );  // 1
-    Ombd_addBody( model, "bRod", 0.6, ChVector3d( 0.15, 0, 0 ), ChMatrix33d( ChVector3d( 0.0001, 0.0021, 0.0021 ), ChVector3d( 0, 0, 0 ) ) );  // 2
-    Ombd_addBody( model, "bPiston", 0.4, ChVector3d( 0.25, 0, 0 ), ChMatrix33d( ChVector3d( 0.0003, 0.0003, 0.0003 ), ChVector3d( 0, 0, 0 ) ) );  // 3
+const OmbdDescription *OMBD_NAME( ombd_describe )( void )
+{
+    return &description;
+}
 
-    // Joints: base, follower, and the joint frame (origin, x, y, z).
-    Ombd_addDrivenJoint( model, "jMain", OMBD_JOINT_REVOLUTE, 0, 1, Ombd_frame( ChVector3d( 0, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ), OMBD_LEVEL_VEL, Driver_0 );
-    Ombd_addJoint( model, "jCrank", OMBD_JOINT_SPHERICAL, 1, 2, Ombd_frame( ChVector3d( 0.05, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ), ChVector3d( 0, 0, 0 ) );
-    Ombd_addJoint( model, "jWrist", OMBD_JOINT_UNIVERSAL, 2, 3, Ombd_frame( ChVector3d( 0.25, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ), ChVector3d( 0, 0, 0 ) );
-    Ombd_addJoint( model, "jGuide", OMBD_JOINT_PRISMATIC, 0, 3, Ombd_frame( ChVector3d( 0.25, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ), ChVector3d( 0, 0, 0 ) );
+OmbdInstance *OMBD_NAME( ombd_instantiate )( void )
+{
+    OmbdInstance *instance = nullptr;
+    try
+    {
+        instance = new OmbdInstance();
+        sliderCrank::build( instance->system, &instance->model );
+        sliderCrank::configureSolver( instance->system );
+        return instance;
+    }
+    catch ( ... )
+    {
+        delete instance;
+        return nullptr;
+    }
+}
 
-    model->outputNames = { "piston_x" };
-    model->outputs     = Outputs_evaluate;
+void OMBD_NAME( ombd_free )( OmbdInstance *instance )
+{
+    delete instance;
+}
+
+int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )
+{
+    (void)instance;
+    (void)name;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )
+{
+    sliderCrank::Model &m = instance->model;
+    try
+    {
+        if ( strcmp( joint, "jMain" ) == 0 )
+        {
+            setInitial( instance->system, *m.jMain, *m.bCrank, true, value );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "jGuide" ) == 0 )
+        {
+            setInitial( instance->system, *m.jGuide, *m.bPiston, false, value );
+            return OMBD_OK;
+        }
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_start )( OmbdInstance *instance )
+{
+    try
+    {
+        sliderCrank::start( instance->system );
+        return OMBD_OK;
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )
+{
+    (void)instance;
+    (void)values;
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
+{
+    try
+    {
+        instance->system.DoStepDynamics( h );
+        return OMBD_OK;
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
+{
+    return instance->system.GetChTime();
+}
+
+int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
+{
+    sliderCrank::outputs( &instance->model, instance->system.GetChTime(), values );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )
+{
+    const sliderCrank::Model &m = instance->model;
+    values[0] = dof( *m.jMain, *m.world, *m.bCrank, true, LEVEL_POS );
+    values[1] = dof( *m.jGuide, *m.world, *m.bPiston, false, LEVEL_POS );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+    const sliderCrank::Model &m = instance->model;
+    worstDrift( *m.jMain, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.jCrank, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.jWrist, JOINT_UNIVERSAL, pos, rot );
+    worstDrift( *m.jGuide, JOINT_PRISMATIC, pos, rot );
+    return OMBD_OK;
 }

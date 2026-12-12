@@ -1,10 +1,13 @@
-// chrono_tests.cpp -- tests of the Chrono back end's emitter (Unreal.md U20).
+// chrono_tests.cpp -- tests of the Chrono back end's emitter (Unreal.md U20, U22).
 //
-// Each case is a model lowered to the IR and written as <model>_chrono.cpp.
-// A passing case lists lines the file must contain, each whole. A refused
-// case gives a fragment of tryCheckChrono's message. The goldens are the
-// whole files for Pendulum and SliderCrank. Compiling and running the files
-// against Chrono is backends/chrono/m1.bat's job, not this suite's.
+// Each case is a model lowered to the IR and written as its three files --
+// the engine layer's header and source, then the adapter -- as `ombdc
+// --backend chrono --adapter` prints them. A passing case lists lines the
+// files must contain, each whole, and every file of the engine layer must
+// depend on Chrono alone (U22). A refused case gives a fragment of
+// tryCheckChrono's message. The goldens are the whole output for Pendulum,
+// SliderCrank and SpringMass. Compiling and running the files against
+// Chrono is the job of backends/chrono/m1.bat, m2.bat and m3.bat.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,12 +15,13 @@
 #include "../backends/chrono/chrono_backend.h"
 #include "unit_test.h"
 
-// The file, which the caller frees.
-static char *test_chronoFile( const IrModel *ir )
+// Every file, the adapter's too, as `ombdc --backend chrono --adapter`
+// prints them; the caller frees it.
+static char *test_chronoFile( const IrModel *ir, const char *sources )
 {
-    uint32_t size = IrModel_formatChrono( ir, NULL, 0 );
+    uint32_t size = IrModel_formatChronoAll( ir, sources, true, NULL, 0 );
     char    *file = (char *)malloc( (size_t)size + 1 );
-    IrModel_formatChrono( ir, file, size + 1 );
+    IrModel_formatChronoAll( ir, sources, true, file, size + 1 );
     return file;
 }
 
@@ -35,24 +39,42 @@ static ChronoCase chronoCases[] =
 {
     // a body's inertia is its diagonal, then xy xz yz; the world is body 0
     { "system s { units: m; axes: FLU;\nbodies { a { mass: 2 kg; cg: (1, 2, 3); inertia: [[1 4 5; 4 2 6; 5 6 3]] kg-m2; } }\n}",
-      "    model->name = \"s\";\n"
-      "    Ombd_addWorld( model );\n"
-      "    Ombd_addBody( model, \"a\", 2, ChVector3d( 1, 2, 3 ), ChMatrix33d( ChVector3d( 1, 2, 3 ), ChVector3d( 4, 5, 6 ) ) );  // 1" },
+      "namespace s {\n"
+      "    std::shared_ptr<chrono::ChBody> world;\n"
+      "    std::shared_ptr<chrono::ChBody> a;\n"
+      "    model->world->SetFixed( true );\n"
+      "    model->a = chrono_types::make_shared<ChBody>();\n"
+      "    model->a->SetName( \"a\" );\n"
+      "    model->a->SetMass( 2 );\n"
+      "    model->a->SetInertia( ChMatrix33d( ChVector3d( 1, 2, 3 ), ChVector3d( 4, 5, 6 ) ) );\n"
+      "    model->a->SetPos( ChVector3d( 1, 2, 3 ) );\n"
+      "    system.AddBody( model->a );" },
 
-    // gravity and the simulation's numbers pass through in SI
+    // gravity in build(); the simulation's numbers in the adapter's description, in SI
     { "gravity: [0, 0, -9.81] m/s2;\nsystem s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n}\n"
       "simulation { horizon: 2 s; outputs { update: 50 Hz; j.angle.pos; } }",
-      "    model->system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );\n"
-      "    model->horizon      = 2;\n"
-      "    model->outputPeriod = 0.02;" },
+      "    system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );\n"
+      "    2,  // horizon, s (0: none given)\n"
+      "    0.02,  // output period, s (0: none given)\n"
+      "    s::outputCount, s::outputNames,\n"
+      "const char *const jointNames[] = { \"j.angle\" };\n"
+      "    values[0] = dof( *m.j, *m.world, *m.a, true, LEVEL_POS );" },
 
-    // each joint kind, with its base, follower and frame
+    // each joint kind, with its base and follower; Chrono's body 1 is the follower but a distance's
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: distance, (0, 0, 0), (0, 0, 2);\n"
       "assembly { a <j> b; world <lock> a; }\n}",
-      "    Ombd_addJoint( model, \"j\", OMBD_JOINT_DISTANCE, 1, 2, Ombd_frame( ChVector3d( 0, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ), ChVector3d( 0, 0, 2 ) );\n"
-      "    Ombd_addJoint( model, \"lock\", OMBD_JOINT_LOCK, 0, 1, Ombd_frame( ChVector3d( 0, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ), ChVector3d( 0, 0, 0 ) );" },
+      "#include \"chrono/physics/ChLinkMate.h\"\n"
+      "#include \"chrono/physics/ChLinkDistance.h\"\n"
+      "    std::shared_ptr<chrono::ChLinkDistance> j;  // distance, a -> b\n"
+      "    model->j = chrono_types::make_shared<ChLinkDistance>();\n"
+      "    model->j->Initialize( model->a, model->b, false, ChVector3d( 0, 0, 0 ), ChVector3d( 0, 0, 2 ) );\n"
+      "    model->lock = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );\n"
+      "    model->lock->Initialize( model->a, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );\n"
+      "    model->lock->SetName( \"lock\" );\n"
+      "    worstDrift( *m.j, JOINT_DISTANCE, pos, rot );\n"
+      "    worstDrift( *m.lock, JOINT_LOCK, pos, rot );" },
 
-    // a driven joint becomes a motor, fed by a compiled signal
+    // a driven joint becomes a motor, fed by a compiled signal; a motion driver leaves start() empty
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
       "w = 2 rad/s;\nj.angle.pos <- 0.1 rad * sin(w * time);\n}",
       "    double     s2;  // w\n"
@@ -62,32 +84,120 @@ static ChronoCase chronoCases[] =
       "    s->s4 = s->s2 * s->s3;\n"
       "    s->s5 = sin( s->s4 );\n"
       "    s->s6 = s->s1 * s->s5;\n"
-      "double Driver_0( const OmbdModel *model, double t )\n"
+      "double Driver_0( const Model *model, double t )\n"
       "    return s.s6;\n"
-      "    Ombd_addDrivenJoint( model, \"j\", OMBD_JOINT_REVOLUTE, 0, 1, Ombd_frame( ChVector3d( 0, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ), OMBD_LEVEL_POS, Driver_0 );" },
+      "    std::shared_ptr<chrono::ChLinkMotorRotationAngle> j;  // revolute, world -> a; driven at .pos\n"
+      "    model->j = chrono_types::make_shared<ChLinkMotorRotationAngle>();\n"
+      "    driver0->SetFunction( [model]( double t ) { return Driver_0( model, t ); } );\n"
+      "    model->j->SetMotorFunction( driver0 );\n"
+      "    model->j->Initialize( model->a, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );\n"
+      "    // j.angle.pos <- may ask for a position or speed the model isn't at,\n"
+      "    (void)system;" },
 
-    // an effort driver on a prismatic; min and max are fmin and fmax
+    // an effort driver on a prismatic; min and max are fmin and fmax; start() computes the accelerations
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: prismatic, at: (0, 0, 0), axis: [0, 0, 1];\nassembly { world <j> a; }\n"
       "j.disp.force <- max(2 N, -1 N/s * time);\n}",
       "    s->s5 = fmax( s->s1, s->s4 );\n"
-      "    Ombd_addDrivenJoint( model, \"j\", OMBD_JOINT_PRISMATIC, 0, 1, Ombd_frame( ChVector3d( 0, 0, 0 ), ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ), OMBD_LEVEL_EFFORT, Driver_0 );" },
+      "    model->j = chrono_types::make_shared<ChLinkMotorLinearForce>();\n"
+      "    model->j->Initialize( model->a, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );\n"
+      "    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );\n"
+      "        if ( strcmp( joint, \"j\" ) == 0 )\n"
+      "            setInitial( instance->system, *m.j, *m.a, false, value );" },
 
     // readings: a DOF, a point on a body in the body's frame, and a point output as three columns
     { "system s { units: m, s; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, -1); inertia: diag(1, 1, 1) kg-m2; tip = (0, 0, -2); } }\n"
       "j: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n}\n"
       "simulation { horizon: 2 s; outputs { update: 50 Hz; j.angle.vel; a.tip.vel.x; a.cg.pos; } }",
-      "    s->s1 = Ombd_dof( model, 0, OMBD_LEVEL_VEL );\n"
-      "    s->s2 = Ombd_pointVel( model, 1, ChVector3d( 0, 0, -1 ) );\n"
+      "    s->s1 = dof( *model->j, *model->world, *model->a, true, LEVEL_VEL );\n"
+      "    s->s2 = model->a->PointSpeedLocalToParent( ChVector3d( 0, 0, -1 ) );\n"
       "    s->s3 = s->s2.x();\n"
-      "    s->s4 = Ombd_pointPos( model, 1, ChVector3d( 0, 0, 0 ) );\n"
+      "    s->s4 = model->a->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );\n"
       "    values[0] = s.s1;\n"
       "    values[1] = s.s3;\n"
       "    values[2] = s.s4.x();\n"
       "    values[3] = s.s4.y();\n"
       "    values[4] = s.s4.z();\n"
-      "    model->outputNames = { \"j.angle.vel\", \"a.tip.vel.x\", \"a.cg.pos.x\", \"a.cg.pos.y\", \"a.cg.pos.z\" };\n"
-      "    model->outputs     = Outputs_evaluate;" },
+      "const int outputCount = 5;\n"
+      "const char *const outputNames[outputCount] = { \"j.angle.vel\", \"a.tip.vel.x\", \"a.cg.pos.x\", \"a.cg.pos.y\", \"a.cg.pos.z\" };\n"
+      "    s::outputs( &instance->model, instance->system.GetChTime(), values );" },
+
+    // names become C++ identifiers: a keyword gets a '_', and a repeated name a "_2"
+    { "system s { units: m; axes: FLU;\nbodies { new " TEST_IR_BODY " b " TEST_IR_BODY " }\nassembly { world <lock> new; new <lock> b; }\n}",
+      "    std::shared_ptr<chrono::ChBody> new_;\n"
+      "    std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> new\n"
+      "    std::shared_ptr<chrono::ChLinkMateGeneric> lock_2;  // lock, new -> b\n"
+      "    model->new_->SetName( \"new\" );\n"
+      "    model->lock_2->SetName( \"lock\" );" },
+
+    // the files, by the root system's name
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\n}",
+      "//// s_chrono.h\n"
+      "//// s_chrono.cpp\n"
+      "//// s_ombd.cpp\n"
+      "#include \"s_chrono.h\"\n"
+      "#include \"ombd_adapter.h\"\n"
+      "    s::Model model;\n"
+      "const int outputCount = 0;\n"
+      "    0, nullptr,  // outputs: none" },
 };
+
+// U22: the engine layer depends on Chrono alone. In each <model>_chrono.h
+// and <model>_chrono.cpp of `all`, with `//` comments stripped, no line
+// names OMBD in any case, and every #include is a standard header, one of
+// Chrono's, or the model's own header. Prints the lines that break it if
+// `report`.
+static bool test_chronoEngineOnly( const char *all, bool report )
+{
+    bool        pass   = true;
+    bool        engine = false;
+    const char *line   = all;
+    while ( *line != '\0' )
+    {
+        const char *end    = strchr( line, '\n' );
+        size_t      length = end != NULL ? (size_t)( end - line ) : strlen( line );
+        if ( length >= 5 && memcmp( line, "//// ", 5 ) == 0 )
+        {
+            // A file's banner: is it the engine layer?
+            engine = ( length >= 14 && memcmp( line + length - 9, "_chrono.h", 9 ) == 0 )
+                  || ( length >= 16 && memcmp( line + length - 11, "_chrono.cpp", 11 ) == 0 );
+        }
+        else if ( engine )
+        {
+            size_t code = length;
+            for ( size_t i = 0 ; i + 1 < length ; i++ )
+            {
+                if ( line[i] == '/' && line[i + 1] == '/' )
+                {
+                    code = i;
+                    break;
+                }
+            }
+            bool named = false;
+            for ( size_t i = 0 ; i + 4 <= code && !named ; i++ )
+            {
+                named = ( line[i] | 0x20 ) == 'o' && ( line[i + 1] | 0x20 ) == 'm' && ( line[i + 2] | 0x20 ) == 'b' && ( line[i + 3] | 0x20 ) == 'd';
+            }
+            bool included = true;
+            if ( code >= 10 && memcmp( line, "#include ", 9 ) == 0 )
+            {
+                const char *what = line + 9;
+                size_t      size = code - 9;
+                while ( size > 0 && what[size - 1] == ' ' ) size--;
+                included = what[0] == '<'
+                        || ( size >= 8 && memcmp( what, "\"chrono/", 8 ) == 0 )
+                        || ( size >= 11 && memcmp( what + size - 10, "_chrono.h\"", 10 ) == 0 );
+            }
+            if ( named || !included )
+            {
+                if ( report ) printf( "        not Chrono alone: %.*s\n", (int)length, line );
+                pass = false;
+            }
+        }
+        line += length;
+        if ( *line == '\n' ) line++;
+    }
+    return pass;
+}
 
 static void test_chronoCases( void )
 {
@@ -119,7 +229,7 @@ static void test_chronoCases( void )
         char        *file = NULL;
         if ( fine )
         {
-            file = test_chronoFile( &ir );
+            file = test_chronoFile( &ir, "test.ombd" );
             for ( const char *line = kase->lines ; *line != '\0' ; )
             {
                 const char *end    = strchr( line, '\n' );
@@ -133,6 +243,7 @@ static void test_chronoCases( void )
                 line += length;
                 if ( *line == '\n' ) line++;
             }
+            if ( !test_chronoEngineOnly( file, true ) ) pass = false;
         }
 
         ut_reportTestResult( pass, "%s", shown );
@@ -213,7 +324,7 @@ static void test_chronoErrorCases( void )
 // Golden files
 //////////////////////////////////////////////////////////////////////////////
 
-// Write `examplesDir/name.ombd`'s file and compare it with `goldenDir/name.chrono`.
+// Write `examplesDir/name.ombd`'s files and compare them with `goldenDir/name.chrono`.
 static void test_goldenChrono( const char *examplesDir, const char *goldenDir, const char *name )
 {
     char modelPath[1024];
@@ -249,8 +360,11 @@ static void test_goldenChrono( const char *examplesDir, const char *goldenDir, c
             }
             else
             {
-                file = test_chronoFile( &ir );
+                char sources[256];
+                snprintf( sources, sizeof( sources ), "%s.ombd", name );
+                file = test_chronoFile( &ir, sources );
                 pass = strlen( file ) == golden.size && memcmp( file, golden.text, golden.size ) == 0;
+                if ( !test_chronoEngineOnly( file, true ) ) pass = false;
             }
             if ( lowered ) IrModel_free( &ir );
             if ( loaded )  Model_free( &model );
@@ -268,8 +382,24 @@ static void test_goldenChrono( const char *examplesDir, const char *goldenDir, c
 // All Chrono back end tests
 //////////////////////////////////////////////////////////////////////////////
 
+// The check itself: it passes what's allowed, and catches OMBD in code but
+// not in comments, and an include from outside Chrono.
+static void test_chronoEngineOnlyCases( void )
+{
+    ut_beginModule( "Chrono alone" );
+    ut_reportTestResult( test_chronoEngineOnly( "//// a_chrono.h\n#include <memory>\n#include \"chrono/physics/ChBody.h\"\n"
+                                                "// from Pendulum.ombd, by ombdc\n"
+                                                "//// a_chrono.cpp\n#include \"a_chrono.h\"\n//// a_ombd.cpp\n#include \"ombd_adapter.h\"\n", false ),
+                         "an engine layer of Chrono and comments passes; the adapter may include ombd_adapter.h" );
+    ut_reportTestResult( !test_chronoEngineOnly( "//// a_chrono.cpp\n#include \"ombd_chrono.h\"\n", false ), "an OMBD header in the engine layer fails" );
+    ut_reportTestResult( !test_chronoEngineOnly( "//// a_chrono.cpp\n    Ombd_addBody( model ); // a body\n", false ), "an OMBD call in the engine layer fails" );
+    ut_reportTestResult( !test_chronoEngineOnly( "//// a_chrono.h\n#include \"runner.h\"\n", false ), "an include from outside Chrono fails" );
+    ut_endModule();
+}
+
 void chrono_ut( const char *examplesDir, const char *goldenDir )
 {
+    test_chronoEngineOnlyCases();
     test_chronoCases();
     test_chronoErrorCases();
 

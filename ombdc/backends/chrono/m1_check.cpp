@@ -2,7 +2,7 @@
 //
 //     m1_check pendulum.csv theta0
 //
-// Reads the runner's CSV (with --joints), finds the upward zero crossings of
+// Reads ombd_run's CSV (with --joints), finds the upward zero crossings of
 // jAxle.angle, and compares the mean period with the compound pendulum's:
 //
 //     T0 = 2 pi sqrt( (I_cg + m d^2) / (m g d) )

@@ -7,7 +7,7 @@ rem
 rem      m2.bat         (after ombdc\build.bat)
 rem
 rem  The run uses the model's own `simulation` horizon (1 s, five turns) and
-rem  output period (1 ms), with the runner's default step.
+rem  output period (1 ms), with ombd_run's default step.
 rem
 rem  ASCII + CRLF only: cmd mis-splits an LF-only batch file.
 rem ---------------------------------------------------------------------------
@@ -25,11 +25,13 @@ if not exist "%OUT%" mkdir "%OUT%"
 call backends\chrono\find_cl.bat
 if errorlevel 1 exit /b 1
 
-echo === ombdc --backend chrono ===
-build\ombdc.exe --backend chrono -o "%OUT%\slidercrank_chrono.cpp" "%EXAMPLES%\SliderCrank.ombd"
+echo === ombdc --backend chrono --adapter ===
+build\ombdc.exe --backend chrono --adapter -o "%OUT%" "%EXAMPLES%\SliderCrank.ombd"
 if errorlevel 1 exit /b 1
 
-call backends\chrono\build_model.bat "%OUT%\slidercrank_chrono.cpp"
+call backends\chrono\build_model.bat "%OUT%\sliderCrank"
+if errorlevel 1 exit /b 1
+call drivers\batch\build_driver.bat
 if errorlevel 1 exit /b 1
 
 echo === m2_check ===
@@ -40,7 +42,7 @@ if errorlevel 1 (
 )
 
 echo === run ===
-"%OUT%\slidercrank_chrono.exe" --joints --drift --out "%OUT%\slidercrank.csv"
+"build\ombd_run.exe" "%OUT%\sliderCrank.dll" --joints --drift --out "%OUT%\slidercrank.csv"
 if errorlevel 1 exit /b 1
 
 "%OUT%\m2_check.exe" "%OUT%\slidercrank.csv"

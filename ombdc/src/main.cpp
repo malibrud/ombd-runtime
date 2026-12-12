@@ -6,8 +6,11 @@
 //     ombdc --types file.ombd ...    load and type-check them, and print every value's type
 //     ombdc --assembly file.ombd ... load and check them through §3.7, and print the links
 //     ombdc --ir file.ombd ...       lower them to the IR and print it (Unreal.md U17-U19)
-//     ombdc --backend chrono [-o out.cpp] file.ombd ...
-//                                    write <model>_chrono.cpp for the Chrono reference back end (U20)
+//     ombdc --backend chrono [--adapter] [-o dir] file.ombd ...
+//                                    write the Chrono engine layer, <model>_chrono.h and
+//                                    <model>_chrono.cpp, and with --adapter its OMBD adapter,
+//                                    <model>_ombd.cpp (Unreal.md U20, U22): into dir, or to
+//                                    stdout, each after a "//// <name>" line
 //
 // Exit status: 0 on success, 1 on an error in a file, 2 on bad arguments.
 
@@ -36,7 +39,7 @@ static void printUsage( void )
                      "       ombdc --types file.ombd ...\n"
                      "       ombdc --assembly file.ombd ...\n"
                      "       ombdc --ir file.ombd ...\n"
-                     "       ombdc --backend chrono [-o out.cpp] file.ombd ...\n" );
+                     "       ombdc --backend chrono [--adapter] [-o dir] file.ombd ...\n" );
 }
 
 // Write a dump to stdout as-is.
@@ -135,12 +138,72 @@ enum ModelStage
     STAGE_TYPES,                 // then tryCheckTypes
     STAGE_ASSEMBLY,              // then tryCheckAssembly
     STAGE_IR,                    // then tryLowerModel
-    STAGE_CHRONO,                // then tryCheckChrono, and write the Chrono back end's file
+    STAGE_CHRONO,                // then tryCheckChrono, and write the Chrono back end's files
 };
 
+// The files' names without their folders, joined by ", ": what the Chrono
+// back end's comments cite.
+static void joinBasenames( char **paths, uint32_t count, char *buffer, uint32_t size )
+{
+    uint32_t used = 0;
+    buffer[0] = '\0';
+    for ( uint32_t i = 0 ; i < count && used < size ; i++ )
+    {
+        const char *name = paths[i];
+        for ( const char *c = paths[i] ; *c != '\0' ; c++ )
+        {
+            if ( *c == '/' || *c == '\\' || *c == ':' ) name = c + 1;
+        }
+        int n = snprintf( buffer + used, size - used, "%s%s", i > 0 ? ", " : "", name );
+        if ( n > 0 ) used += (uint32_t)n;
+    }
+}
+
+// Write the Chrono back end's files for a checked IR: each into `outDir`,
+// or all of them to stdout if it's NULL.
+static int writeChrono( const IrModel *ir, char **paths, uint32_t count, bool adapter, const char *outDir )
+{
+    char sources[512];
+    joinBasenames( paths, count, sources, sizeof( sources ) );
+
+    if ( outDir == NULL )
+    {
+        uint32_t size = IrModel_formatChronoAll( ir, sources, adapter, NULL, 0 );
+        char    *dump = allocateDump( size );
+        IrModel_formatChronoAll( ir, sources, adapter, dump, size + 1 );
+        writeDump( dump, size );
+        free( dump );
+        return 0;
+    }
+
+    int status = 0;
+    for ( uint32_t f = 0 ; f < (uint32_t)( adapter ? CHRONO_FILE_COUNT : CHRONO_FILE_ADAPTER ) && status == 0 ; f++ )
+    {
+        char name[256];
+        char path[1024];
+        IrModel_chronoFileName( ir, (ChronoFile)f, name, sizeof( name ) );
+        snprintf( path, sizeof( path ), "%s/%s", outDir, name );
+
+        uint32_t size = IrModel_formatChrono( ir, sources, (ChronoFile)f, NULL, 0 );
+        char    *dump = allocateDump( size );
+        IrModel_formatChrono( ir, sources, (ChronoFile)f, dump, size + 1 );
+
+        FILE *out = fopen( path, "wb" );
+        if ( out == NULL || fwrite( dump, 1, size, out ) != size )
+        {
+            fprintf( stderr, "ombdc: can't write %s\n", path );
+            status = 1;
+        }
+        if ( out != NULL ) fclose( out );
+        free( dump );
+    }
+    return status;
+}
+
 // Load the files as one model, run the stages up to `stage`, and print the
-// dump of the last one, to `outPath` if it isn't NULL.
-static int printModel( char **paths, uint32_t count, ModelStage stage, const char *outPath )
+// dump of the last one. The Chrono back end writes its files into `outDir`
+// if it isn't NULL, and its adapter too if `adapter`.
+static int printModel( char **paths, uint32_t count, ModelStage stage, const char *outDir, bool adapter )
 {
     Unit *units = (Unit *)calloc( count, sizeof( Unit ) );
     if ( units == NULL )
@@ -186,42 +249,35 @@ static int printModel( char **paths, uint32_t count, ModelStage stage, const cha
         return 1;
     }
 
-    uint32_t size = 0;
-    switch ( stage )
-    {
-    case STAGE_NAMES:    size = Model_format( &model, NULL, 0 );         break;
-    case STAGE_TYPES:    size = Model_formatTypes( &model, NULL, 0 );    break;
-    case STAGE_ASSEMBLY: size = Model_formatAssembly( &model, NULL, 0 ); break;
-    case STAGE_IR:       size = IrModel_format( &ir, NULL, 0 );          break;
-    case STAGE_CHRONO:   size = IrModel_formatChrono( &ir, NULL, 0 );    break;
-    }
-    char *dump = allocateDump( size );
-    switch ( stage )
-    {
-    case STAGE_NAMES:    Model_format( &model, dump, size + 1 );         break;
-    case STAGE_TYPES:    Model_formatTypes( &model, dump, size + 1 );    break;
-    case STAGE_ASSEMBLY: Model_formatAssembly( &model, dump, size + 1 ); break;
-    case STAGE_IR:       IrModel_format( &ir, dump, size + 1 );          break;
-    case STAGE_CHRONO:   IrModel_formatChrono( &ir, dump, size + 1 );    break;
-    }
-
     int status = 0;
-    if ( outPath == NULL )
+    if ( stage == STAGE_CHRONO )
     {
-        writeDump( dump, size );
+        status = writeChrono( &ir, paths, count, adapter, outDir );
     }
     else
     {
-        FILE *out = fopen( outPath, "wb" );
-        if ( out == NULL || fwrite( dump, 1, size, out ) != size )
+        uint32_t size = 0;
+        switch ( stage )
         {
-            fprintf( stderr, "ombdc: can't write %s\n", outPath );
-            status = 1;
+        case STAGE_NAMES:    size = Model_format( &model, NULL, 0 );         break;
+        case STAGE_TYPES:    size = Model_formatTypes( &model, NULL, 0 );    break;
+        case STAGE_ASSEMBLY: size = Model_formatAssembly( &model, NULL, 0 ); break;
+        case STAGE_IR:       size = IrModel_format( &ir, NULL, 0 );          break;
+        case STAGE_CHRONO:   break;
         }
-        if ( out != NULL ) fclose( out );
+        char *dump = allocateDump( size );
+        switch ( stage )
+        {
+        case STAGE_NAMES:    Model_format( &model, dump, size + 1 );         break;
+        case STAGE_TYPES:    Model_formatTypes( &model, dump, size + 1 );    break;
+        case STAGE_ASSEMBLY: Model_formatAssembly( &model, dump, size + 1 ); break;
+        case STAGE_IR:       IrModel_format( &ir, dump, size + 1 );          break;
+        case STAGE_CHRONO:   break;
+        }
+        writeDump( dump, size );
+        free( dump );
     }
 
-    free( dump );
     IrModel_free( &ir );
     Model_free( &model );
     for ( uint32_t i = 0 ; i < count ; i++ )
@@ -238,14 +294,23 @@ int main( int argc, char *argv[] )
 {
     if ( argc == 3 && strcmp( argv[1], "--tokens" ) == 0 ) return printTokens( argv[2] );
     if ( argc == 3 && strcmp( argv[1], "--ast" ) == 0 )    return printAst( argv[2] );
-    if ( argc >= 3 && strcmp( argv[1], "--names" ) == 0 )    return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_NAMES, NULL );
-    if ( argc >= 3 && strcmp( argv[1], "--types" ) == 0 )    return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_TYPES, NULL );
-    if ( argc >= 3 && strcmp( argv[1], "--assembly" ) == 0 ) return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_ASSEMBLY, NULL );
-    if ( argc >= 3 && strcmp( argv[1], "--ir" ) == 0 )       return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_IR, NULL );
+    if ( argc >= 3 && strcmp( argv[1], "--names" ) == 0 )    return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_NAMES, NULL, false );
+    if ( argc >= 3 && strcmp( argv[1], "--types" ) == 0 )    return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_TYPES, NULL, false );
+    if ( argc >= 3 && strcmp( argv[1], "--assembly" ) == 0 ) return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_ASSEMBLY, NULL, false );
+    if ( argc >= 3 && strcmp( argv[1], "--ir" ) == 0 )       return printModel( &argv[2], (uint32_t)( argc - 2 ), STAGE_IR, NULL, false );
     if ( argc >= 4 && strcmp( argv[1], "--backend" ) == 0 && strcmp( argv[2], "chrono" ) == 0 )
     {
-        if ( strcmp( argv[3], "-o" ) != 0 ) return printModel( &argv[3], (uint32_t)( argc - 3 ), STAGE_CHRONO, NULL );
-        if ( argc >= 6 )                    return printModel( &argv[5], (uint32_t)( argc - 5 ), STAGE_CHRONO, argv[4] );
+        // [--adapter] [-o dir], in either order, then the files.
+        int         next    = 3;
+        bool        adapter = false;
+        const char *outDir  = NULL;
+        for ( ; next < argc ; next++ )
+        {
+            if ( strcmp( argv[next], "--adapter" ) == 0 ) adapter = true;
+            else if ( strcmp( argv[next], "-o" ) == 0 && next + 1 < argc ) outDir = argv[++next];
+            else break;
+        }
+        if ( next < argc ) return printModel( &argv[next], (uint32_t)( argc - next ), STAGE_CHRONO, outDir, adapter );
     }
 
     printUsage();
