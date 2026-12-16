@@ -12,8 +12,11 @@
 //
 // Declarations are order-independent (§0), which is why declaring comes first.
 //
-// Not implemented yet, each with its own error: comprehensions, typed open
-// signals and other unit bases, the properties of a value (`default:`), and
+// A component's `case:` block becomes a body of its own (D61), named by its
+// path, as `engine.case`. No user name holds a dot, so it can't collide.
+//
+// Not implemented yet, each with its own error: comprehensions, open signals
+// with a unit basis and other unit bases, the properties of a value (`default:`), and
 // the later segments of a path. Only a path's first name is resolved, except
 // in an assembly line, where a path goes into nested systems (D181, D182).
 
@@ -27,7 +30,7 @@
 #define SYM_BIT( kind ) ( 1u << (kind) )
 
 static const uint32_t SPACE_USER = SYM_BIT( SYM_VALUE ) | SYM_BIT( SYM_DEFINITION ) | SYM_BIT( SYM_INSTANCE )
-                                 | SYM_BIT( SYM_BODY ) | SYM_BIT( SYM_SYSTEM );
+                                 | SYM_BIT( SYM_BODY ) | SYM_BIT( SYM_SYSTEM ) | SYM_BIT( SYM_OPEN );
 
 // A system is included only so that reading one can be reported (D2).
 static const uint32_t SPACE_EXPRESSION = SPACE_USER | SYM_BIT( SYM_BUILTIN_VALUE );
@@ -219,6 +222,7 @@ static uint32_t Model_addSymbol( Model *m, SymbolKind kind, const char *name, ui
     s->type     = NULL;
     s->base     = 0;
     s->provided = false;
+    s->caseBody = 0;
 
     Scope *owner = &m->scopes[ scope ];
     if ( owner->lastSymbol == 0 ) owner->firstSymbol = index;
@@ -372,6 +376,17 @@ static bool tryCheckPropertyShape( Loader *l, uint32_t unit, uint32_t statement,
     uint32_t key   = Loader_child( l, unit, statement );
     uint32_t value = Loader_next( l, unit, key );
 
+    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS )
+    {
+        if ( Loader_kind( l, unit, value ) == NODE_BLOCK ) return true;
+        return Loader_failAt( l, unit, Loader_at( l, unit, value ), property->space == VALUE_BODY
+                              ? "'%s' takes a block, as in '%s: { mass: 50 kg; cg: p; inertia: diag(2, 2, 2) kg-m2; }' (§4.5, D61)"
+                              : "'%s' takes a block, as in '%s: { 1: 3.5; 2: 2.1; R: -3.3; }' (§4.5, D59)", property->name, property->name );
+    }
+    if ( property->type == TYPE_MAP && Loader_kind( l, unit, value ) == NODE_TYPED_BLOCK )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, value ), "not implemented yet: a map written inline; name it with '=' and give its name" );
+    }
     if ( Loader_kind( l, unit, value ) != NODE_ITEMS )
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, value ), "property '%s' takes a value, not a block", property->name );
@@ -887,6 +902,74 @@ static bool tryCheckMapAxes( Loader *l, uint32_t symbol, uint32_t value )
     return true;
 }
 
+// Are two labels the same? Integers compare by value, so `1` and `01` do.
+static bool Model_sameLabel( const Model *m, uint32_t unitA, uint32_t a, uint32_t unitB, uint32_t b )
+{
+    const Unit  *ua = &m->units[ unitA ];
+    const Unit  *ub = &m->units[ unitB ];
+    const Token *ta = &ua->tokens.data[ a ];
+    const Token *tb = &ub->tokens.data[ b ];
+    if ( ta->kind != tb->kind ) return false;
+
+    const char *textA   = ua->source.text + ta->offset;
+    const char *textB   = ub->source.text + tb->offset;
+    uint32_t    lengthA = ta->len;
+    uint32_t    lengthB = tb->len;
+    if ( ta->kind == TOK_NUMBER )
+    {
+        for ( ; lengthA > 1 && textA[0] == '0' ; lengthA-- ) textA++;
+        for ( ; lengthB > 1 && textB[0] == '0' ; lengthB-- ) textB++;
+    }
+    return lengthA == lengthB && memcmp( textA, textB, lengthA ) == 0;
+}
+
+// `ratios: { 1: 3.5; R: -3.3; }` (§4.5, D59, D134): each label is an integer
+// or an identifier other than `N`, used once. Labels are no names (§3.2).
+static bool tryBindRatios( Loader *l, uint32_t unit, uint32_t statement )
+{
+    uint32_t block = Loader_next( l, unit, Loader_child( l, unit, statement ) );
+    uint32_t first = Loader_child( l, unit, block );
+    if ( first == 0 ) return Loader_failAt( l, unit, Loader_at( l, unit, block ), "'ratios' needs at least one gear (§4.5, D59)" );
+
+    for ( uint32_t s = first ; s != 0 ; s = Loader_next( l, unit, s ) )
+    {
+        uint32_t key   = Loader_child( l, unit, s );
+        uint32_t value = key != 0 ? Loader_next( l, unit, key ) : 0;
+        NodeKind kind  = key != 0 ? Loader_kind( l, unit, key ) : NODE_BLOCK;
+        if ( Loader_kind( l, unit, s ) != NODE_DECLARATION || ( kind != NODE_NAME && kind != NODE_NUMBER )
+             || Loader_kind( l, unit, value ) != NODE_ITEMS )
+        {
+            return Loader_failAt( l, unit, Loader_at( l, unit, s ), "a gear is written 'label: ratio;', as in '2: 2.1;' (§4.5, D59)" );
+        }
+        uint32_t ratio = Loader_child( l, unit, value );
+        if ( Loader_next( l, unit, ratio ) != 0 || Loader_kind( l, unit, ratio ) == NODE_PROPERTY || Loader_next( l, unit, value ) != 0 )
+        {
+            return Loader_failAt( l, unit, Loader_at( l, unit, value ), "a gear takes one ratio (§4.5, D59)" );
+        }
+
+        uint32_t    token = Loader_node( l, unit, key )->token;
+        uint32_t    length;
+        const char *label = Loader_text( l, unit, token, &length );
+        if ( kind == NODE_NAME && length == 1 && label[0] == 'N' )
+        {
+            return Loader_failAt( l, unit, token, "'N' is neutral in every transmission, so no ratio takes it as a label (§4.5, D59)" );
+        }
+        for ( uint32_t i = 0 ; kind == NODE_NUMBER && i < length ; i++ )
+        {
+            if ( label[i] >= '0' && label[i] <= '9' ) continue;
+            return Loader_failAt( l, unit, token, "a gear's label is an integer or a name, and this is '%.*s' (§4.5, D59)", (int)length, label );
+        }
+        for ( uint32_t e = first ; e != s ; e = Loader_next( l, unit, e ) )
+        {
+            uint32_t earlier = Loader_node( l, unit, Loader_child( l, unit, e ) )->token;
+            if ( !Model_sameLabel( l->model, unit, earlier, unit, token ) ) continue;
+            const Token *at = &l->model->units[ unit ].tokens.data[ earlier ];
+            return Loader_failAt( l, unit, token, "gear '%.*s' already has a ratio, at %u:%u (§4.5, D59)", (int)length, label, at->line, at->col );
+        }
+    }
+    return true;
+}
+
 // Bind the properties of a typed block: each statement is `key: value;`,
 // except a map's axis lines.
 static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const ElementInfo *type, BindMode mode,
@@ -908,6 +991,7 @@ static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const Elemen
         }
         if ( !tryBindProperty( l, unit, s, Loader_node( l, unit, key )->token, type, mode, seen, lawCount ) ) return false;
         if ( !tryCheckPropertyShape( l, unit, s, Loader_info( l, unit, s )->property ) ) return false;
+        if ( Loader_info( l, unit, s )->property->space == VALUE_RATIOS && !tryBindRatios( l, unit, s ) ) return false;
     }
     return true;
 }
@@ -1167,6 +1251,45 @@ static bool tryClassifyEquals( Loader *l, uint32_t s )
     return true;
 }
 
+// Make the body that a component's `case:` block describes (§4.5, D61). It
+// belongs to the component's system, and its name is its path, `engine.case`.
+static bool tryDeclareCase( Loader *l, uint32_t s )
+{
+    Model   *m     = l->model;
+    uint32_t unit  = m->symbols[ s ].unit;
+    uint32_t value = Loader_next( l, unit, Loader_child( l, unit, m->symbols[ s ].node ) );
+    if ( Loader_kind( l, unit, value ) != NODE_TYPED_BLOCK ) return true;    // the line form can't give one: a missing property
+
+    uint32_t found = 0;
+    uint32_t block = Loader_next( l, unit, Loader_child( l, unit, value ) );
+    for ( uint32_t p = Loader_child( l, unit, block ) ; p != 0 ; p = Loader_next( l, unit, p ) )
+    {
+        const NodeInfo *info = Loader_info( l, unit, p );
+        if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_BODY ) found = p;
+    }
+    if ( found == 0 ) return true;                               // pass 5 reports it
+
+    uint32_t length = m->symbols[ s ].length + 5;
+    char    *name   = (char *)malloc( (size_t)length + 1 );
+    if ( name == NULL )
+    {
+        fprintf( stderr, "ombdc: out of memory\n" );
+        exit( 1 );
+    }
+    snprintf( name, (size_t)length + 1, "%.*s.case", (int)m->symbols[ s ].length, m->symbols[ s ].name );
+
+    uint32_t key   = Loader_child( l, unit, found );
+    uint32_t scope = m->symbols[ s ].scope;
+    uint32_t body  = Model_addSymbol( m, SYM_BODY, name, length, unit, Loader_node( l, unit, key )->token, found, scope );
+    uint32_t own   = Model_addScope( m, SCOPE_BODY, scope, body, &Catalog_body );
+    m->symbols[ body ].ownScope = own;
+    m->symbols[ s ].caseBody    = body;
+    Loader_info( l, unit, found )->symbol = body;
+
+    SeenProperties seen = {};
+    return tryBindBlock( l, unit, Loader_next( l, unit, key ), &Catalog_body, BIND_ANY, &seen, NULL );
+}
+
 // `key: head, …;` where `key` is no property: its head must be a built-in
 // type, a user definition or a unit basis (§3.3).
 static bool tryClassifyColon( Loader *l, uint32_t s )
@@ -1208,6 +1331,13 @@ static bool tryClassifyColon( Loader *l, uint32_t s )
     uint32_t    length;
     const char *name = Loader_text( l, unit, Loader_node( l, unit, head )->token, &length );
     uint32_t    type = Model_lookup( m, scope, name, length, SPACE_HEAD );
+    if ( type == 0 && length == 4 && memcmp( name, "open", 4 ) == 0
+         && Loader_kind( l, unit, value ) == NODE_ITEMS && Loader_next( l, unit, head ) == 0 )
+    {
+        m->symbols[ s ].kind = SYM_OPEN;                         // `throttle: open;`, a dimensionless open signal (D217)
+        Loader_info( l, unit, statement )->role = ROLE_OPEN;
+        return true;
+    }
     if ( type == 0 )
     {
         if ( Model_lookup( m, scope, name, length, SPACE_EXPRESSION ) != 0 )
@@ -1237,11 +1367,18 @@ static bool tryClassifyColon( Loader *l, uint32_t s )
                               (int)keyLength, keyText, element->name );
     }
 
+    // A component's housing is a body, and a body stands in a system (§3.2).
+    if ( element->portCount > 0 && m->scopes[ scope ].kind != SCOPE_SYSTEM )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, key ), "not implemented yet: a component declared anywhere but in a system" );
+    }
+
     m->symbols[ s ].type = element;
     Loader_info( l, unit, statement )->role = ROLE_INSTANCE;
     Loader_markHead( l, unit, head, type );
 
-    return tryBindValue( l, unit, value, element, mode, NULL );
+    if ( !tryBindValue( l, unit, value, element, mode, NULL ) ) return false;
+    return element->portCount == 0 || tryDeclareCase( l, s );
 }
 
 static bool tryClassify( Loader *l )
@@ -1421,6 +1558,10 @@ static bool tryResolvePropertyValue( Loader *l, uint32_t unit, uint32_t value, c
 {
     if ( property->space == VALUE_UNIT ) return true;            // units are checked with §3.5
     if ( property->space == VALUE_AXES ) return tryCheckAxesCode( l, unit, value );
+    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, value ), "'%s' takes a block, so its element is written in block form (§4.5)", property->name );
+    }
     if ( property->space == VALUE_LABEL )
     {
         // A label is looked up among the property's own labels, never as a name (D124).
@@ -1486,6 +1627,7 @@ static const char *SymbolKind_describe( SymbolKind kind )
     case SYM_INSTANCE:      return "an instance";
     case SYM_BODY:          return "a body";
     case SYM_SYSTEM:        return "a system";
+    case SYM_OPEN:          return "an open signal";
     case SYM_BUILTIN_VALUE: return "a built-in value";
     default:                return "a name";
     }
@@ -1853,6 +1995,27 @@ static bool tryResolveUses( Loader *l, uint32_t unit, uint32_t block )
     return true;
 }
 
+// `target <- source;`. A label resolves only against an expected discrete
+// type (§3.8), so the name of a gear bound into a transmission's `gear` is
+// read as that label, and only another name as a signal.
+static bool tryResolveDrive( Loader *l, uint32_t unit, uint32_t target, uint32_t source, uint32_t scope )
+{
+    if ( !tryResolveExpression( l, unit, target, scope ) ) return false;
+
+    uint32_t        component = 0;
+    const PortInfo *port      = Model_findPort( l->model, unit, target, &component );
+    if ( port != NULL && port->kind == PORT_GEAR && Loader_kind( l, unit, source ) == NODE_NAME )
+    {
+        uint32_t token = Loader_node( l, unit, source )->token;
+        if ( Loader_tokenIs( l, unit, token, "N" ) || Model_findRatio( l->model, component, unit, token ) != 0 )
+        {
+            Loader_info( l, unit, source )->role = ROLE_LABEL;
+            return true;
+        }
+    }
+    return tryResolveExpression( l, unit, source, scope );
+}
+
 static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, uint32_t scope )
 {
     const NodeInfo *info  = Loader_info( l, unit, statement );
@@ -1888,6 +2051,20 @@ static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, u
         return tryResolveElementValue( l, unit, second, scope );
 
     case NODE_DECLARATION:
+        if ( info->role == ROLE_OPEN ) return true;
+        if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_BODY )
+        {
+            return tryResolveBlock( l, unit, second, l->model->symbols[ info->symbol ].ownScope );
+        }
+        if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_RATIOS )
+        {
+            for ( uint32_t gear = Loader_child( l, unit, second ) ; gear != 0 ; gear = Loader_next( l, unit, gear ) )
+            {
+                uint32_t items = Loader_next( l, unit, Loader_child( l, unit, gear ) );
+                if ( !tryResolveExpression( l, unit, Loader_child( l, unit, items ), scope ) ) return false;
+            }
+            return true;
+        }
         if ( info->role == ROLE_PROPERTY )
         {
             for ( uint32_t item = Loader_child( l, unit, second ) ; item != 0 ; item = Loader_next( l, unit, item ) )
@@ -1899,8 +2076,7 @@ static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, u
         return tryResolveElementValue( l, unit, second, scope );
 
     case NODE_DRIVE:
-        if ( !tryResolveExpression( l, unit, first, scope ) ) return false;
-        return tryResolveExpression( l, unit, second, scope );
+        return tryResolveDrive( l, unit, first, second, scope );
 
     case NODE_REFERENCE:
         return tryResolveExpression( l, unit, first, scope );
@@ -2173,6 +2349,11 @@ void Model_free( Model *model )
         model->units[u].info   = NULL;
         model->units[u].values = NULL;
     }
+    for ( uint32_t s = 1 ; s < model->symbolCount ; s++ )
+    {
+        uint32_t body = model->symbols[ s ].caseBody;
+        if ( body != 0 ) free( (void *)model->symbols[ body ].name );   // made by tryDeclareCase
+    }
     free( model->symbols );
     free( model->scopes );
     free( model->links );
@@ -2182,6 +2363,44 @@ void Model_free( Model *model )
     model->symbolCount = 0;
     model->scopeCount  = 0;
     model->linkCount   = 0;
+}
+
+const PortInfo *Model_findPort( const Model *model, uint32_t unit, uint32_t access, uint32_t *component )
+{
+    const Unit *u = &model->units[ unit ];
+    const Node *n = &u->ast.nodes[ access ];
+    if ( n->kind != NODE_ACCESS ) return NULL;
+
+    uint32_t        base = n->child;
+    const NodeInfo *info = &u->info[ base ];
+    if ( u->ast.nodes[ base ].kind != NODE_NAME || info->role != ROLE_REFERENCE ) return NULL;
+    const Symbol *s = &model->symbols[ info->symbol ];
+    if ( s->kind != SYM_INSTANCE || s->type == NULL ) return NULL;
+
+    const Token *name = &u->tokens.data[ u->ast.nodes[ u->ast.nodes[ base ].next ].token ];
+    *component = info->symbol;
+    return ElementInfo_findPort( s->type, u->source.text + name->offset, name->len );
+}
+
+uint32_t Model_findRatio( const Model *model, uint32_t component, uint32_t unit, uint32_t token )
+{
+    const Symbol *s     = &model->symbols[ component ];
+    const Unit   *u     = &model->units[ s->unit ];
+    const Node   *nodes = u->ast.nodes;
+    uint32_t      value = nodes[ nodes[ s->node ].child ].next;
+    if ( nodes[ value ].kind != NODE_TYPED_BLOCK ) return 0;
+
+    uint32_t block = nodes[ nodes[ value ].child ].next;
+    for ( uint32_t p = nodes[ block ].child ; p != 0 ; p = nodes[ p ].next )
+    {
+        const NodeInfo *info = &u->info[ p ];
+        if ( info->role != ROLE_PROPERTY || info->property->space != VALUE_RATIOS ) continue;
+        for ( uint32_t gear = nodes[ nodes[ nodes[ p ].child ].next ].child ; gear != 0 ; gear = nodes[ gear ].next )
+        {
+            if ( Model_sameLabel( model, s->unit, nodes[ nodes[ gear ].child ].token, unit, token ) ) return gear;
+        }
+    }
+    return 0;
 }
 
 void LoadError_print( const Unit *units, const LoadError *error )
@@ -2196,7 +2415,7 @@ void LoadError_print( const Unit *units, const LoadError *error )
 static const char *symbolKindNames[] =
 {
     "NONE", "BUILTIN_VALUE", "BUILTIN_FUNCTION", "BUILTIN_TYPE",
-    "VALUE", "DEFINITION", "INSTANCE", "BODY", "SYSTEM", "NAMESPACE",
+    "VALUE", "DEFINITION", "INSTANCE", "BODY", "SYSTEM", "NAMESPACE", "OPEN",
 };
 static_assert( sizeof( symbolKindNames ) / sizeof( symbolKindNames[0] ) == SYM_KIND_COUNT,
                "symbolKindNames must have one entry per SymbolKind" );
@@ -2205,6 +2424,7 @@ static const char *nodeRoleNames[] =
 {
     "NONE", "SYSTEM", "NAMESPACE", "SECTION", "BODY", "VALUE", "DEFINITION", "INSTANCE",
     "PROPERTY", "TYPE", "REFERENCE", "FUNCTION", "CONNECTOR", "PUBLISHED", "DEPENDENCY",
+    "OPEN", "LABEL",
 };
 static_assert( sizeof( nodeRoleNames ) / sizeof( nodeRoleNames[0] ) == ROLE_COUNT,
                "nodeRoleNames must have one entry per NodeRole" );
@@ -2251,7 +2471,7 @@ static void Model_formatNode( const Model *m, uint32_t unit, uint32_t index, cha
         {
             Model_append( buffer, size, used, " %s", info->property->name );
         }
-        else if ( info->role == ROLE_SECTION )
+        else if ( info->role == ROLE_SECTION || info->role == ROLE_LABEL )
         {
             const Token *t = &u->tokens.data[ node->token ];
             Model_append( buffer, size, used, " %.*s", (int)t->len, u->source.text + t->offset );

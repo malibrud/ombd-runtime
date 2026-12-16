@@ -28,6 +28,8 @@ enum NodeRole
     ROLE_CONNECTOR,              // the name or path in a connector slot
     ROLE_PUBLISHED,              // a name in `provides`
     ROLE_DEPENDENCY,             // the path of a `use` (D202)
+    ROLE_OPEN,                   // `throttle: open;` (D80, D217)
+    ROLE_LABEL,                  // a label bound into a discrete port, as the `R` of `gearbox.gear <- R;` (§3.8)
 
     ROLE_COUNT                   // the number of roles; not a role
 };
@@ -64,6 +66,7 @@ enum SymbolKind
     SYM_BODY,
     SYM_SYSTEM,
     SYM_NAMESPACE,
+    SYM_OPEN,                    // an open signal (D80)
 
     SYM_KIND_COUNT               // the number of kinds; not a kind
 };
@@ -71,7 +74,7 @@ enum SymbolKind
 struct Symbol
 {
     SymbolKind         kind;
-    const char        *name;     // a view of the source text, or a catalog literal
+    const char        *name;     // a view of the source text, or a catalog literal; a housing's is the model's own
     uint32_t           length;   // bytes in `name`
     uint32_t           unit;     // where it is declared; a built-in has no position
     uint32_t           token;    // its name's token in that unit
@@ -82,6 +85,7 @@ struct Symbol
     const ElementInfo *type;     // an element's or definition's catalog entry, or NULL
     uint32_t           base;     // for a refinement, the definition it refines (D200), else 0
     bool               provided; // for a system in a namespace, listed in `provides` (D8)
+    uint32_t           caseBody; // for a component, its housing: a SYM_BODY named as `engine.case` (D61), else 0
 };
 
 enum ScopeKind
@@ -153,6 +157,15 @@ bool tryLoadModel( Unit *units, uint32_t unitCount, Model *model, LoadError *err
 // Free the symbols, the scopes, the links and every unit's `info` and `values`.
 // The units stay.
 void Model_free( Model *model );
+
+// `component.port`: the port this ACCESS node names, with the component's
+// symbol, or NULL when the node's base is not a component or it has no such
+// port. Its base must be resolved already.
+const PortInfo *Model_findPort( const Model *model, uint32_t unit, uint32_t access, uint32_t *component );
+
+// The `label: ratio` statement of transmission `component` whose label is the
+// token `token` of `unit`, or 0 (§4.5, D59). It stands in the component's unit.
+uint32_t Model_findRatio( const Model *model, uint32_t component, uint32_t unit, uint32_t token );
 
 // Print `path:line:col: error: message` to stderr.
 void LoadError_print( const Unit *units, const LoadError *error );

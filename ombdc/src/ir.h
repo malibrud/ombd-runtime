@@ -3,8 +3,9 @@
 // The stage after assembly. It lowers a checked model to two things:
 //
 //   - the static model, as plain numbers in flat arrays: systems, bodies,
-//     joints and gravity, every value in SI and in the root system's frame
-//     (U19), with every point and orientation already evaluated (U17);
+//     joints, the driveline and gravity, every value in SI and in the root
+//     system's frame (U19), with every point and orientation already
+//     evaluated (U17);
 //   - a signal graph for what varies at run time: a flat array of nodes
 //     linked by index, which drivers and outputs refer to.
 //
@@ -13,7 +14,8 @@
 //
 // Not implemented yet, each with its own error: nested systems (their
 // placement waits on instantiation, D218), force elements other than TSDA,
-// maps, controls and inputs, frame ports (.att, .angvel), and signal
+// maps as a driver's source, maps that aren't linear and clamped, a gear that
+// changes and neutral, controls, frame ports (.att, .angvel), and signal
 // arithmetic on anything but scalars.
 
 #pragma once
@@ -115,6 +117,66 @@ struct IrForce
     double       free;           // m; 0 when there is no `rate`
 };
 
+// A part of the driveline that spins as one: every component flange and body
+// that `<shaft>` joins, directly or through others (§4.5). Its spin is absolute,
+// about `axis`, which every member shares (D223). A body among them keeps its
+// own inertia; `inertia` is what the components add.
+struct IrRotor
+{
+    const char     *name;        // its first flange's component, or its first body when it has no flange
+    uint32_t        length;
+    const PortInfo *port;        // that flange, or NULL
+    double          axis[3];     // unit, root frame, at assembly
+    double          inertia;     // kg·m², the crank and flywheel of each engine on it; 0 for a massless shaft
+};
+
+// A body whose spin about its rotor's axis is that rotor's (§4.5, D65).
+struct IrTie
+{
+    uint32_t rotor;
+    uint32_t body;
+};
+
+// A transmission held in one gear (D59): relative to its case,
+// spin(input) = ratio * spin(output), and the case takes the torque's difference.
+struct IrGear
+{
+    const char *name;
+    uint32_t    length;
+    const char *label;           // the gear's label, as "2" or "R"
+    uint32_t    labelLength;
+    uint32_t    input;           // rotors
+    uint32_t    output;
+    double      ratio;           // never 0
+    uint32_t    body;            // the case
+};
+
+// A map (§4.6), linear between its entries and clamped beyond them, in SI.
+// Nothing else is lowered yet.
+struct IrMap
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    axisCount;       // 1 or 2
+    uint32_t    counts[2];       // the entries along each `in` axis; counts[1] is 1 for one axis
+    double     *grids[2];        // strictly increasing; grids[1] is NULL for one axis
+    double     *values;          // counts[0] rows of counts[1]
+};
+
+// An engine (D57): torque(throttle, spin) on its rotor, about the rotor's
+// axis, and the opposite torque on its case (D50). Its spin is relative to
+// the case (D223).
+struct IrEngine
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    rotor;
+    uint32_t    body;            // the case
+    uint32_t    map;
+    bool        speedFirst;      // the map's first axis is the spin and its second the throttle
+    uint32_t    throttle;        // a signal
+};
+
 // A joint DOF's level (§4.3, §4.8, D215).
 enum IrLevel
 {
@@ -131,6 +193,8 @@ enum IrSignalKind
     IR_SIGNAL_TIME,              // the global time
     IR_SIGNAL_POINT,             // a placed point's .pos, .vel or .acc, in its system's frame (D94, D221)
     IR_SIGNAL_DOF,               // a joint DOF's .pos, .vel or .acc (§4.8)
+    IR_SIGNAL_INPUT,             // an open signal, which the host sets (D80)
+    IR_SIGNAL_SPIN,              // a rotor's spin about its axis, relative to a component's case (§4.8, D223)
     IR_SIGNAL_COMPONENT,         // .x, .y or .z of signal a
     IR_SIGNAL_NEGATE,            // -a
     IR_SIGNAL_BINARY,            // a op b
@@ -151,13 +215,24 @@ struct IrSignal
     uint32_t     b;
     BinaryOp     op;             // BINARY
     const char  *function;       // CALL: the function's name, as "sin"
-    uint32_t     body;           // POINT: the body the point is fixed to
+    uint32_t     body;           // POINT: the body the point is fixed to; SPIN: the case
     double       point[3];       // POINT: where it is at assembly, root frame
     uint32_t     system;         // POINT: the frame it reports in (D221)
     uint32_t     joint;          // DOF
     uint32_t     dof;            // DOF: an index into the joint type's DOFs
     IrLevel      level;          // POINT, DOF: never IR_LEVEL_EFFORT
     uint32_t     component;      // COMPONENT: 0, 1 or 2
+    uint32_t     input;          // INPUT
+    uint32_t     rotor;          // SPIN
+};
+
+// An open signal of the model (D80): a value the host sets, dimensionless.
+// Every one is listed, in the order declared, whether or not anything uses it.
+struct IrInput
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    signal;
 };
 
 // `joint.dof.level <- source` (§3.7, D20).
@@ -183,6 +258,12 @@ struct IrModel
     IrBody   *bodies;    uint32_t bodyCount;     // bodies[0] is the world
     IrJoint  *joints;    uint32_t jointCount;
     IrForce  *forces;    uint32_t forceCount;
+    IrRotor  *rotors;    uint32_t rotorCount;
+    IrTie    *ties;      uint32_t tieCount;
+    IrGear   *gears;     uint32_t gearCount;
+    IrMap    *maps;      uint32_t mapCount;      // those an engine uses
+    IrEngine *engines;   uint32_t engineCount;
+    IrInput  *inputs;    uint32_t inputCount;
     IrSignal *signals;   uint32_t signalCount;   // signals[0] is unused
     IrDriver *drivers;   uint32_t driverCount;
     IrOutput *outputs;   uint32_t outputCount;

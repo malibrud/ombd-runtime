@@ -629,6 +629,32 @@ static LoadErrorCase loadErrorCases[] =
     // `provides` (D8)
     { "namespace a { provides x; }", NULL,           0, 1, 24, "no system named 'x'" },
 
+    // components (§4.5): `case:` and `ratios:` take blocks, and a housing needs what a body does (D61)
+    { "system s {\nunits: m;\nengine: engine { case: 3; }\n}", NULL, 0, 3, 24, "'case' takes a block, as in 'case: { mass: 50 kg;" },
+    { "system s {\ne: engine, case: 3;\n}", NULL,    0, 2, 18, "'case' takes a block, so its element is written in block form" },
+    { "system s {\ng: transmission { ratios: 3; }\n}", NULL, 0, 2, 27, "'ratios' takes a block, as in 'ratios: { 1: 3.5;" },
+    { "system s {\ng: transmission { ratios: { } }\n}", NULL, 0, 2, 27, "'ratios' needs at least one gear" },
+    { "system s {\ng: transmission { ratios: { 1: 3; 01: 2; } }\n}", NULL, 0, 2, 35, "gear '01' already has a ratio, at 2:29 (§4.5, D59)" },
+    { "system s {\ng: transmission { ratios: { R: 3; R: 2; } }\n}", NULL, 0, 2, 35, "gear 'R' already has a ratio" },
+    { "system s {\ng: transmission { ratios: { N: 3; } }\n}", NULL, 0, 2, 29, "'N' is neutral in every transmission" },
+    { "system s {\ng: transmission { ratios: { 1.5: 3; } }\n}", NULL, 0, 2, 29, "a gear's label is an integer or a name, and this is '1.5'" },
+    { "system s {\ng: transmission { ratios: { 1: 3, 4; } }\n}", NULL, 0, 2, 32, "a gear takes one ratio" },
+    { "gravity: [0, 0, -1] m/s2;\nsystem s {\n" TEST_TORQUE_MAP "\ne: engine { torque: q; inertia: 1; case: { mass: 1; cg: 1; inertia: 1; } }\n}", NULL, 0, 4, 1,
+      "'e' is missing the required property 'axis'" },
+    { "gravity: [0, 0, -1] m/s2;\nsystem s {\n" TEST_TORQUE_MAP "\ne: engine { torque: q; inertia: 1; axis: 1;\ncase: { mass: 1; cg: 1; } }\n}", NULL, 0, 5, 1,
+      "'e.case' is missing the required property 'inertia'" },
+    { "system s {\ng: transmission { case: { mass: 1; mass: 2; } }\n}", NULL, 0, 2, 36, "property 'mass' is set twice" },
+    { "system s {\ng: transmission { case: { speed: 1; } }\n}", NULL, 0, 2, 27, "'speed' is not a property of a body" },
+    { "system s {\nx = engine, inertia: 1;\n}", NULL, 0, 2, 5,  "'engine' has no law to share" },
+    { "system s {\nbodies { b { g: transmission { } } }\n}", NULL, 0, 2, 14, "not implemented yet: a component declared anywhere but in a system" },
+
+    // an open signal is a name like any other (D80, D217)
+    { "system s {\nx: open;\nx = 1;\n}", NULL,      0, 3, 1,  "'x' is already declared in this scope, at 2:1" },
+    { "system s {\nx: open;\nassembly { a <x> b; }\nbodies { a { } b { } }\n}", NULL, 0, 3, 15, "'x' is an open signal; a slot holds" },
+
+    // a gear's name is a label, and any other name is looked up (§3.8, D124)
+    { "system s {\ng: " TEST_GEARBOX "\ng.gear <- Q;\n}", NULL, 0, 3, 11, "unknown name 'Q'" },
+
     // not implemented yet
     { "system s {\na[i] = 1 for i in 0..1;\n}", NULL, 0, 2, 1, "not implemented yet: a comprehension" },
     { "system s {\na: revolute, at: 1, axis: 1 for i in 0..1;\n}", NULL, 0, 2, 1, "not implemented yet: a comprehension" },
@@ -752,5 +778,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "Pendulum" );
     test_goldenNames( examplesDir, goldenDir, "SliderCrank" );
     test_goldenNames( examplesDir, goldenDir, "SpringMass" );
+    test_goldenNames( examplesDir, goldenDir, "SpinUp" );
     ut_endModule();
 }

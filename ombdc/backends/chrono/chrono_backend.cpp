@@ -12,9 +12,20 @@
 //     y on body 2: body 1 is the base, as D208's x is the base body's pin.
 //   - distance is ChLinkDistance between p on the base and q on the follower.
 //   - a TSDA is ChLinkTSDA, whose linear law is the IR's, sign for sign.
+//
+// The driveline (U23):
+//   - a rotor is a ChShaft, whose speed is absolute, about the rotor's axis. A
+//     body on it is tied by ChShaftBodyRotation; the body keeps its inertia.
+//   - a gear is ChShaftsGearbox with the case as its truss. Chrono's ratio is
+//     output over input, the reciprocal of the IR's (D59).
+//   - an engine is a generated ChLoad on its shaft and its case, with the
+//     torque map's derivatives in HHT's Newton steps.
+//   - each body starts with its axes along the root's, so an axis at assembly
+//     is also that axis in a body's own frame.
 
 #include "chrono_backend.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,9 +194,15 @@ enum { CHRONO_NAME_SIZE = 128 };
 struct ChronoNames
 {
     char      space[CHRONO_NAME_SIZE];       // the root system's name
-    char    (*members)[CHRONO_NAME_SIZE];    // the bodies, then the joints, then the force elements
+    char    (*members)[CHRONO_NAME_SIZE];    // the bodies, then each kind below in turn
     uint32_t  joints;                        // the first joint's index in members
     uint32_t  forces;                        // the first force element's
+    uint32_t  rotors;                        // ... and so on
+    uint32_t  ties;
+    uint32_t  gears;
+    uint32_t  engines;
+    uint32_t  inputs;
+    uint32_t  loads;                         // the one ChLoadContainer, when there is an engine
 };
 
 // C++'s keywords, and the names the generated code already uses where a
@@ -256,18 +273,42 @@ static void ChronoNames_add( ChronoNames *names, uint32_t index, const char *nam
 
 static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
 {
-    const IrSystem *root  = &ir->systems[0];
-    uint32_t        count = ir->bodyCount + ir->jointCount + ir->forceCount;
+    const IrSystem *root = &ir->systems[0];
 
     ChronoNames_identifier( root->name, root->length, names->space );
     names->joints  = ir->bodyCount;
-    names->forces  = ir->bodyCount + ir->jointCount;
+    names->forces  = names->joints + ir->jointCount;
+    names->rotors  = names->forces + ir->forceCount;
+    names->ties    = names->rotors + ir->rotorCount;
+    names->gears   = names->ties + ir->tieCount;
+    names->engines = names->gears + ir->gearCount;
+    names->inputs  = names->engines + ir->engineCount;
+    names->loads   = names->inputs + ir->inputCount;
+    uint32_t count = names->loads + 1;
     names->members = (char ( * )[CHRONO_NAME_SIZE])malloc( (size_t)count * CHRONO_NAME_SIZE );
     if ( names->members == NULL ) return false;
 
     for ( uint32_t i = 0 ; i < ir->bodyCount ; i++ )  ChronoNames_add( names, i, ir->bodies[i].name, ir->bodies[i].length );
     for ( uint32_t i = 0 ; i < ir->jointCount ; i++ ) ChronoNames_add( names, names->joints + i, ir->joints[i].name, ir->joints[i].length );
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoNames_add( names, names->forces + i, ir->forces[i].name, ir->forces[i].length );
+    for ( uint32_t i = 0 ; i < ir->rotorCount ; i++ )           // engine.crank's is engine_crank
+    {
+        const IrRotor *r = &ir->rotors[i];
+        char           text[CHRONO_NAME_SIZE];
+        snprintf( text, sizeof( text ), "%.*s%s%s", (int)r->length, r->name, r->port != NULL ? "_" : "_shaft", r->port != NULL ? r->port->name : "" );
+        ChronoNames_add( names, names->rotors + i, text, (uint32_t)strlen( text ) );
+    }
+    for ( uint32_t i = 0 ; i < ir->tieCount ; i++ )             // and its tie to bWheel, engine_crank_bWheel
+    {
+        const IrBody *b = &ir->bodies[ ir->ties[i].body ];
+        char          text[2 * CHRONO_NAME_SIZE];
+        snprintf( text, sizeof( text ), "%s_%.*s", names->members[ names->rotors + ir->ties[i].rotor ], (int)b->length, b->name );
+        ChronoNames_add( names, names->ties + i, text, (uint32_t)strlen( text ) );
+    }
+    for ( uint32_t i = 0 ; i < ir->gearCount ; i++ )   ChronoNames_add( names, names->gears + i, ir->gears[i].name, ir->gears[i].length );
+    for ( uint32_t i = 0 ; i < ir->engineCount ; i++ ) ChronoNames_add( names, names->engines + i, ir->engines[i].name, ir->engines[i].length );
+    for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )  ChronoNames_add( names, names->inputs + i, ir->inputs[i].name, ir->inputs[i].length );
+    ChronoNames_add( names, names->loads, "loads", 5 );
     return true;
 }
 
@@ -280,6 +321,11 @@ static void ChronoNames_free( ChronoNames *names )
 static const char *ChronoNames_body( const ChronoNames *names, uint32_t i )  { return names->members[i]; }
 static const char *ChronoNames_joint( const ChronoNames *names, uint32_t i ) { return names->members[ names->joints + i ]; }
 static const char *ChronoNames_force( const ChronoNames *names, uint32_t i ) { return names->members[ names->forces + i ]; }
+static const char *ChronoNames_rotor( const ChronoNames *names, uint32_t i ) { return names->members[ names->rotors + i ]; }
+static const char *ChronoNames_tie( const ChronoNames *names, uint32_t i )   { return names->members[ names->ties + i ]; }
+static const char *ChronoNames_gear( const ChronoNames *names, uint32_t i )  { return names->members[ names->gears + i ]; }
+static const char *ChronoNames_engine( const ChronoNames *names, uint32_t i ) { return names->members[ names->engines + i ]; }
+static const char *ChronoNames_input( const ChronoNames *names, uint32_t i ) { return names->members[ names->inputs + i ]; }
 
 void IrModel_chronoFileName( const IrModel *ir, ChronoFile file, char *buffer, uint32_t size )
 {
@@ -570,11 +616,70 @@ static const char chronoTextConfigureSolver[] =
     "    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );\n"
     "    system.SetTimestepperType( ChTimestepper::Type::HHT );\n"
     "    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );\n"
-    "    hht->SetAlpha( 0 );                  // no numerical damping\n"
+    "    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)\n"
     "    hht->SetMaxIters( 20 );\n"
     "    hht->SetAbsTolerances( 1e-10 );\n"
     "    hht->SetStepControl( false );\n"
     "}\n";
+
+static const char chronoTextMap[] =
+    "// Where x falls in a strictly increasing grid: between entries *i and *j, a\n"
+    "// fraction *f of the way along, and held at its ends (clamp).\n"
+    "void Map_locate( const double *grid, int count, double x, int *i, int *j, double *f )\n"
+    "{\n"
+    "    *i = 0;\n"
+    "    *f = 0;\n"
+    "    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;\n"
+    "    *j = *i < count - 1 ? *i + 1 : *i;\n"
+    "    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );\n"
+    "}\n"
+    "\n"
+    "// A map over two axes, linear between its entries: values has a row for each\n"
+    "// entry of `rows` and a column for each entry of `columns`.\n"
+    "double Map_lookup( const double *rows, int rowCount, const double *columns, int columnCount, const double *values, double a, double b )\n"
+    "{\n"
+    "    int    r0, r1, c0, c1;\n"
+    "    double f, g;\n"
+    "    Map_locate( rows, rowCount, a, &r0, &r1, &f );\n"
+    "    Map_locate( columns, columnCount, b, &c0, &c1, &g );\n"
+    "    const double *low  = values + r0 * columnCount;\n"
+    "    const double *high = values + r1 * columnCount;\n"
+    "    return ( 1 - f ) * ( ( 1 - g ) * low[c0] + g * low[c1] ) + f * ( ( 1 - g ) * high[c0] + g * high[c1] );\n"
+    "}\n";
+
+static const char chronoTextEngine[] =
+    "// An engine's torque: on its shaft, and the opposite on its case, about an\n"
+    "// axis fixed in the case (D50, D57). `spin` is the shaft's, relative to the case.\n"
+    "struct EngineLoad : public ChLoadCustomMultiple\n"
+    "{\n"
+    "    const Model *model;\n"
+    "    double ( *torque )( const Model *model, double t, double spin );\n"
+    "    ChVector3d axis;                         // in the case's frame\n"
+    "\n"
+    "    EngineLoad( const Model *m, std::shared_ptr<ChShaft> shaft, std::shared_ptr<ChBody> engineCase, const ChVector3d &a,\n"
+    "                double ( *law )( const Model *, double, double ) )\n"
+    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( shaft ), std::static_pointer_cast<ChLoadable>( engineCase ) ),\n"
+    "          model( m ), torque( law ), axis( a )\n"
+    "    {\n"
+    "    }\n"
+    "    EngineLoad *Clone() const override { return new EngineLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }     // the torque's slope reaches HHT's Newton steps\n"
+    "\n"
+    "    // The speeds are the shaft's one, then the case's linear three and its\n"
+    "    // angular three, which are in its own frame. Q is laid out the same way.\n"
+    "    void ComputeQ( ChState *, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        double     shaft = w != nullptr ? ( *w )( 0 ) : std::dynamic_pointer_cast<ChShaft>( loadables[0] )->GetPosDt();\n"
+    "        ChVector3d turn  = w != nullptr ? ChVector3d( ( *w )( 4 ), ( *w )( 5 ), ( *w )( 6 ) )\n"
+    "                                        : std::dynamic_pointer_cast<ChBody>( loadables[1] )->GetAngVelLocal();\n"
+    "        double     value = torque( model, GetChTime(), shaft - turn.Dot( axis ) );\n"
+    "        load_Q.setZero();\n"
+    "        load_Q( 0 ) = value;\n"
+    "        load_Q( 4 ) = -value * axis.x();\n"
+    "        load_Q( 5 ) = -value * axis.y();\n"
+    "        load_Q( 6 ) = -value * axis.z();\n"
+    "    }\n"
+    "};\n";
 
 static const char chronoTextStart[] =
     "void start( ChSystem &system )\n"
@@ -666,6 +771,17 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
         break;
     }
 
+    case IR_SIGNAL_INPUT:
+        ChronoEmit_append( w, "model->%s", ChronoNames_input( names, s->input ) );
+        break;
+
+    case IR_SIGNAL_SPIN:
+        ChronoEmit_append( w, "model->%s->GetPosDt() - model->%s->GetAngVelLocal().Dot( ", ChronoNames_rotor( names, s->rotor ),
+                           ChronoNames_body( names, s->body ) );
+        ChronoEmit_vector( w, ir->rotors[ s->rotor ].axis );
+        ChronoEmit_append( w, " )" );
+        break;
+
     case IR_SIGNAL_COMPONENT:
         ChronoEmit_append( w, "s->s%u.%s()", s->a, ChronoEmit_axis( s->component ) );
         break;
@@ -729,6 +845,41 @@ static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir, const Chrono
     }
 }
 
+static void ChronoEmit_numbers( ChronoWriter *w, const double *values, uint32_t count, uint32_t columns )
+{
+    for ( uint32_t i = 0 ; i < count ; i++ )
+    {
+        if ( i > 0 ) ChronoEmit_append( w, i % columns == 0 ? ",  " : ", " );
+        ChronoEmit_number( w, values[i] );
+    }
+}
+
+// The engines' torque laws, inside the source's anonymous namespace.
+static void ChronoEmit_engineLaws( ChronoWriter *w, const IrModel *ir )
+{
+    ChronoEmit_append( w, "\n%s\n%s", chronoTextMap, chronoTextEngine );
+    for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
+    {
+        const IrEngine *e = &ir->engines[i];
+        const IrMap    *m = &ir->maps[ e->map ];
+        ChronoEmit_append( w, "\n// %.*s.torque: the map %.*s, N m, over %s; %.*s.throttle <- #%u\n"
+                              "double Engine_%u( const Model *model, double t, double spin )\n"
+                              "{\n"
+                              "    static const double rows[]    = { ", (int)e->length, e->name, (int)m->length, m->name,
+                           e->speedFirst ? "spin (rad/s) and throttle" : "throttle and spin (rad/s)", (int)e->length, e->name, e->throttle, i );
+        ChronoEmit_numbers( w, m->grids[0], m->counts[0], m->counts[0] );
+        ChronoEmit_append( w, " };\n    static const double columns[] = { " );
+        ChronoEmit_numbers( w, m->grids[1], m->counts[1], m->counts[1] );
+        ChronoEmit_append( w, " };\n    static const double values[]  = { " );
+        ChronoEmit_numbers( w, m->values, m->counts[0] * m->counts[1], m->counts[1] );
+        ChronoEmit_append( w, " };\n"
+                              "    Signals s;\n"
+                              "    Signals_evaluate( model, t, &s );\n"
+                              "    return Map_lookup( rows, %u, columns, %u, values, ", m->counts[0], m->counts[1] );
+        ChronoEmit_append( w, e->speedFirst ? "spin, s.s%u );\n}\n" : "s.s%u, spin );\n}\n", e->throttle );
+    }
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // <model>_chrono.h
 //////////////////////////////////////////////////////////////////////////////
@@ -764,6 +915,10 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
         if ( used ) ChronoEmit_append( w, "#include \"chrono/physics/%s.h\"\n", chronoLinkHeaders[c][1] );
     }
     if ( ir->forceCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChLinkTSDA.h\"\n" );
+    if ( ir->engineCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChLoad.h\"\n#include \"chrono/physics/ChLoadContainer.h\"\n" );
+    if ( ir->rotorCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaft.h\"\n" );
+    if ( ir->tieCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftBodyConstraint.h\"\n" );
+    if ( ir->gearCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftsGearbox.h\"\n" );
     ChronoEmit_append( w, "#include \"chrono/physics/ChSystem.h\"\n"
                           "\n"
                           "namespace %s {\n"
@@ -801,9 +956,41 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
                            (int)ir->bodies[ f->body2 ].length, ir->bodies[ f->body2 ].name );
     }
 
-    ChronoEmit_append( w, "\n    // Inputs and open ports, which the host writes before each step (D80, U22): none.\n"
-                          "};\n"
-                          "\n" );
+    if ( ir->rotorCount > 0 ) ChronoEmit_append( w, "\n    // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.\n" );
+    for ( uint32_t i = 0 ; i < ir->rotorCount ; i++ )
+    {
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChShaft> %s;\n", ChronoNames_rotor( names, i ) );
+    }
+    for ( uint32_t i = 0 ; i < ir->tieCount ; i++ )
+    {
+        const IrBody *b = &ir->bodies[ ir->ties[i].body ];
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChShaftBodyRotation> %s;  // %s turns with %.*s\n", ChronoNames_tie( names, i ),
+                           ChronoNames_rotor( names, ir->ties[i].rotor ), (int)b->length, b->name );
+    }
+    for ( uint32_t i = 0 ; i < ir->gearCount ; i++ )
+    {
+        const IrGear *g = &ir->gears[i];
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChShaftsGearbox> %s;  // in %.*s: %s -> %s\n", ChronoNames_gear( names, i ),
+                           (int)g->labelLength, g->label, ChronoNames_rotor( names, g->input ), ChronoNames_rotor( names, g->output ) );
+    }
+    for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
+    {
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // the engine's torque on %s\n", ChronoNames_engine( names, i ),
+                           ChronoNames_rotor( names, ir->engines[i].rotor ) );
+    }
+    if ( ir->engineCount > 0 ) ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLoadContainer> %s;\n", names->members[ names->loads ] );
+
+    if ( ir->inputCount == 0 )
+    {
+        ChronoEmit_append( w, "\n    // Inputs and open ports, which the host writes before each step (D80, U22): none.\n" );
+    }
+    else
+    {
+        ChronoEmit_append( w, "\n    // Inputs, which the host writes before start() and before each step (D80, U22):\n"
+                              "    // the model's open signals, dimensionless, held through the step.\n" );
+    }
+    for ( uint32_t i = 0 ; i < ir->inputCount ; i++ ) ChronoEmit_append( w, "    double %s = 0;\n", ChronoNames_input( names, i ) );
+    ChronoEmit_append( w, "};\n\n" );
 
     if ( columns > 0 )
     {
@@ -820,17 +1007,17 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
     }
 
     ChronoEmit_append( w, "// Add the model to `system`, as authored and at rest (D32): gravity, then the\n"
-                          "// bodies, joints and force elements. Its drivers read `model` as the system runs.\n"
+                          "// bodies, joints%s. Its drivers read `model` as the system runs.\n"
                           "void build( chrono::ChSystem &system, Model *model );\n"
                           "\n"
-                          "// The reference solver settings (U14): HHT without numerical damping, and a\n"
-                          "// direct sparse solver. Optional, and numerics only (D35, D102).\n"
+                          "// The reference solver settings (U14, U23): HHT with light numerical damping,\n"
+                          "// and a direct sparse solver. Optional, and numerics only (D35, D102).\n"
                           "void configureSolver( chrono::ChSystem &system );\n"
                           "\n"
                           "// The starting state's accelerations. Call it once, after build() and any\n"
                           "// change to the starting position, before the first step: HHT reads them,\n"
                           "// and left at zero the whole run lags by half a step (U21).\n"
-                          "void start( chrono::ChSystem &system );\n" );
+                          "void start( chrono::ChSystem &system );\n", ir->rotorCount > 0 ? ", force elements and driveline" : " and force elements" );
     if ( columns > 0 )
     {
         ChronoEmit_append( w, "\n"
@@ -964,10 +1151,81 @@ static void ChronoEmit_force( ChronoWriter *w, const IrModel *ir, const ChronoNa
     ChronoEmit_append( w, " );\n    system.AddLink( model->%s );\n", member );
 }
 
+// A massless shaft's inertia, kg m2. ChShaft ignores a zero and keeps its
+// default of 1, so it gets one too small to matter beside any real rotor.
+static const double CHRONO_MASSLESS_INERTIA = 1e-6;
+
+static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
+{
+    ChronoEmit_append( w, "\n    // The driveline: shafts, the bodies that turn with them, gears and engines.\n" );
+    for ( uint32_t i = 0 ; i < ir->rotorCount ; i++ )
+    {
+        const IrRotor *r      = &ir->rotors[i];
+        const char    *member = ChronoNames_rotor( names, i );
+        ChronoEmit_append( w, "\n    // %.*s%s%s\n    model->%s = chrono_types::make_shared<ChShaft>();\n    model->%s->SetName( ", (int)r->length, r->name,
+                           r->port != NULL ? "." : "'s shaft", r->port != NULL ? r->port->name : "", member, member );
+        ChronoEmit_string( w, member, (uint32_t)strlen( member ), "" );
+        ChronoEmit_append( w, " );\n    model->%s->SetInertia( ", member );
+        ChronoEmit_number( w, r->inertia > 0 ? r->inertia : CHRONO_MASSLESS_INERTIA );
+        ChronoEmit_append( w, r->inertia > 0 ? " );  // kg m2\n" : " );  // kg m2: massless, but Chrono ignores a zero (U23)\n" );
+        ChronoEmit_append( w, "    system.AddShaft( model->%s );\n", member );
+    }
+
+    for ( uint32_t i = 0 ; i < ir->tieCount ; i++ )
+    {
+        const IrTie  *t      = &ir->ties[i];
+        const IrBody *b      = &ir->bodies[ t->body ];
+        const char   *member = ChronoNames_tie( names, i );
+        ChronoEmit_append( w, "\n    // %s turns with %.*s, about this axis of the body\n"
+                              "    model->%s = chrono_types::make_shared<ChShaftBodyRotation>();\n"
+                              "    model->%s->Initialize( model->%s, model->%s, ", ChronoNames_rotor( names, t->rotor ), (int)b->length, b->name,
+                           member, member, ChronoNames_rotor( names, t->rotor ), ChronoNames_body( names, t->body ) );
+        ChronoEmit_vector( w, ir->rotors[ t->rotor ].axis );
+        ChronoEmit_append( w, " );\n    system.Add( model->%s );\n", member );
+    }
+
+    for ( uint32_t i = 0 ; i < ir->gearCount ; i++ )
+    {
+        const IrGear *g      = &ir->gears[i];
+        const char   *member = ChronoNames_gear( names, i );
+        ChronoEmit_append( w, "\n    // %.*s in %.*s: input = ", (int)g->length, g->name, (int)g->labelLength, g->label );
+        ChronoEmit_number( w, g->ratio );
+        ChronoEmit_append( w, " output, relative to %.*s. Chrono's ratio is output over input.\n", (int)ir->bodies[ g->body ].length, ir->bodies[ g->body ].name );
+        ChronoEmit_append( w, "    ChVector3d axis%u = ", i );
+        ChronoEmit_vector( w, ir->rotors[ g->input ].axis );
+        ChronoEmit_append( w, ";\n"
+                              "    model->%s = chrono_types::make_shared<ChShaftsGearbox>();\n"
+                              "    model->%s->Initialize( model->%s, model->%s, model->%s, axis%u );\n"
+                              "    model->%s->SetTransmissionRatio( 1 / ", member, member, ChronoNames_rotor( names, g->input ),
+                           ChronoNames_rotor( names, g->output ), ChronoNames_body( names, g->body ), i, member );
+        if ( g->ratio < 0 ) ChronoEmit_append( w, "( " );
+        ChronoEmit_number( w, g->ratio );
+        if ( g->ratio == floor( g->ratio ) && fabs( g->ratio ) < 1e15 ) ChronoEmit_append( w, ".0" );
+        if ( g->ratio < 0 ) ChronoEmit_append( w, " )" );
+        ChronoEmit_append( w, " );\n    system.Add( model->%s );\n", member );
+    }
+
+    if ( ir->engineCount == 0 ) return;
+    const char *loads = names->members[ names->loads ];
+    ChronoEmit_append( w, "\n    model->%s = chrono_types::make_shared<ChLoadContainer>();\n    system.Add( model->%s );\n", loads, loads );
+    for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
+    {
+        const IrEngine *e      = &ir->engines[i];
+        const IrBody   *b      = &ir->bodies[ e->body ];
+        const char     *member = ChronoNames_engine( names, i );
+        ChronoEmit_append( w, "\n    // %.*s: its torque on %s, and the reaction on %.*s\n"
+                              "    model->%s = chrono_types::make_shared<EngineLoad>( model, model->%s, model->%s, ", (int)e->length, e->name,
+                           ChronoNames_rotor( names, e->rotor ), (int)b->length, b->name, member, ChronoNames_rotor( names, e->rotor ),
+                           ChronoNames_body( names, e->body ) );
+        ChronoEmit_vector( w, ir->rotors[ e->rotor ].axis );
+        ChronoEmit_append( w, ", Engine_%u );\n    model->%s->Add( model->%s );\n", i, loads, member );
+    }
+}
+
 static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
 {
     const char *ns      = names->space;
-    bool        graph   = ir->driverCount > 0 || ir->outputCount > 0;
+    bool        graph   = ir->driverCount > 0 || ir->outputCount > 0 || ir->engineCount > 0;
     bool        dofs    = ChronoEmit_hasDofSignal( ir );
     uint32_t    columns = ChronoEmit_outputColumns( ir );
 
@@ -994,6 +1252,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
         ChronoEmit_append( w, "\nnamespace {\n" );
         if ( dofs ) ChronoEmit_append( w, "\n%s\n%s", chronoTextLevel, chronoTextDof );
         ChronoEmit_signals( w, ir, names );
+        if ( ir->engineCount > 0 ) ChronoEmit_engineLaws( w, ir );
         ChronoEmit_append( w, "\n}  // namespace\n" );
     }
 
@@ -1059,6 +1318,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
 
     if ( ir->forceCount > 0 ) ChronoEmit_append( w, "\n    // Force elements: p1 and p2 in the root frame, as assembled.\n" );
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoEmit_force( w, ir, names, i );
+    if ( ir->rotorCount > 0 ) ChronoEmit_driveline( w, ir, names );
     ChronoEmit_append( w, "}\n\n%s\n", chronoTextConfigureSolver );
 
     const IrDriver *motion = ChronoEmit_motionDriver( ir );
@@ -1162,6 +1422,17 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
         ChronoEmit_append( w, " };\n" );
     }
 
+    if ( ir->inputCount > 0 )
+    {
+        ChronoEmit_append( w, "\nconst char *const inputNames[] = { " );
+        for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )
+        {
+            if ( i > 0 ) ChronoEmit_append( w, ", " );
+            ChronoEmit_string( w, ir->inputs[i].name, ir->inputs[i].length, "" );
+        }
+        ChronoEmit_append( w, " };\n" );
+    }
+
     ChronoEmit_append( w, "\nconst OmbdDescription description =\n"
                           "{\n"
                           "    OMBD_ADAPTER_VERSION,\n"
@@ -1176,8 +1447,9 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
     ChronoEmit_append( w, ",  // output period, s (0: none given)\n" );
     if ( columns > 0 ) ChronoEmit_append( w, "    %s::outputCount, %s::outputNames,\n", ns, ns );
     else               ChronoEmit_append( w, "    0, nullptr,  // outputs: none\n" );
-    ChronoEmit_append( w, "    0, nullptr,  // inputs and open ports (D80, U22): none\n"
-                          "    0, nullptr,  // knobs (D35): none yet\n" );
+    if ( ir->inputCount > 0 ) ChronoEmit_append( w, "    %u, inputNames,\n", ir->inputCount );
+    else                      ChronoEmit_append( w, "    0, nullptr,  // inputs and open ports (D80, U22): none\n" );
+    ChronoEmit_append( w, "    0, nullptr,  // knobs (D35): none yet\n" );
     if ( oneDof > 0 ) ChronoEmit_append( w, "    %u, jointNames,\n", oneDof );
     else              ChronoEmit_append( w, "    0, nullptr,  // one-DOF joints: none\n" );
     ChronoEmit_append( w, "};\n"
@@ -1280,10 +1552,14 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
                           "}\n"
                           "\n"
                           "int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )\n"
-                          "{\n"
-                          "    (void)instance;\n"
-                          "    (void)values;\n"
-                          "    return OMBD_OK;\n"
+                          "{\n",
+                       ns );
+    if ( ir->inputCount == 0 ) ChronoEmit_append( w, "    (void)instance;\n    (void)values;\n" );
+    for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )
+    {
+        ChronoEmit_append( w, "    instance->model.%s = values[%u];\n", ChronoNames_input( names, i ), i );
+    }
+    ChronoEmit_append( w, "    return OMBD_OK;\n"
                           "}\n"
                           "\n"
                           "int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )\n"
@@ -1305,8 +1581,7 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
                           "}\n"
                           "\n"
                           "int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )\n"
-                          "{\n",
-                       ns );
+                          "{\n" );
     if ( columns > 0 ) ChronoEmit_append( w, "    %s::outputs( &instance->model, instance->system.GetChTime(), values );\n", ns );
     else               ChronoEmit_append( w, "    (void)instance;\n    (void)values;\n" );
     ChronoEmit_append( w, "    return OMBD_OK;\n"

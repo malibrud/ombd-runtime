@@ -1,0 +1,80 @@
+// m4_free.ombd -- a test of the driveline's reactions (Unreal.md U23), not an example.
+//
+// Examples/SpinUp.ombd's engine, gearbox and wheel, with three changes that its
+// held housings would hide:
+//   - the housings turn freely about the crank's axis, so nothing outside turns
+//     the model: its total angular momentum stays zero, whatever the engine does;
+//   - the spin axis is -y, while the bearings' is +y (D223 accepts either sign
+//     for a body), so a sign or an axis mixed up somewhere shows;
+//   - the gearbox is held in reverse.
+//
+// m4_check.cpp has its closed form.
+
+gravity: [0, 0, -9.81] m/s2;
+
+system m4_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bWheel { mass: 10 kg;  cg: o;  inertia: diag(0.5, 0.8, 0.5) kg-m2; }
+  }
+
+  // The spin first this time: the axes may come in either order (D160).
+  maps {
+    engineTorque = map {
+      in  rpm:      [0, 6000] rpm;
+      in  throttle: [0, 1];
+      out torque:   [[ 0, 200 ; -60, 0 ]] N-m;
+    }
+  }
+
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 0.2 kg-m2;
+      axis:    [0, -2, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(5, 5, 5) kg-m2; }
+    }
+    gearbox: transmission {
+      ratios:  { 1: 4.0; R: -2.0; }
+      axis:    [0, -1, 0];
+      case:    { mass: 50 kg;  cg: o;  inertia: diag(2, 2, 2) kg-m2; }
+    }
+  }
+
+  joints {
+    jCase:    revolute, at: o, axis: [0, 1, 0];
+    jBearing: revolute, at: o, axis: [0, 1, 0];
+  }
+
+  assembly {
+    world <jCase> engine.case <fixed> gearbox.case;
+    world <jBearing> bWheel;
+
+    engine.crank <shaft> gearbox.input;
+    bWheel <shaft> gearbox.output;
+  }
+
+  signals {
+    throttle: open;
+    engine_speed = engine.crank.speed;       // about -y, relative to the housing
+    wheel_speed  = jBearing.angle.vel;       // about +y
+    case_speed   = jCase.angle.vel;          // about +y
+  }
+
+  drivers {
+    engine.throttle <- throttle;
+    gearbox.gear    <- R;
+  }
+}
+
+simulation {
+  horizon: 5 s;
+  outputs { update: 10 ms; engine_speed; wheel_speed; case_speed; }
+}

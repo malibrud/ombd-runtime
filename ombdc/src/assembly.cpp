@@ -17,14 +17,15 @@ struct Wiring
     uint32_t token;              // the slot's first token
 };
 
-// A driver of a joint DOF (§3.7, D20, D21).
+// A driver of a joint DOF (§3.7, D20, D21), or of a component's signal input.
 struct Drive
 {
     uint32_t unit;
     uint32_t node;               // the `<-` statement
-    uint32_t joint;              // the joint's symbol
-    uint32_t dof;                // the DOF's NAME node
+    uint32_t joint;              // the joint's symbol, or the component's
+    uint32_t dof;                // the DOF's NAME node; unused for a port
     bool     motion;             // .pos, .vel or .acc; else .force or .torque
+    const PortInfo *port;        // the component's signal input, or NULL for a DOF
 };
 
 // The stage's state. It lives on tryCheckAssembly's stack.
@@ -86,12 +87,14 @@ static void Assembly_describe( const Symbol *symbol, char *buffer, uint32_t size
     case SYM_VALUE:         what = "a value";            break;
     case SYM_DEFINITION:    what = "a shared definition"; break;
     case SYM_SYSTEM:        what = "a system";           break;
+    case SYM_OPEN:          what = "an open signal";     break;
     case SYM_BUILTIN_VALUE: what = Assembly_isWorld( symbol ) ? "the ground" : "a built-in value"; break;
     case SYM_BUILTIN_TYPE:  what = "a built-in type";    break;
     case SYM_INSTANCE:
         if ( symbol->type != NULL )
         {
-            snprintf( buffer, size, "a %s", symbol->type->name );
+            bool vowel = strchr( "aeiou", symbol->type->name[0] ) != NULL;
+            snprintf( buffer, size, "%s %s", vowel ? "an" : "a", symbol->type->name );
             return;
         }
         what = "an element";
@@ -102,12 +105,15 @@ static void Assembly_describe( const Symbol *symbol, char *buffer, uint32_t size
     snprintf( buffer, size, "%s", what );
 }
 
-static bool Assembly_fits( const Symbol *symbol, EndpointKind kind )
+// Does this endpoint fit? `port` is the component's port it names, or NULL.
+// A `case` port has already become the housing's body.
+static bool Assembly_fits( const Symbol *symbol, const PortInfo *port, EndpointKind kind )
 {
     switch ( kind )
     {
-    case ENDPOINT_BODY: return symbol->kind == SYM_BODY || Assembly_isWorld( symbol );
-    default:            return false;
+    case ENDPOINT_BODY:       return port == NULL && ( symbol->kind == SYM_BODY || Assembly_isWorld( symbol ) );
+    case ENDPOINT_ROTATIONAL: return port != NULL ? port->kind == PORT_ROTATIONAL : symbol->kind == SYM_BODY;
+    default:                  return false;
     }
 }
 
@@ -115,23 +121,49 @@ static const char *EndpointKind_wanted( EndpointKind kind )
 {
     switch ( kind )
     {
-    case ENDPOINT_BODY: return "a body or 'world'";
-    default:            return "?";
+    case ENDPOINT_BODY:       return "a body or 'world'";
+    case ENDPOINT_ROTATIONAL: return "a rotational port or a body";
+    default:                  return "?";
     }
 }
 
 // The symbol an endpoint names, checked against the connector's signature at
 // `position` (0 for the first attachment, 1 for the second).
-static bool tryReadEndpoint( Assembler *a, uint32_t unit, uint32_t endpoint, uint32_t connector, uint32_t position, uint32_t *symbol )
+static bool tryReadEndpoint( Assembler *a, uint32_t unit, uint32_t endpoint, uint32_t connector, uint32_t position, uint32_t *symbol,
+                             const PortInfo **port )
 {
+    uint32_t named = 0;
+    *port = NULL;
+
     const Node *node = Assembly_node( a, unit, endpoint );
     switch ( node->kind )
     {
     case NODE_NAME:
         break;
     case NODE_ACCESS:
+    {
         if ( Assembly_info( a, unit, endpoint )->symbol != 0 ) break;   // a path into a nested system (D182)
-        return Assembly_failAt( a, unit, node->firstToken, "not implemented yet: a port as an endpoint" );
+
+        const NodeInfo *base = Assembly_info( a, unit, node->child );
+        const Symbol   *s    = base->role == ROLE_REFERENCE ? &a->model->symbols[ base->symbol ] : NULL;
+        if ( s == NULL || s->kind != SYM_INSTANCE || s->type == NULL || s->type->portCount == 0 )
+        {
+            return Assembly_failAt( a, unit, node->firstToken, "not implemented yet: a path as an endpoint, other than a component's port" );
+        }
+        *port = Model_findPort( a->model, unit, endpoint, &named );
+        if ( *port == NULL )
+        {
+            const Token *name = &a->model->units[ unit ].tokens.data[ Assembly_node( a, unit, Assembly_node( a, unit, node->child )->next )->token ];
+            return Assembly_failAt( a, unit, node->firstToken, "the %s '%.*s' has no port '%.*s' (§4.5)", s->type->name, (int)s->length, s->name,
+                                    (int)name->len, a->model->units[ unit ].source.text + name->offset );
+        }
+        if ( ( *port )->kind == PORT_BODY )
+        {
+            named = s->caseBody;
+            *port = NULL;
+        }
+        break;
+    }
     case NODE_INDEX:
         return Assembly_failAt( a, unit, node->firstToken, "not implemented yet: an indexed endpoint" );
     default:
@@ -139,16 +171,17 @@ static bool tryReadEndpoint( Assembler *a, uint32_t unit, uint32_t endpoint, uin
     }
 
     const Model  *m     = a->model;
-    uint32_t      named = Assembly_info( a, unit, endpoint )->symbol;
+    if ( named == 0 ) named = Assembly_info( a, unit, endpoint )->symbol;
     const Symbol *s     = &m->symbols[ named ];
     const Symbol *c     = &m->symbols[ connector ];
     EndpointKind  kind  = c->type->endpoints[ position ];
-    if ( !Assembly_fits( s, kind ) )
+    if ( !Assembly_fits( s, *port, kind ) )
     {
         char what[64];
         Assembly_describe( s, what, sizeof( what ) );
-        return Assembly_failAt( a, unit, node->firstToken, "'%.*s' is %s, but the %s endpoint of the %s '%.*s' must be %s (§3.7, D159)",
-                                (int)s->length, s->name, what, position == 0 ? "first" : "second",
+        if ( *port != NULL ) snprintf( what, sizeof( what ), "a %s", ( *port )->kind == PORT_ROTATIONAL ? "rotational port" : "signal input" );
+        return Assembly_failAt( a, unit, node->firstToken, "'%.*s%s%s' is %s, but the %s endpoint of the %s '%.*s' must be %s (§3.7, D159)",
+                                (int)s->length, s->name, *port != NULL ? "." : "", *port != NULL ? ( *port )->name : "", what, position == 0 ? "first" : "second",
                                 c->type->name, (int)c->length, c->name, EndpointKind_wanted( kind ) );
     }
 
@@ -225,11 +258,11 @@ static bool tryCheckChain( Assembler *a, uint32_t unit, uint32_t chain )
         link.unit = unit;
         link.node = from;
         if ( !tryReadConnector( a, unit, slot, &link.connector ) )               return false;
-        if ( !tryReadEndpoint( a, unit, from, link.connector, 0, &link.from ) ) return false;
-        if ( !tryReadEndpoint( a, unit, to,   link.connector, 1, &link.to ) )   return false;
+        if ( !tryReadEndpoint( a, unit, from, link.connector, 0, &link.from, &link.fromPort ) ) return false;
+        if ( !tryReadEndpoint( a, unit, to,   link.connector, 1, &link.to, &link.toPort ) )     return false;
 
         // Each link on its own: `a <j1> b <j2> a` is a closed loop (D179).
-        if ( link.from == link.to )
+        if ( link.from == link.to && link.fromPort == link.toPort )
         {
             const Symbol *c = &m->symbols[ link.connector ];
             const Symbol *e = &m->symbols[ link.from ];
@@ -264,12 +297,43 @@ static bool Assembly_sameName( const Assembler *a, uint32_t unitA, uint32_t name
     return ta->len == tb->len && memcmp( ua->source.text + ta->offset, ub->source.text + tb->offset, ta->len ) == 0;
 }
 
+// `component.port <- s;`: a signal input is bound exactly once (§3.7).
+static bool tryCheckPortDrive( Assembler *a, uint32_t unit, uint32_t statement, uint32_t component, const PortInfo *port )
+{
+    const Symbol *s = &a->model->symbols[ component ];
+    for ( uint32_t i = 0 ; i < a->driveCount ; i++ )
+    {
+        const Drive *earlier = &a->drives[i];
+        if ( earlier->joint != component || earlier->port != port ) continue;
+
+        const Unit  *u     = &a->model->units[ earlier->unit ];
+        const Token *first = &u->tokens.data[ Assembly_node( a, earlier->unit, earlier->node )->firstToken ];
+        char         where[600];
+        if ( earlier->unit == unit ) snprintf( where, sizeof( where ), "%u:%u", first->line, first->col );
+        else                         snprintf( where, sizeof( where ), "%s:%u:%u", u->source.path, first->line, first->col );
+        return Assembly_failAt( a, unit, Assembly_node( a, unit, statement )->firstToken, "'%.*s.%s' is already bound at %s; "
+                                "a signal input is bound exactly once (§3.7)", (int)s->length, s->name, port->name, where );
+    }
+    Drive drive = {};
+    drive.unit  = unit;
+    drive.node  = statement;
+    drive.joint = component;
+    drive.port  = port;
+    a->drives[ a->driveCount++ ] = drive;
+    return true;
+}
+
 // `j.dof.level <- s;`. The type check has made sure the target is a joint
-// DOF. A DOF takes at most one motion driver, and a prescribed DOF takes no
+// DOF or a component's signal input. A DOF takes at most one motion driver, and a prescribed DOF takes no
 // force driver; several force drivers add (D20, D21).
 static bool tryCheckDrive( Assembler *a, uint32_t unit, uint32_t statement )
 {
     uint32_t target = Assembly_node( a, unit, statement )->child;
+
+    uint32_t        component = 0;
+    const PortInfo *port      = Model_findPort( a->model, unit, target, &component );
+    if ( port != NULL ) return tryCheckPortDrive( a, unit, statement, component, port );
+
     uint32_t inner  = Assembly_node( a, unit, target )->child;
     uint32_t level  = Assembly_node( a, unit, inner )->next;
     uint32_t joint  = Assembly_node( a, unit, inner )->child;
@@ -280,13 +344,14 @@ static bool tryCheckDrive( Assembler *a, uint32_t unit, uint32_t statement )
     drive.node   = statement;
     drive.joint  = Assembly_info( a, unit, joint )->symbol;
     drive.dof    = dof;
+    drive.port   = NULL;
     drive.motion = Assembly_isWord( a, unit, level, "pos" ) || Assembly_isWord( a, unit, level, "vel" )
                 || Assembly_isWord( a, unit, level, "acc" );
 
     for ( uint32_t i = 0 ; i < a->driveCount ; i++ )
     {
         const Drive *earlier = &a->drives[i];
-        if ( earlier->joint != drive.joint || !Assembly_sameName( a, earlier->unit, earlier->dof, unit, dof ) ) continue;
+        if ( earlier->port != NULL || earlier->joint != drive.joint || !Assembly_sameName( a, earlier->unit, earlier->dof, unit, dof ) ) continue;
         if ( !earlier->motion && !drive.motion ) continue;
 
         const Symbol *j     = &a->model->symbols[ drive.joint ];
@@ -356,6 +421,67 @@ static bool tryCheckAllWired( Assembler *a )
 
         return Assembly_failAt( a, symbol->unit, symbol->token, "'%.*s' is declared but never wired (D162)",
                                 (int)symbol->length, symbol->name );
+    }
+    return true;
+}
+
+// Every signal input of every component is bound, by any driver of the model (§3.7, D80).
+static bool tryCheckAllBound( Assembler *a )
+{
+    const Model *m = a->model;
+    for ( uint32_t s = 1 ; s < m->symbolCount ; s++ )
+    {
+        const Symbol *symbol = &m->symbols[ s ];
+        if ( symbol->kind != SYM_INSTANCE || symbol->type == NULL ) continue;
+        for ( uint32_t p = 0 ; p < symbol->type->portCount ; p++ )
+        {
+            const PortInfo *port = &symbol->type->ports[p];
+            if ( port->kind != PORT_SIGNAL && port->kind != PORT_GEAR ) continue;
+            bool bound = false;
+            for ( uint32_t i = 0 ; i < a->driveCount && !bound ; i++ ) bound = a->drives[i].joint == s && a->drives[i].port == port;
+            if ( bound ) continue;
+
+            return Assembly_failAt( a, symbol->unit, symbol->token, "'%.*s.%s' is never bound; a signal input is bound exactly once, as in "
+                                    "'%.*s.%s <- s;' (§3.7, D80)", (int)symbol->length, symbol->name, port->name,
+                                    (int)symbol->length, symbol->name, port->name );
+        }
+    }
+    return true;
+}
+
+// A `<shaft>` pins only a body's spin, so a body it ties must be located by a
+// revolute of its own (§4.5, D65). This waits until every link is known.
+static bool tryCheckShaftBodies( Assembler *a )
+{
+    const Model *m = a->model;
+    for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
+    {
+        const Link *link = &m->links[i];
+        if ( m->symbols[ link->connector ].type->endpoints[0] != ENDPOINT_ROTATIONAL ) continue;
+        for ( uint32_t e = 0 ; e < 2 ; e++ )
+        {
+            uint32_t body = e == 0 ? link->from : link->to;
+            if ( ( e == 0 ? link->fromPort : link->toPort ) != NULL ) continue;
+
+            uint32_t revolutes = 0;
+            for ( uint32_t j = 0 ; j < m->linkCount ; j++ )
+            {
+                const Link *other = &m->links[j];
+                if ( strcmp( m->symbols[ other->connector ].type->name, "revolute" ) != 0 ) continue;
+                if ( other->from == body || other->to == body ) revolutes++;
+            }
+            if ( revolutes == 1 ) continue;
+
+            const Symbol *s  = &m->symbols[ body ];
+            uint32_t      at = Assembly_node( a, link->unit, link->node )->firstToken;
+            if ( revolutes > 1 )
+            {
+                return Assembly_failAt( a, link->unit, at, "not implemented yet: a <shaft> on '%.*s', which has %u revolutes; "
+                                        "it must have one, whose axis the shaft checks", (int)s->length, s->name, revolutes );
+            }
+            return Assembly_failAt( a, link->unit, at, "a <shaft> ties only the spin of '%.*s', so the body must be located by its own "
+                                    "revolute, such as a bearing, and it has none (§4.5, D65)", (int)s->length, s->name );
+        }
     }
     return true;
 }
@@ -431,6 +557,8 @@ bool tryCheckAssembly( Model *model, LoadError *error )
     bool ok = true;
     for ( uint32_t u = 0 ; ok && u < model->unitCount ; u++ ) ok = tryCheckNode( &assembler, u, 0 );
     if ( ok ) ok = tryCheckAllWired( &assembler );
+    if ( ok ) ok = tryCheckShaftBodies( &assembler );
+    if ( ok ) ok = tryCheckAllBound( &assembler );
     if ( ok ) ok = tryRequireAxes( &assembler );
 
     free( assembler.wiring );
@@ -477,9 +605,10 @@ uint32_t Model_formatAssembly( const Model *m, char *buffer, uint32_t size )
             const Symbol *c    = &m->symbols[ link->connector ];
             const Symbol *from = &m->symbols[ link->from ];
             const Symbol *to   = &m->symbols[ link->to ];
-            Assembly_append( buffer, size, &used, "%u:%u %.*s %s %.*s -> %.*s\n", at->line, at->col,
+            Assembly_append( buffer, size, &used, "%u:%u %.*s %s %.*s%s%s -> %.*s%s%s\n", at->line, at->col,
                              (int)c->length, c->name, c->type->name,
-                             (int)from->length, from->name, (int)to->length, to->name );
+                             (int)from->length, from->name, link->fromPort != NULL ? "." : "", link->fromPort != NULL ? link->fromPort->name : "",
+                             (int)to->length, to->name, link->toPort != NULL ? "." : "", link->toPort != NULL ? link->toPort->name : "" );
         }
     }
     return used;

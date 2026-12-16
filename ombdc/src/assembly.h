@@ -2,15 +2,19 @@
 //
 // The stage after type checking. It walks every chain line, checks each link
 // against its connector's endpoint signature (D50, D52, D159), checks that
-// every declared connector is wired exactly once (D162) and that no link joins
-// an endpoint to itself (D179), and keeps the links on the model as a flat
+// every declared connector is wired exactly once (D162), that no link joins
+// an endpoint to itself (D179), and that every component's signal input is
+// bound exactly once (D80), and keeps the links on the model as a flat
 // array: the topology the IR is lowered from. The links of every `assembly`
 // block pool (D180), and a parent may wire a nested system's connector and
 // bodies by path (D181, D182).
 //
-// Not implemented yet, each with its own error: ports and indexed names as
-// endpoints. Drivers (`.pos <-`, `.force <-`) come with the first model that
-// has one.
+// An endpoint is a body, `world`, or a component's port. A `case` port is the
+// component's housing, a body like any other (D61). The axes that a `<shaft>`
+// joins are compared as the IR is lowered, where their values are computed (D223).
+//
+// Not implemented yet, each with its own error: indexed names as endpoints,
+// and ports of a nested system's components.
 
 #pragma once
 #include "resolve.h"
@@ -21,8 +25,10 @@ struct Link
     uint32_t unit;               // the unit holding the chain line
     uint32_t node;               // the first endpoint's node, where the link starts in the text
     uint32_t connector;          // the connector instance's symbol, or a built-in connector type's for a fresh one (D170)
-    uint32_t from;               // the endpoint taking the connector's first attachment: a body's symbol, or `world`'s
+    uint32_t from;               // the endpoint taking the connector's first attachment: the symbol of a body, of `world`, or of a component
     uint32_t to;                 // the endpoint taking its second
+    const PortInfo *fromPort;    // a component's rotational port, when `from` is a component; else NULL
+    const PortInfo *toPort;
 };
 
 // Check the model's assembly and fill `model->links`. On the first error,

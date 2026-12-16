@@ -1,0 +1,86 @@
+root spinUp
+scope TOP: spinUp
+scope SYSTEM spinUp: engine_at gearbox_at hub bWheel engineTorque engine gearbox jBearing throttle engine_speed wheel_speed engine.case gearbox.case
+scope BODY bWheel:
+scope SIMULATION:
+scope BODY engine.case:
+scope BODY gearbox.case:
+unit 1
+26:1 PROPERTY gravity
+28:1 SYSTEM spinUp
+30:3 PROPERTY units
+31:3 PROPERTY axes
+34:3 SECTION points
+35:5 VALUE engine_at
+36:5 VALUE gearbox_at
+37:5 VALUE hub
+40:3 SECTION bodies
+41:5 BODY bWheel
+41:14 PROPERTY mass
+41:28 PROPERTY cg
+41:32 REFERENCE hub -> VALUE 37:5
+41:38 PROPERTY inertia
+41:47 FUNCTION diag -> BUILTIN_FUNCTION
+44:3 SECTION maps
+45:5 DEFINITION engineTorque : map
+45:20 TYPE map -> BUILTIN_TYPE
+50:7 PROPERTY interp
+55:3 SECTION components
+56:5 INSTANCE engine : engine
+56:13 TYPE engine -> BUILTIN_TYPE
+57:7 PROPERTY torque
+57:16 REFERENCE engineTorque -> DEFINITION 45:5
+58:7 PROPERTY inertia
+59:7 PROPERTY axis
+60:7 PROPERTY case
+60:18 PROPERTY mass
+60:33 PROPERTY cg
+60:37 REFERENCE engine_at -> VALUE 35:5
+60:49 PROPERTY inertia
+60:58 FUNCTION diag -> BUILTIN_FUNCTION
+62:5 INSTANCE gearbox : transmission
+62:14 TYPE transmission -> BUILTIN_TYPE
+63:7 PROPERTY ratios
+64:7 PROPERTY axis
+65:7 PROPERTY case
+65:18 PROPERTY mass
+65:32 PROPERTY cg
+65:36 REFERENCE gearbox_at -> VALUE 36:5
+65:49 PROPERTY inertia
+65:58 FUNCTION diag -> BUILTIN_FUNCTION
+69:3 SECTION joints
+70:5 INSTANCE jBearing : revolute
+70:15 TYPE revolute -> BUILTIN_TYPE
+70:25 PROPERTY at
+70:29 REFERENCE hub -> VALUE 37:5
+70:34 PROPERTY axis
+73:3 SECTION assembly
+74:5 REFERENCE world -> BUILTIN_VALUE
+74:12 CONNECTOR lock -> BUILTIN_TYPE
+74:18 REFERENCE engine -> INSTANCE 56:5
+74:31 CONNECTOR fixed -> BUILTIN_TYPE
+74:38 REFERENCE gearbox -> INSTANCE 62:5
+75:5 REFERENCE world -> BUILTIN_VALUE
+75:12 CONNECTOR jBearing -> INSTANCE 70:5
+75:22 REFERENCE bWheel -> BODY 41:5
+77:5 REFERENCE engine -> INSTANCE 56:5
+77:21 CONNECTOR shaft -> BUILTIN_TYPE
+77:28 REFERENCE gearbox -> INSTANCE 62:5
+78:5 REFERENCE gearbox -> INSTANCE 62:5
+78:21 CONNECTOR shaft -> BUILTIN_TYPE
+78:28 REFERENCE bWheel -> BODY 41:5
+81:3 SECTION signals
+82:5 OPEN throttle
+83:5 VALUE engine_speed
+83:20 REFERENCE engine -> INSTANCE 56:5
+84:5 VALUE wheel_speed
+84:20 REFERENCE jBearing -> INSTANCE 70:5
+87:3 SECTION drivers
+88:5 REFERENCE engine -> INSTANCE 56:5
+88:24 REFERENCE throttle -> OPEN 82:5
+89:5 REFERENCE gearbox -> INSTANCE 62:5
+94:3 PROPERTY horizon
+95:3 SECTION outputs
+95:13 PROPERTY update
+95:28 REFERENCE engine_speed -> VALUE 83:5
+95:42 REFERENCE wheel_speed -> VALUE 84:5

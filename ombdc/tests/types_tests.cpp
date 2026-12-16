@@ -377,6 +377,11 @@ static TypeCase typeCases[] =
     { "system s {\nunits: in;\nbodies { b { mass: 12 lb; cg: (0, 0, 0); inertia: diag(1, 2, 3) lb-in2; } }\n}", "" },
     { "system s {\nunits: in;\np = (0, 0, 0);\nc: TSDA, rate: 250 lb/in, damping: 15 lb-s/in, free: 8, p1: p, p2: p;\n}",
       "p=point L factor 0.0254" },
+
+    // the driveline (§4.5): a component's ports, its housing, an open signal and a gear
+    { "system s {\nunits: m, kg, s;\n" TEST_TORQUE_MAP "\nengine: " TEST_ENGINE "\ng: " TEST_GEARBOX "\nu: open;\n"
+      "engine.throttle <- 0.5 * u;\ng.gear <- R;\nw = engine.crank.speed;\nh = engine.block.cg.pos.z;\n}", "q=map L2 M T-2 ; w=scalar T-1 A ; h=scalar L" },
+    { "system s {\nunits: m, kg, s;\nq = map { in w: [0, 100] rpm; in t: [0, 1]; out T: [[0, 1 ; 2, 0]] N-m; }\nengine: " TEST_ENGINE "\n}", "q=map L2 M T-2" },   // either order (D160)
 };
 
 static void test_typeCases( void )
@@ -611,6 +616,25 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nx = (0, [1, 2, 3], 0);\n}",                     2, 9,  "the entries of a point are scalars" },
     { "system s {\nx = [ [1, 2, 3], 4];\n}",                       2, 7,  "the entries of a list are scalars" },
 
+    // the driveline (§4.5)
+    { "system s {\nunits: m, kg, s;\nq = map { in t: [0, 1]; out T: [0, 1] N-m; }\ne: " TEST_ENGINE "\n}", 4, 21, "an engine's torque map has two 'in' axes, one dimensionless" },
+    { "system s {\nunits: m, kg, s;\nq = map { in t: [0, 1]; in w: [0, 1] Hz; out T: [[0, 1 ; 0, 1]] N-m; }\ne: " TEST_ENGINE "\n}", 4, 21,
+      "and 'q' has 2, with 1 dimensionless and 0 an angular speed (§4.5, D160)" },
+    { "system s {\nunits: m, kg, s;\nq = map { in t: [0, 1]; in w: [0, 1] rpm; out T: [[0, 1 ; 0, 1]] N; }\ne: " TEST_ENGINE "\n}", 4, 21, "'torque' takes dimension L2 M T-2" },
+    { "system s {\nunits: m, kg, s;\nq = 3 N-m;\ne: " TEST_ENGINE "\n}",       4, 21, "'torque' takes a map, and this is a scalar" },
+    { "system s {\nunits: m, kg, s;\ng: transmission { ratios: { 1: 2 m; } axis: [1, 0, 0]; " TEST_CASE " }\n}", 3, 32, "'ratio' takes dimension 1, and this has dimension L" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.crank.speed;\n}", 4, 7,  "the transmission 'g' has no port 'crank' (§4.5)" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.input;\n}",  4, 5,  "the rotational port 'g.input' is read through .speed" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.input.pos;\n}", 4, 13, "the rotational port 'g.input' is read through .speed" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.case;\n}",   4, 5,  "a body is never read directly; read a port of its placed geometry, as in g.case.cg.pos" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.gear;\n}",   4, 5,  "not implemented yet: reading 'g.gear', a signal input" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\ng.gear <- 5;\n}",  4, 11, "'5' is not a gear of 'g', whose 'ratios' has no such label (§3.8, D59)" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\na = 1;\ng.gear <- a;\n}", 5, 11, "not implemented yet: a gear that isn't one of the labels of 'g'" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\ng.input <- 1;\n}", 4, 1,  "'g.input' is a rotational port, and '<-' binds only a signal input (§3.7)" },
+    { "system s {\nunits: m, kg, s;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1 m;\n}", 5, 15, "'e.throttle' takes a scalar of dimension 1, and this is a scalar of dimension L" },
+    { "system s {\nu: open;\nu <- 1;\n}",                      3, 1,  "'u' is marked 'open' and also bound in the same scope (§3.8, D80)" },
+    { "system s {\nu: open;\n}\nsimulation {\nu <- 1;\n}",     5, 1,  "not implemented yet: binding the open signal 'u'" },
+
     // not implemented yet
     { "system s {\nunits: m;\ny = 1 m;\nx = (y, 0, 0);\n}",        4, 6,  "not implemented yet: an entry with a dimension" },
     { "system s {\nbodies { b { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nx = b;\n}",                   3, 5,  "a body is never read directly; read a port of its placed geometry, as in b.cg.pos (§4.8, D94)" },
@@ -720,5 +744,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "Pendulum" );
     test_goldenTypes( examplesDir, goldenDir, "SliderCrank" );
     test_goldenTypes( examplesDir, goldenDir, "SpringMass" );
+    test_goldenTypes( examplesDir, goldenDir, "SpinUp" );
     ut_endModule();
 }

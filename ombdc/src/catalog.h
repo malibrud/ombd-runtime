@@ -3,8 +3,8 @@
 // The grammar is vocabulary-free, so the words `revolute` and `mass` first
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
-// §4.3, TSDA, and maps. Only §4.1's built-in names are
-// complete, because the no-shadowing rule needs all of them.
+// §4.3, TSDA, maps, and the driveline's `engine`, `transmission`, `shaft` and
+// `fixed` (§4.5). Only §4.1's built-in names are complete, because the no-shadowing rule needs all of them.
 
 #pragma once
 #include <stdint.h>
@@ -18,6 +18,8 @@ enum ValueSpace
     VALUE_UNIT,                  // units (§3.5); `units: m, kg;`
     VALUE_LABEL,                 // one of the property's own labels (§3.2, D124); `interp: linear;`
     VALUE_AXES,                  // a right-handed axis code, read letter by letter (§3.6, D219); `axes: FLU;`
+    VALUE_BODY,                  // a block of a body's properties (§4.5, D61); `case: { mass: …; cg: …; inertia: …; }`
+    VALUE_RATIOS,                // a block of `label: ratio` (§4.5, D59, D134); `ratios: { 1: 3.5; R: -3.3; }`
 };
 
 // The value types (§3.4). The discrete types join when guards are checked.
@@ -51,6 +53,8 @@ enum ExpectedDimension
     DIM_INERTIA,                 // mass·length²
     DIM_STIFFNESS,               // force/length
     DIM_DAMPING,                 // force·time/length
+    DIM_TORQUE,                  // force·length, with no angle (D215)
+    DIM_ANGULAR_SPEED,           // angle/time
     DIM_RATE_OR_PERIOD,          // a frequency or a period, as `update:` takes (D77)
 
     DIM_COUNT                    // the number of entries; not an entry
@@ -74,12 +78,29 @@ struct PropertyInfo
     const char       *labels;    // VALUE_LABEL: the labels it takes, space-separated, as "linear cubic step"; else NULL
 };
 
-// What one end of a connector attaches to (§3.7, D50, D52). Shafts and
-// ports join when the driveline does.
+// What one end of a connector attaches to (§3.7, D50, D52).
 enum EndpointKind
 {
     ENDPOINT_NONE,
-    ENDPOINT_BODY,               // a body, or `world`
+    ENDPOINT_BODY,               // a body, a component's `case` port, or `world`
+    ENDPOINT_ROTATIONAL,         // a component's rotational port, or a body located by its own revolute (§4.5, D65)
+};
+
+enum PortKind
+{
+    PORT_ROTATIONAL,             // a spinning flange (D50); it reads `.speed` (§4.8)
+    PORT_BODY,                   // the housing, a body (D61)
+    PORT_SIGNAL,                 // a signal input, bound with `<-` exactly once (§3.7)
+    PORT_GEAR,                   // a discrete signal input: its labels are the component's `ratios` plus `N` (§3.8, D59)
+};
+
+// A component's port (§4.5), addressed as `component.port`.
+struct PortInfo
+{
+    const char       *name;
+    const char       *alias;     // a second name for it, or NULL
+    PortKind          kind;
+    ExpectedDimension dimension; // PORT_SIGNAL: the signal's
 };
 
 // A joint DOF (§4.3), addressed as `joint.dof.level` (D20). A rotational DOF
@@ -107,6 +128,8 @@ struct BuiltinValue
 // does (§4.3, D209). Where that form stands in for a property, exactly one of
 // the two is used. Where it stands in for none, as for `distance`, the points
 // are required, and the type has only the line form (D152).
+//
+// A component is an element with ports (§4.5).
 struct ElementInfo
 {
     const char         *name;
@@ -118,6 +141,8 @@ struct ElementInfo
     uint32_t            dofCount;
     uint32_t            positionalPoints;   // the count of the positional form, or 0 for none
     const char         *positionalReplaces; // the property that form stands in for, or NULL
+    const PortInfo     *ports;           // a component's ports, or NULL
+    uint32_t            portCount;
 };
 
 // No element has more properties than this.
@@ -143,6 +168,9 @@ bool PropertyInfo_hasLabel( const PropertyInfo *property, const char *name, uint
 
 // The DOF of `element` with this name, or NULL.
 const DofInfo *ElementInfo_findDof( const ElementInfo *element, const char *name, uint32_t length );
+
+// The port of `element` with this name or alias, or NULL.
+const PortInfo *ElementInfo_findPort( const ElementInfo *element, const char *name, uint32_t length );
 
 // The property of `element` with this name, or NULL.
 const PropertyInfo *ElementInfo_findProperty( const ElementInfo *element, const char *name, uint32_t length );

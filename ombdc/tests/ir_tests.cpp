@@ -157,6 +157,35 @@ static IrCase irCases[] =
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\n"
       "assembly { world <j> a; }\nj.angle.vel <- max(1 rad/s2 * time, -1 rad/s2 * time, 0.5 rad/s);\n}",
       "signal 6 = 0.5 : scalar T-1 A\nsignal 7 = max(#3, #5) : scalar T-1 A\nsignal 8 = max(#7, #6) : scalar T-1 A\ndriver j.angle.vel <- #8" },
+
+    // the driveline (§4.5): a <shaft> joins flanges into one rotor, whose inertia is the engine's; the gear is held (D59),
+    // and an open signal is an input, the graph's first (D80)
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ng: " TEST_GEARBOX "\nu: open;\n"
+      "assembly { world <lock> e.case <fixed> g.case; e.crank <shaft> g.input; }\n"
+      "e.throttle <- 0.5 * u;\ng.gear <- R;\nw = g.output.speed;\n}\nsimulation { outputs { w; } }",
+      "joint 1 fixed lock e.case -> g.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)\n"
+      "rotor 0 e.crank axis (1 0 0) inertia 0.1\nrotor 1 g.output axis (1 0 0) inertia 0\n"
+      "gear g rotor 0 -> 1 in R ratio -3 case g.case\nmap 0 q linear clamp in [0 1] in [0 100] out [0 -1 ; 10 0]\n"
+      "engine e rotor 0 case e.case torque map 0 of (throttle, spin) throttle #3\ninput u #1\n"
+      "signal 1 u = input : scalar 1\nsignal 3 = #2 * #1 : scalar 1\nsignal 4 w = spin of rotor 1 in g.case : scalar T-1 A" },
+
+    // a body on a shaft is tied to its rotor, on a bearing of either sign (D65, D223); the map's axes in either order
+    // (D160), in SI; a refinement that says what is the default
+    { "system s { units: m, kg, s; axes: FLU;\nq0 = map { in w: [0, 60] rpm, edges: clamp; in t: [0, 1]; out T: [[0, 1 ; 2, 3]] kN-m; edges: error; }\n"
+      "q = q0, edges: clamp;\n"
+      "e: engine { torque: q; inertia: 2 kg-m2; axis: [0, 3, 0]; " TEST_CASE " }\nbodies { a " TEST_IR_BODY " }\n"
+      "j: revolute, at: (0, 0, 0), axis: [0, -1, 0];\nassembly { world <lock> e.case; world <j> a; a <shaft> e.crank; }\ne.throttle <- 1;\n}",
+      "rotor 0 e.crank axis (0 1 0) inertia 2\ntie rotor 0 to a\nmap 0 q linear clamp in [0 6.283185307179586] in [0 1] out [0 1000 ; 2000 3000]\n"
+      "engine e rotor 0 case e.case torque map 0 of (spin, throttle) throttle #1" },
+
+    // two bodies on a shaft with no flange: the first gives the axis
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 0, 1];\n"
+      "k: revolute, at: (0, 0, 1), axis: [0, 0, -1];\nassembly { world <j> a; world <k> b; a <shaft> b; }\n}",
+      "rotor 0 a axis (0 0 1) inertia 0\ntie rotor 0 to a\ntie rotor 0 to b" },
+
+    // a housing is read like any body (D61)
+    { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { world <lock> g.case; }\ng.gear <- 1;\n}\nsimulation { outputs { g.case.cg.pos; } }",
+      "signal 1 = g.case (0 0 0).pos in s : point L" },
 };
 
 static void test_irCases( void )
@@ -244,6 +273,27 @@ static IrErrorCase irErrorCases[] =
     // signal arithmetic is on scalars only, for now
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
       "signals { v = a.cg.vel + a.cg.vel; }\n}\nsimulation { outputs { v; } }", 5, 15, "not implemented yet: lowering this BINARY to a signal in the IR" },
+
+    // D223: the two ends of a <shaft> spin about one axis
+    { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\nh: transmission { ratios: { 1: 1; } axis: [-1, 0, 0]; " TEST_CASE " }\ng.gear <- 1;\nh.gear <- 1;\n"
+      "assembly { g.output <shaft> h.input; }\n}", 6, 12, "this <shaft> joins 'g.output' and 'h.input', whose axes point opposite ways" },
+    { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\nh: transmission { ratios: { 1: 1; } axis: [1, 0.01, 0]; " TEST_CASE " }\ng.gear <- 1;\nh.gear <- 1;\n"
+      "assembly { g.output <shaft> h.input; }\n}", 6, 12, "which spin about different axes; a shaft's two ends spin as one" },
+    { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\ng.gear <- 1;\n"
+      "assembly { world <j> a; g.output <shaft> a; }\n}", 6, 25, "this <shaft> joins 'g.output' and 'a', which spin about different axes" },
+    { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 1: 1; } axis: [0, 0, 0]; " TEST_CASE " }\ng.gear <- 1;\n}", 2, 43,
+      "a component's axis must not be zero (§4.5, D223)" },
+    { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 1: 0; } axis: [1, 0, 0]; " TEST_CASE " }\ng.gear <- 1;\n}", 2, 32,
+      "a gear's ratio must not be 0; 'N' is the gear that disconnects input and output" },
+
+    // the driveline: not implemented yet
+    { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\ng.gear <- N;\n}", 3, 11, "not implemented yet: neutral, 'N', in the IR" },
+    { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\ng.gear <- 1;\nassembly { g.input <shaft> g.output; }\n}", 2, 1,
+      "not implemented yet: the transmission 'g', whose input and output a <shaft> joins" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TORQUE_MAP "\nr = q, interp: step;\ne: engine { torque: r; inertia: 1 kg-m2; axis: [1, 0, 0]; " TEST_CASE " }\ne.throttle <- 1;\n}", 4, 21,
+      "not implemented yet: 'interp: step' in the IR, for the map 'r'; only linear is" },
+    { "system s { units: m, kg, s; axes: FLU;\nq = map { in t: [0, 1]; in w: [0, 1] rpm, edges: error; out T: [[0, 1 ; 2, 3]] N-m; }\ne: " TEST_ENGINE "\ne.throttle <- 1;\n}", 3, 21,
+      "not implemented yet: 'edges: error' in the IR, for the map 'q'; only clamp is" },
 };
 
 static void test_irErrorCases( void )
@@ -350,5 +400,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "Pendulum" );
     test_goldenIr( examplesDir, goldenDir, "SliderCrank" );
     test_goldenIr( examplesDir, goldenDir, "SpringMass" );
+    test_goldenIr( examplesDir, goldenDir, "SpinUp" );
     ut_endModule();
 }

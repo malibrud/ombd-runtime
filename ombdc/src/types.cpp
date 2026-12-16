@@ -19,13 +19,15 @@
 //
 // A path reads a placed point's or frame's ports, a joint DOF, or a point's or
 // vector's components (§4.8). A driver of a joint DOF is checked against the
-// level it drives (§3.7). A few rules need a value known at load, so a small
+// level it drives, and one of a component's signal input against that input's
+// dimension, or, for a gear, against the transmission's labels (§3.7, §3.8).
+// A few rules need a value known at load, so a small
 // evaluator computes static values in SI: a singular `^M` (D204), an inverse
 // trig argument out of domain (D205) and a universal's collinear points (D209).
 //
 // Not implemented yet, each with its own error: spatial literals, the vector
-// diad, ports other than those of placed geometry and joint DOFs, indexing,
-// guards and discrete types, drivers of anything but a joint DOF, bare
+// diad, reading a component's signal inputs, indexing, guards and discrete
+// types beyond a constant gear, drivers that bind an open signal, bare
 // references outside `simulation`, and dimensioned entries inside brackets.
 
 #include "types.h"
@@ -1389,6 +1391,10 @@ static bool tryInferName( Checker *c, Site site, uint32_t node )
         return true;
     }
 
+    case SYM_OPEN:                                               // dimensionless: no basis yet (D217)
+        Checker_setValue( c, site.unit, node, TYPE_SCALAR, Dimension_none() );
+        return true;
+
     case SYM_BODY:
         return Checker_failAt( c, site.unit, at, "a body is never read directly; read a port of its placed geometry, "
                                                  "as in %.*s.cg.pos (§4.8, D94)", (int)symbol->length, symbol->name );
@@ -1475,8 +1481,48 @@ static bool tryInferDofPath( Checker *c, Site site, uint32_t node, const Symbol 
     return true;
 }
 
-// `a.b.c`: the ports of a placed point or frame, a joint DOF's levels, and
-// the components of a point or vector (§4.8). Bodies are never read
+// The port of `component` that a path's first segment names. Reports one it
+// doesn't have (§4.5).
+static const PortInfo *Checker_port( Checker *c, uint32_t unit, const Symbol *component, uint32_t name )
+{
+    uint32_t        length;
+    const char     *text = Checker_text( c, unit, Checker_node( c, unit, name )->token, &length );
+    const PortInfo *port = ElementInfo_findPort( component->type, text, length );
+    if ( port == NULL )
+    {
+        Checker_failAt( c, unit, Checker_at( c, unit, name ), "the %s '%.*s' has no port '%.*s' (§4.5)",
+                        component->type->name, (int)component->length, component->name, (int)length, text );
+    }
+    return port;
+}
+
+// `component.port…`: a rotational port is read through `.speed`, the spin
+// about the component's axis relative to its own case (§4.8, D223).
+static bool tryInferPortPath( Checker *c, Site site, uint32_t node, const Symbol *component, const PortInfo *port,
+                              const uint32_t *names, uint32_t count )
+{
+    uint32_t at = Checker_at( c, site.unit, node );
+    if ( port->kind != PORT_ROTATIONAL )
+    {
+        return Checker_failAt( c, site.unit, at, "not implemented yet: reading '%.*s.%s', a signal input",
+                               (int)component->length, component->name, port->name );
+    }
+    if ( count < 2 || !Checker_isWord( c, site.unit, names[1], "speed" ) )
+    {
+        return Checker_failAt( c, site.unit, count < 2 ? at : Checker_at( c, site.unit, names[1] ),
+                               "the rotational port '%.*s.%s' is read through .speed (§4.8, D72)",
+                               (int)component->length, component->name, port->name );
+    }
+    if ( count > 2 )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[2] ), "a port's speed is a scalar, which has no members (§4.8)" );
+    }
+    Checker_setValue( c, site.unit, node, TYPE_SCALAR, ExpectedDimension_value( DIM_ANGULAR_SPEED ) );
+    return true;
+}
+
+// `a.b.c`: the ports of a placed point or frame, a joint DOF's levels, a
+// component's ports, and the components of a point or vector (§4.8). Bodies are never read
 // directly, but `body.cg` and a body's own points and frames are placed.
 static bool tryInferAccess( Checker *c, Site site, uint32_t node )
 {
@@ -1504,6 +1550,21 @@ static bool tryInferAccess( Checker *c, Site site, uint32_t node )
     const NodeInfo *info = Checker_info( c, site.unit, base );
     const Symbol   *s    = Checker_kind( c, site.unit, base ) == NODE_NAME && info->role == ROLE_REFERENCE
                          ? &m->symbols[ info->symbol ] : NULL;
+    if ( s != NULL && s->kind == SYM_INSTANCE && s->type != NULL && s->type->portCount > 0 )
+    {
+        const PortInfo *port = Checker_port( c, site.unit, s, names[0] );
+        if ( port == NULL ) return false;
+        if ( port->kind != PORT_BODY ) return tryInferPortPath( c, site, node, s, port, names, count );
+
+        s = &m->symbols[ s->caseBody ];                          // the housing, read like any body (D61)
+        if ( count < 2 )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, node ), "a body is never read directly; read a port of its "
+                                   "placed geometry, as in %.*s.cg.pos (§4.8, D94)", (int)s->length, s->name );
+        }
+        count--;
+        memmove( names, names + 1, count * sizeof( names[0] ) );
+    }
     if ( s != NULL && s->kind == SYM_BODY )
     {
         uint32_t    length;
@@ -1987,6 +2048,31 @@ static bool tryInfer( Checker *c, Site site, uint32_t node, const Dimension *exp
 // Properties and statements
 //////////////////////////////////////////////////////////////////////////////
 
+// An engine's `torque:` (D57, D160): a map over a dimensionless axis, the
+// throttle, and an angular speed, the crank's, in either order. The axes are
+// told apart by their dimensions, never by name.
+static bool tryCheckTorqueMap( Checker *c, Site site, uint32_t value )
+{
+    const Symbol *map   = &c->model->symbols[ Checker_mapRoot( c, Checker_info( c, site.unit, value )->symbol ) ];
+    Dimension     none  = Dimension_none();
+    Dimension     speed = ExpectedDimension_value( DIM_ANGULAR_SPEED );
+    uint32_t      axes      = 0;
+    uint32_t      throttles = 0;
+    uint32_t      speeds    = 0;
+    for ( uint32_t a = Checker_child( c, map->unit, Checker_mapBlock( c, map ) ) ; a != 0 ; a = Checker_next( c, map->unit, a ) )
+    {
+        if ( Checker_kind( c, map->unit, a ) != NODE_AXIS || !Checker_isIn( c, map->unit, a ) ) continue;
+        Dimension axis = Checker_value( c, map->unit, Checker_axisGrid( c, map->unit, a ) )->dimension;
+        axes++;
+        if      ( Dimension_equal( &axis, &none ) )  throttles++;
+        else if ( Dimension_equal( &axis, &speed ) ) speeds++;
+    }
+    if ( axes == 2 && throttles == 1 && speeds == 1 ) return true;
+    return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "an engine's torque map has two 'in' axes, one dimensionless (the "
+                           "throttle) and one an angular speed (the crank's), and '%.*s' has %u, with %u dimensionless and %u an angular speed "
+                           "(§4.5, D160)", (int)map->length, map->name, axes, throttles, speeds );
+}
+
 // Check a value against what the catalog says of its property (§4).
 static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
 {
@@ -2031,14 +2117,35 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
         Dimension_format( &v->dimension, got, sizeof( got ) );
         return Checker_failAt( c, site.unit, at, "'%s' takes dimension %s, and this has dimension %s (§3.5)", property->name, want, got );
     }
+    if ( property->type == TYPE_MAP ) return tryCheckTorqueMap( c, site, value );   // `torque` is the only such property yet
     return true;
 }
 
-// `key: value;`
+// `key: value;`, or a component's `case:` or `ratios:` block (§4.5).
 static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement )
 {
-    uint32_t key   = Checker_child( c, site.unit, statement );
-    uint32_t items = Checker_next( c, site.unit, key );
+    const NodeInfo *info  = Checker_info( c, site.unit, statement );
+    uint32_t        key   = Checker_child( c, site.unit, statement );
+    uint32_t        items = Checker_next( c, site.unit, key );
+    if ( info->property->space == VALUE_BODY )
+    {
+        Site inside = { site.unit, c->model->symbols[ info->symbol ].ownScope };
+        for ( uint32_t s = Checker_child( c, site.unit, items ) ; s != 0 ; s = Checker_next( c, site.unit, s ) )
+        {
+            if ( !tryCheckPropertyStatement( c, inside, s ) ) return false;
+        }
+        return true;
+    }
+    if ( info->property->space == VALUE_RATIOS )
+    {
+        static const PropertyInfo typesGearRatio = { "ratio", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE, NULL };
+        for ( uint32_t gear = Checker_child( c, site.unit, items ) ; gear != 0 ; gear = Checker_next( c, site.unit, gear ) )
+        {
+            uint32_t ratio = Checker_child( c, site.unit, Checker_next( c, site.unit, Checker_child( c, site.unit, gear ) ) );
+            if ( !tryCheckProperty( c, site, ratio, &typesGearRatio ) ) return false;
+        }
+        return true;
+    }
     return tryCheckProperty( c, site, Checker_child( c, site.unit, items ), Checker_info( c, site.unit, statement )->property );
 }
 
@@ -2097,11 +2204,88 @@ static bool tryCheckTimeMap( Checker *c, Site site, uint32_t source )
     return true;
 }
 
+// `gearbox.gear <- 2;` (§3.8, D59): a label of the transmission's ratios, or
+// `N`. Name resolution has marked the labels that are names.
+static bool tryCheckGear( Checker *c, Site site, uint32_t component, uint32_t source )
+{
+    const Symbol *s  = &c->model->symbols[ component ];
+    uint32_t      at = Checker_at( c, site.unit, source );
+    if ( Checker_info( c, site.unit, source )->role == ROLE_LABEL ) return true;
+    if ( Checker_kind( c, site.unit, source ) != NODE_NUMBER )
+    {
+        return Checker_failAt( c, site.unit, at, "not implemented yet: a gear that isn't one of the labels of '%.*s', written out",
+                               (int)s->length, s->name );
+    }
+    uint32_t    token = Checker_node( c, site.unit, source )->token;
+    uint32_t    length;
+    const char *label = Checker_text( c, site.unit, token, &length );
+    if ( Model_findRatio( c->model, component, site.unit, token ) != 0 ) return true;
+    return Checker_failAt( c, site.unit, at, "'%.*s' is not a gear of '%.*s', whose 'ratios' has no such label (§3.8, D59)",
+                           (int)length, label, (int)s->length, s->name );
+}
+
+// `component.port <- source;` (§3.7): a signal input takes a signal of its own
+// dimension, and a gear takes a label.
+static bool tryCheckPortDriver( Checker *c, Site site, uint32_t target, const Symbol *s, const PortInfo *port, uint32_t source )
+{
+    if ( port->kind == PORT_GEAR ) return tryCheckGear( c, site, (uint32_t)( s - c->model->symbols ), source );
+    if ( port->kind != PORT_SIGNAL )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, target ), "'%.*s.%s' is a %s port, and '<-' binds only a signal input (§3.7)",
+                               (int)s->length, s->name, port->name, port->kind == PORT_BODY ? "body" : "rotational" );
+    }
+
+    Dimension wanted = ExpectedDimension_value( port->dimension );
+    if ( !tryInfer( c, site, source, &wanted ) ) return false;
+    const ValueInfo *v = Checker_value( c, site.unit, source );
+    if ( v->type == TYPE_MAP && !tryCheckTimeMap( c, site, source ) ) return false;
+    if ( ( v->type != TYPE_SCALAR && v->type != TYPE_MAP ) || !Dimension_equal( &v->dimension, &wanted ) )
+    {
+        char type[64];
+        char want[ DIMENSION_TEXT_SIZE ];
+        char got[ DIMENSION_TEXT_SIZE ];
+        ValueInfo_formatType( v, type, sizeof( type ) );
+        Dimension_format( &wanted, want, sizeof( want ) );
+        Dimension_format( &v->dimension, got, sizeof( got ) );
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, source ), "'%.*s.%s' takes a scalar of dimension %s, and this is a %s of "
+                               "dimension %s (§3.7, §4.5)", (int)s->length, s->name, port->name, want, type, got );
+    }
+    return true;
+}
+
 static bool tryCheckDriver( Checker *c, Site site, uint32_t statement )
 {
     uint32_t target = Checker_child( c, site.unit, statement );
     uint32_t source = Checker_next( c, site.unit, target );
     uint32_t at     = Checker_at( c, site.unit, statement );
+
+    // `throttle <- …` for a signal declared `open` (D80).
+    if ( Checker_kind( c, site.unit, target ) == NODE_NAME && Checker_info( c, site.unit, target )->role == ROLE_REFERENCE )
+    {
+        const Symbol *s = &c->model->symbols[ Checker_info( c, site.unit, target )->symbol ];
+        if ( s->kind == SYM_OPEN && s->scope == site.scope )
+        {
+            return Checker_failAt( c, site.unit, at, "'%.*s' is marked 'open' and also bound in the same scope (§3.8, D80)", (int)s->length, s->name );
+        }
+        if ( s->kind == SYM_OPEN )
+        {
+            return Checker_failAt( c, site.unit, at, "not implemented yet: binding the open signal '%.*s'", (int)s->length, s->name );
+        }
+    }
+
+    // `component.port <- …`.
+    if ( Checker_kind( c, site.unit, target ) == NODE_ACCESS )
+    {
+        uint32_t        base = Checker_child( c, site.unit, target );
+        const NodeInfo *info = Checker_info( c, site.unit, base );
+        const Symbol   *s    = Checker_kind( c, site.unit, base ) == NODE_NAME && info->role == ROLE_REFERENCE
+                             ? &c->model->symbols[ info->symbol ] : NULL;
+        if ( s != NULL && s->kind == SYM_INSTANCE && s->type != NULL && s->type->portCount > 0 )
+        {
+            const PortInfo *port = Checker_port( c, site.unit, s, Checker_next( c, site.unit, base ) );
+            return port != NULL && tryCheckPortDriver( c, site, target, s, port, source );
+        }
+    }
 
     uint32_t level = 0;
     uint32_t dof   = 0;
@@ -2123,7 +2307,7 @@ static bool tryCheckDriver( Checker *c, Site site, uint32_t statement )
     }
     if ( j == NULL || j->kind != SYM_INSTANCE || j->type == NULL || j->type->endpointCount == 0 )
     {
-        return Checker_failAt( c, site.unit, at, "not implemented yet: a driver of anything but a joint DOF, 'joint.dof.level'" );
+        return Checker_failAt( c, site.unit, at, "not implemented yet: a driver of anything but a joint DOF, 'joint.dof.level', or a component's signal input" );
     }
 
     uint32_t       length;
@@ -2297,6 +2481,7 @@ static bool tryCheckStatement( Checker *c, uint32_t unit, uint32_t statement, ui
         return tryCheckElementValue( c, site, value );
 
     case NODE_DECLARATION:
+        if ( info->role == ROLE_OPEN ) return true;
         if ( info->role == ROLE_PROPERTY ) return tryCheckPropertyStatement( c, site, statement );
         return tryCheckElementValue( c, site, value );
 

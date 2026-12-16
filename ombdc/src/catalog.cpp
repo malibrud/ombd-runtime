@@ -68,6 +68,38 @@ static const PropertyInfo catalogTsdaProperties[] =      // §4.4
     { "p2",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,    NULL },
 };
 
+// §4.5. A component's properties are none of them law or placement, so none
+// can be a shared definition (D152).
+static const PropertyInfo catalogEngineProperties[] =    // D57, D160, D223
+{
+    { "torque",  VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_MAP,    DIM_TORQUE,  NULL },   // over throttle and speed, in either order
+    { "inertia", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_INERTIA, NULL },   // the rotor's, about `axis`
+    { "axis",    VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,     NULL },
+    { "case",    VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
+};
+
+static const PropertyInfo catalogTransmissionProperties[] =   // D59, D223
+{
+    { "ratios",  VALUE_RATIOS,     false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
+    { "axis",    VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,     NULL },
+    { "case",    VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
+};
+
+static const PortInfo catalogEnginePorts[] =
+{
+    { "crank",    NULL,    PORT_ROTATIONAL, DIM_NONE },
+    { "case",     "block", PORT_BODY,       DIM_NONE },
+    { "throttle", NULL,    PORT_SIGNAL,     DIM_NONE },
+};
+
+static const PortInfo catalogTransmissionPorts[] =
+{
+    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE },
+    { "output", NULL, PORT_ROTATIONAL, DIM_NONE },
+    { "case",   NULL, PORT_BODY,       DIM_NONE },
+    { "gear",   NULL, PORT_GEAR,       DIM_NONE },
+};
+
 // §4.6. A map's law is its axis lines, `in` and `out` (§2.4), which are no
 // properties, and these two labels. A per-axis `edges:` takes the same labels.
 static const PropertyInfo catalogMapProperties[] =
@@ -85,10 +117,13 @@ static_assert( CATALOG_COUNT( catalogRevoluteProperties ) <= CATALOG_MAX_PROPERT
 static_assert( CATALOG_COUNT( catalogSphericalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogUniversalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTsdaProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogEngineProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogTransmissionProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 
-#define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL
+#define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, NULL, 0
 #define CATALOG_BODY_TO_BODY    2, { ENDPOINT_BODY, ENDPOINT_BODY }
+#define CATALOG_SPIN_TO_SPIN    2, { ENDPOINT_ROTATIONAL, ENDPOINT_ROTATIONAL }
 
 extern const ElementInfo Catalog_topLevel = { "the top level", catalogTopLevelProperties, CATALOG_COUNT( catalogTopLevelProperties ), CATALOG_NOT_A_CONNECTOR };
 extern const ElementInfo Catalog_system   = { "a system",      catalogSystemProperties,   CATALOG_COUNT( catalogSystemProperties ),   CATALOG_NOT_A_CONNECTOR };
@@ -100,14 +135,22 @@ extern const ElementInfo Catalog_outputs  = { "outputs",       catalogOutputsPro
 // `spline` aliases `prismatic` (D48). No DOF of `spherical` or `universal` is
 // addressable (Appendix B). `distance` has no properties at all, only its two
 // positional points, so it has no block form (D152).
-static const ElementInfo catalogLock      = { "lock",      NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
-static const ElementInfo catalogRevolute  = { "revolute",  catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogRevoluteDofs,  1, 0, NULL };
-static const ElementInfo catalogPrismatic = { "prismatic", catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL };
-static const ElementInfo catalogSpline    = { "spline",    catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL };
-static const ElementInfo catalogSpherical = { "spherical", catalogSphericalProperties, CATALOG_COUNT( catalogSphericalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
-static const ElementInfo catalogUniversal = { "universal", catalogUniversalProperties, CATALOG_COUNT( catalogUniversalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 3, "frame" };
-static const ElementInfo catalogDistance  = { "distance",  NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 2, NULL };   // only positional points, p and q
-static const ElementInfo catalogTsda      = { "TSDA",      catalogTsdaProperties,      CATALOG_COUNT( catalogTsdaProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL };
+static const ElementInfo catalogLock      = { "lock",      NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
+static const ElementInfo catalogRevolute  = { "revolute",  catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogRevoluteDofs,  1, 0, NULL, NULL, 0 };
+static const ElementInfo catalogPrismatic = { "prismatic", catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL, NULL, 0 };
+static const ElementInfo catalogSpline    = { "spline",    catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL, NULL, 0 };
+static const ElementInfo catalogSpherical = { "spherical", catalogSphericalProperties, CATALOG_COUNT( catalogSphericalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
+static const ElementInfo catalogUniversal = { "universal", catalogUniversalProperties, CATALOG_COUNT( catalogUniversalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 3, "frame", NULL, 0 };
+static const ElementInfo catalogDistance  = { "distance",  NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 2, NULL, NULL, 0 };   // only positional points, p and q
+static const ElementInfo catalogTsda      = { "TSDA",      catalogTsdaProperties,      CATALOG_COUNT( catalogTsdaProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
+
+// §4.5. Both connectors have no properties, so they're written directly in a slot (D170).
+static const ElementInfo catalogShaft        = { "shaft",        NULL, 0, CATALOG_SPIN_TO_SPIN, NULL, 0, 0, NULL, NULL, 0 };   // D65
+static const ElementInfo catalogFixed        = { "fixed",        NULL, 0, CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };   // D50
+static const ElementInfo catalogEngine       = { "engine",       catalogEngineProperties,       CATALOG_COUNT( catalogEngineProperties ),
+                                                 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogEnginePorts, CATALOG_COUNT( catalogEnginePorts ) };
+static const ElementInfo catalogTransmission = { "transmission", catalogTransmissionProperties, CATALOG_COUNT( catalogTransmissionProperties ),
+                                                 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogTransmissionPorts, CATALOG_COUNT( catalogTransmissionPorts ) };
 
 // A map is no connector. It is defined with `=`, or written inline as a property value.
 extern const ElementInfo Catalog_map = { "map", catalogMapProperties, CATALOG_COUNT( catalogMapProperties ), CATALOG_NOT_A_CONNECTOR };
@@ -122,6 +165,10 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogUniversal,
     &catalogDistance,
     &catalogTsda,
+    &catalogShaft,
+    &catalogFixed,
+    &catalogEngine,
+    &catalogTransmission,
     &Catalog_map,
 };
 extern const uint32_t Catalog_typeCount = CATALOG_COUNT( Catalog_types );
@@ -177,6 +224,17 @@ const PropertyInfo *ElementInfo_findProperty( const ElementInfo *element, const 
     return NULL;
 }
 
+const PortInfo *ElementInfo_findPort( const ElementInfo *element, const char *name, uint32_t length )
+{
+    for ( uint32_t i = 0 ; i < element->portCount ; i++ )
+    {
+        const PortInfo *port = &element->ports[i];
+        if ( catalogIsName( port->name, name, length ) ) return port;
+        if ( port->alias != NULL && catalogIsName( port->alias, name, length ) ) return port;
+    }
+    return NULL;
+}
+
 bool PropertyInfo_hasLabel( const PropertyInfo *property, const char *name, uint32_t length )
 {
     if ( property->labels == NULL ) return false;
@@ -228,6 +286,8 @@ Dimension ExpectedDimension_value( ExpectedDimension expected )
     case DIM_INERTIA:      return Dimension_make( 2, 1,  0, 0 );
     case DIM_STIFFNESS:    return Dimension_make( 0, 1, -2, 0 );
     case DIM_DAMPING:      return Dimension_make( 0, 1, -1, 0 );
+    case DIM_TORQUE:       return Dimension_make( 2, 1, -2, 0 );
+    case DIM_ANGULAR_SPEED: return Dimension_make( 0, 0, -1, 1 );
     default:               return Dimension_none();
     }
 }

@@ -28,8 +28,9 @@ static void test_linkSummary( const Model *m, char *out, uint32_t size )
         const Symbol *c    = &m->symbols[ link->connector ];
         const Symbol *from = &m->symbols[ link->from ];
         const Symbol *to   = &m->symbols[ link->to ];
-        int n = snprintf( out + used, size - used, "%s%.*s %.*s->%.*s", i > 0 ? " ; " : "",
-                          (int)c->length, c->name, (int)from->length, from->name, (int)to->length, to->name );
+        int n = snprintf( out + used, size - used, "%s%.*s %.*s%s%s->%.*s%s%s", i > 0 ? " ; " : "", (int)c->length, c->name,
+                          (int)from->length, from->name, link->fromPort != NULL ? "." : "", link->fromPort != NULL ? link->fromPort->name : "",
+                          (int)to->length, to->name, link->toPort != NULL ? "." : "", link->toPort != NULL ? link->toPort->name : "" );
         if ( n > 0 && used + (uint32_t)n < size ) used += (uint32_t)n;
     }
 }
@@ -104,6 +105,12 @@ static AssemblyCase assemblyCases[] =
     // each link is checked on its own, so a chain may close a loop (D179)
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\n"
       "assembly { world <lock> a; a <j> b <k> a; }\n}", "lock world->a ; j a->b ; k b->a" },
+
+    // the driveline (§4.5): a housing is a body by its `case` port or an alias, and a <shaft> joins flanges, or a body on its own revolute
+    { "system s { units: m; axes: FLU;\n" TEST_TORQUE_MAP "\nengine: " TEST_ENGINE "\ng: " TEST_GEARBOX "\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\n"
+      "engine.throttle <- 1;\ng.gear <- 2;\nassembly { world <lock> engine.block <fixed> g.case; world <j> a; engine.crank <shaft> g.input; g.output <shaft> a; }\n}",
+      "lock world->engine.case ; fixed engine.case->g.case ; j world->a ; shaft engine.crank->g.input ; shaft g.output->a" },
+    { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\ng.gear <- N;\nassembly { g.input <shaft> g.output; }\n}", "shaft g.input->g.output" },   // two ports of one component differ
 };
 
 static void test_assemblyCases( void )
@@ -217,13 +224,27 @@ static AssemblyErrorCase assemblyErrorCases[] =
     { "system s {\nunits: m, s;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a; }\n"
       "j.angle.pos <- 1 rad;\n}\nsimulation {\nj.angle.torque <- 1 N-m;\n}", 9, 1, "'j.angle' has a motion driver at 6:1" },
 
+    // the driveline (§4.5): signatures, a body in the power path, and signal inputs
+    { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { g.foo <shaft> g.input; }\n}", 3, 12, "the transmission 'g' has no port 'foo' (§4.5)" },
+    { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { g.case <shaft> world; }\n}", 3, 27, "'world' is the ground, but the second endpoint of the shaft 'shaft' must be a rotational port or a body" },
+    { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { world <fixed> g.input; }\n}", 3, 26, "'g.input' is a rotational port, but the second endpoint of the fixed 'fixed' must be a body or 'world'" },
+    { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { g.gear <shaft> g.input; }\n}", 3, 12, "'g.gear' is a signal input, but" },
+    { "system s { units: m; axes: FLU;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\nassembly { world <lock> e; }\n}", 4, 25, "'e' is an engine, but the second endpoint" },
+    { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { g.input <shaft> g.input; }\n}", 3, 21, "'shaft' links 'g' to itself" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\ng: " TEST_GEARBOX "\ng.gear <- 1;\nassembly { g.output <shaft> a; }\n}", 5, 12,
+      "a <shaft> ties only the spin of 'a', so the body must be located by its own revolute, such as a bearing, and it has none (§4.5, D65)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\ng: " TEST_GEARBOX "\ng.gear <- 1;\n"
+      "assembly { g.output <shaft> a; world <j> a; a <k> g.case; }\n}", 7, 12, "not implemented yet: a <shaft> on 'a', which has 2 revolutes" },
+    { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\n}",                  2, 1,  "'g.gear' is never bound; a signal input is bound exactly once, as in 'g.gear <- s;' (§3.7, D80)" },
+    { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\ng.gear <- 1;\ng.gear <- 2;\n}", 4, 1, "'g.gear' is already bound at 3:1; a signal input is bound exactly once (§3.7)" },
+
     // every system states its axes, checked after every other error, and never takes its parent's (D219)
     { "system s { units: m;\nbodies { a " TEST_BODY " }\n}",                                    1, 8, "the system 's' states no 'axes:'; every system names its axis convention, as 'axes: FLU;' (D219)" },
     { "system s { units: m; axes: FLU;\nsystem t { units: m;\nbodies { a " TEST_BODY " }\n}\n}", 2, 8, "the system 't' states no 'axes:'" },
 
     // not implemented yet
     { "system s { units: m;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a.flange; }\n}",
-      4, 22, "not implemented yet: a port as an endpoint" },
+      4, 22, "not implemented yet: a path as an endpoint, other than a component's port" },
 };
 
 static void test_assemblyErrorCases( void )
@@ -326,5 +347,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "Pendulum" );
     test_goldenAssembly( examplesDir, goldenDir, "SliderCrank" );
     test_goldenAssembly( examplesDir, goldenDir, "SpringMass" );
+    test_goldenAssembly( examplesDir, goldenDir, "SpinUp" );
     ut_endModule();
 }

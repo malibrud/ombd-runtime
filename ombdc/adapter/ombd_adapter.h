@@ -100,7 +100,9 @@ OMBD_API int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *j
 /* Settle the starting state. Once, after set-up, before the first step. */
 OMBD_API int OMBD_NAME( ombd_start )( OmbdInstance *instance );
 
-/* inputCount values, in the description's order, held through the next step. */
+/* inputCount values, in the description's order, held through the next step.
+ * They start at 0. Set those at t = 0 before ombd_start too: the starting
+ * state's accelerations depend on them. */
 OMBD_API int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values );
 
 /* Advance by h seconds. */

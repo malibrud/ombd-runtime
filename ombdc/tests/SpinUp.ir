@@ -1,0 +1,23 @@
+system 0 spinUp axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bWheel system 0 mass 10 cg (0 0 0) inertia (0.8 0 0) (0 0.5 0) (0 0 0.5)
+body 2 engine.case system 0 mass 100 cg (1 0 0) inertia (5 0 0) (0 5 0) (0 0 5)
+body 3 gearbox.case system 0 mass 50 cg (0.5 0 0) inertia (2 0 0) (0 2 0) (0 0 2)
+joint 0 lock lock world -> engine.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 1 fixed lock engine.case -> gearbox.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 2 jBearing revolute world -> bWheel origin (0 0 0) x (0 1 0) y (0 0 1) z (1 0 0)
+rotor 0 engine.crank axis (1 0 0) inertia 0.2
+rotor 1 gearbox.output axis (1 0 0) inertia 0
+tie rotor 1 to bWheel
+gear gearbox rotor 0 -> 1 in 2 ratio 2 case gearbox.case
+map 0 engineTorque linear clamp in [0 1] in [0 628.3185307179587] out [0 -60 ; 200 0]
+engine engine rotor 0 case engine.case torque map 0 of (throttle, spin) throttle #1
+input throttle #1
+signal 1 throttle = input : scalar 1
+signal 2 engine_speed = spin of rotor 0 in engine.case : scalar T-1 A
+signal 3 wheel_speed = jBearing.angle.vel : scalar T-1 A
+output engine_speed <- #2
+output wheel_speed <- #3
+horizon 5
+output period 0.01

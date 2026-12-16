@@ -6,7 +6,7 @@
 // files must contain, each whole, and every file of the engine layer must
 // depend on Chrono alone (U22). A refused case gives a fragment of
 // tryCheckChrono's message. The goldens are the whole output for Pendulum,
-// SliderCrank and SpringMass. Compiling and running the files against
+// SliderCrank, SpringMass and SpinUp. Compiling and running the files against
 // Chrono is the job of backends/chrono/m1.bat, m2.bat and m3.bat.
 
 #include <stdio.h>
@@ -128,6 +128,44 @@ static ChronoCase chronoCases[] =
       "    std::shared_ptr<chrono::ChLinkMateGeneric> lock_2;  // lock, new -> b\n"
       "    model->new_->SetName( \"new\" );\n"
       "    model->lock_2->SetName( \"lock\" );" },
+
+    // the driveline (U23): shafts, a tie, a gearbox whose ratio Chrono takes upside down, an engine's map and load, an input
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ng: " TEST_GEARBOX "\nu: open;\nbodies { a " TEST_IR_BODY " }\n"
+      "j: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nassembly { world <lock> e.case <fixed> g.case; world <j> a; e.crank <shaft> g.input; g.output <shaft> a; }\n"
+      "e.throttle <- u;\ng.gear <- R;\nw = e.crank.speed;\n}\nsimulation { outputs { w; } }",
+      "#include \"chrono/physics/ChShaftsGearbox.h\"\n"
+      "    std::shared_ptr<chrono::ChBody> e_case;\n"
+      "    std::shared_ptr<chrono::ChShaft> e_crank;\n"
+      "    std::shared_ptr<chrono::ChShaftBodyRotation> g_output_a;  // g_output turns with a\n"
+      "    std::shared_ptr<chrono::ChShaftsGearbox> g;  // in R: e_crank -> g_output\n"
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> e;  // the engine's torque on e_crank\n"
+      "    double u = 0;\n"
+      "    s->s1 = model->u;\n"
+      "    s->s2 = model->e_crank->GetPosDt() - model->e_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );\n"
+      "// e.torque: the map q, N m, over throttle and spin (rad/s); e.throttle <- #1\n"
+      "    static const double columns[] = { 0, 100 };\n"
+      "    static const double values[]  = { 0, -1,  10, 0 };\n"
+      "    return Map_lookup( rows, 2, columns, 2, values, s.s1, spin );\n"
+      "    model->e_crank->SetInertia( 0.1 );  // kg m2\n"
+      "    model->g_output->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)\n"
+      "    system.AddShaft( model->g_output );\n"
+      "    model->g_output_a->Initialize( model->g_output, model->a, ChVector3d( 1, 0, 0 ) );\n"
+      "    // g in R: input = -3 output, relative to g.case. Chrono's ratio is output over input.\n"
+      "    model->g->Initialize( model->e_crank, model->g_output, model->g_case, axis0 );\n"
+      "    model->g->SetTransmissionRatio( 1 / ( -3.0 ) );\n"
+      "    model->e = chrono_types::make_shared<EngineLoad>( model, model->e_crank, model->e_case, ChVector3d( 1, 0, 0 ), Engine_0 );\n"
+      "    model->loads->Add( model->e );\n"
+      "const char *const inputNames[] = { \"u\" };\n"
+      "    1, inputNames,\n"
+      "    instance->model.u = values[0];" },
+
+    // the map's spin may come first (D160), and an input's name may be taken
+    { "system s { units: m, kg, s; axes: FLU;\nq = map { in w: [0, 100] rad/s; in t: [0, 1]; out T: [[0, 1 ; 2, 3]] N-m; }\ne: " TEST_ENGINE "\nloads: open;\n"
+      "e.throttle <- loads;\n}",
+      "    double loads = 0;\n"
+      "    std::shared_ptr<chrono::ChLoadContainer> loads_2;\n"
+      "    return Map_lookup( rows, 2, columns, 2, values, spin, s.s1 );\n"
+      "    model->loads_2->Add( model->e );" },
 
     // the files, by the root system's name
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\n}",
@@ -407,5 +445,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "Pendulum" );
     test_goldenChrono( examplesDir, goldenDir, "SliderCrank" );
     test_goldenChrono( examplesDir, goldenDir, "SpringMass" );
+    test_goldenChrono( examplesDir, goldenDir, "SpinUp" );
     ut_endModule();
 }

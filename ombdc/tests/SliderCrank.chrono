@@ -50,8 +50,8 @@ extern const char *const outputNames[outputCount];
 // bodies, joints and force elements. Its drivers read `model` as the system runs.
 void build( chrono::ChSystem &system, Model *model );
 
-// The reference solver settings (U14): HHT without numerical damping, and a
-// direct sparse solver. Optional, and numerics only (D35, D102).
+// The reference solver settings (U14, U23): HHT with light numerical damping,
+// and a direct sparse solver. Optional, and numerics only (D35, D102).
 void configureSolver( chrono::ChSystem &system );
 
 // The starting state's accelerations. Call it once, after build() and any
@@ -192,7 +192,7 @@ void configureSolver( ChSystem &system )
     system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
     system.SetTimestepperType( ChTimestepper::Type::HHT );
     auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
-    hht->SetAlpha( 0 );                  // no numerical damping
+    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
     hht->SetMaxIters( 20 );
     hht->SetAbsTolerances( 1e-10 );
     hht->SetStepControl( false );

@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U22) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U23) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -60,7 +60,7 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   `.ombd`. The tests check this in every emitted file. Anything the model needs at run time is
   emitted into it.
 - **Drivers use only `ombd_adapter.h`.** `drivers\batch\ombd_run.cpp` is the batch driver (CSV,
-  `--set`, `--joints`, `--drift`). `drivers\batch\build_driver.bat` builds `build\ombd_run.exe`.
+  `--set`, `--input`, `--joints`, `--drift`). `drivers\batch\build_driver.bat` builds `build\ombd_run.exe`.
   Hand-written; `ombdc`'s style rules don't bind it, and it needs no engine's headers.
 - **`build_model.bat <dir>\<model>`** compiles the two generated `.cpp` files into
   `<model>.dll` for `ombd_run.exe <model>.dll`. `build_model.bat <dir>\<model> static` links them
@@ -77,6 +77,11 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   starting accelerations: the engine layer's `start()` now computes them unless a `.pos <-` or
   `.vel <-` driver is present. It also runs the static build and requires the same CSV byte for
   byte.
+- **M4 (U23).** `backends\chrono\m4.bat` runs the first driveline at full throttle, then closed, through
+  `--input`. It checks SpinUp against its closed form, and `m4_free.ombd`, a test-only model beside the
+  script whose housings turn freely, against its own and for zero total angular momentum.
+- **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a
+  plain revolute then goes unstable. Even so there's a speed limit, which is Open in `Unreal.md`.
 
 ### `chrono_rt_bench`
 

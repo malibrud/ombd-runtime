@@ -9,6 +9,8 @@
 //                              else every step)
 //     --set joint.dof=value    set a revolute or prismatic DOF before the run (rad or m);
 //                              a harness hook for checks, until initial conditions are spelled (D32)
+//     --input name=value[@T]   set one of the model's inputs (D80), from time T on (default 0), to the
+//                              nearest step; give it again for later changes. An input starts at 0
 //     --joints                 also write every revolute and prismatic DOF, as `joint.dof`
 //     --drift                  also write the worst joint drift, as `drift.pos` (m) and
 //                              `drift.rot` (rad)
@@ -48,7 +50,7 @@ static void Run_usage( void )
 #else
     fprintf( stderr, "usage: ombd_run model.dll" );
 #endif
-    fprintf( stderr, " [--horizon T] [--step h] [--period p] [--set joint.dof=value]... [--joints] [--drift] [--out file.csv]\n" );
+    fprintf( stderr, " [--horizon T] [--step h] [--period p] [--set joint.dof=value]... [--input name=value[@T]]... [--joints] [--drift] [--out file.csv]\n" );
 }
 
 static bool Run_number( const char *text, double *value )
@@ -161,6 +163,58 @@ static void Run_writeRow( FILE *out, const OmbdApi *api, const OmbdDescription *
     fprintf( out, "\n" );
 }
 
+// One --input: the value that input `index` takes from `time` on.
+struct RunInput
+{
+    int    index;
+    double value;
+    double time;
+};
+
+// Read `name=value[@T]`. False if it isn't of that form; *index is -1 for a name the model doesn't have.
+static bool Run_readInput( const OmbdDescription *d, const char *text, RunInput *input )
+{
+    char        number[64];
+    const char *equal = strchr( text, '=' );
+    if ( equal == NULL ) return false;
+    const char *at     = strchr( equal, '@' );
+    size_t      length = at != NULL ? (size_t)( at - equal - 1 ) : strlen( equal + 1 );
+    if ( length >= sizeof( number ) ) return false;
+    memcpy( number, equal + 1, length );
+    number[ length ] = '\0';
+    input->time = 0;
+    if ( !Run_number( number, &input->value ) ) return false;
+    if ( at != NULL && ( !Run_number( at + 1, &input->time ) || !( input->time >= 0 ) ) ) return false;
+
+    input->index = -1;
+    for ( int i = 0 ; i < d->inputCount ; i++ )
+    {
+        if ( strlen( d->inputNames[i] ) == (size_t)( equal - text ) && strncmp( d->inputNames[i], text, (size_t)( equal - text ) ) == 0 ) input->index = i;
+    }
+    return true;
+}
+
+// Set the inputs for the step that starts after n steps: each takes its
+// latest --input, or the later one given if two have the same time.
+static bool Run_setInputs( const OmbdApi *api, const OmbdDescription *d, OmbdInstance *instance, const RunInput *inputs, int count,
+                           double step, long long n, double *values )
+{
+    if ( d->inputCount == 0 ) return true;
+    for ( int i = 0 ; i < d->inputCount ; i++ )
+    {
+        long long latest = -1;
+        values[i] = 0;
+        for ( int k = 0 ; k < count ; k++ )
+        {
+            long long from = llround( inputs[k].time / step );
+            if ( inputs[k].index != i || from > n || from < latest ) continue;
+            latest    = from;
+            values[i] = inputs[k].value;
+        }
+    }
+    return api->setInputs( instance, values ) == OMBD_OK;
+}
+
 int main( int argc, char *argv[] )
 {
     OmbdApi api;
@@ -196,6 +250,8 @@ int main( int argc, char *argv[] )
     bool        joints  = false;
     bool        drift   = false;
     const char *outPath = NULL;
+    RunInput    inputs[256];
+    int         inputCount = 0;
 
     for ( int i = first ; i < argc ; i++ )
     {
@@ -217,6 +273,18 @@ int main( int argc, char *argv[] )
         else if ( strcmp( arg, "--step" ) == 0 )    ok = Run_number( value, &step ) && step > 0;
         else if ( strcmp( arg, "--period" ) == 0 )  ok = Run_number( value, &period ) && period >= 0;
         else if ( strcmp( arg, "--out" ) == 0 )     outPath = value;
+        else if ( strcmp( arg, "--input" ) == 0 )
+        {
+            ok = inputCount < 256 && Run_readInput( d, value, &inputs[ inputCount ] );
+            if ( ok && inputs[ inputCount ].index < 0 )
+            {
+                fprintf( stderr, "%s: no input '%.*s'; its inputs are:", d->model, (int)( strchr( value, '=' ) - value ), value );
+                for ( int k = 0 ; k < d->inputCount ; k++ ) fprintf( stderr, " %s", d->inputNames[k] );
+                fprintf( stderr, "%s\n", d->inputCount == 0 ? " none" : "" );
+                return 2;
+            }
+            inputCount++;
+        }
         else if ( strcmp( arg, "--set" ) == 0 )
         {
             // joint.dof=value: the DOF name is checked only for its form, as
@@ -267,9 +335,15 @@ int main( int argc, char *argv[] )
         return 1;
     }
 
-    // The model starts as authored and at rest (D32); the adapter settles
-    // the starting state.
-    if ( api.start( instance ) != OMBD_OK )
+    // The model starts as authored and at rest (D32), with its inputs as they
+    // are at t = 0; the adapter settles the starting state.
+    double *inputValues = (double *)calloc( (size_t)d->inputCount + 1, sizeof( double ) );
+    if ( inputValues == NULL )
+    {
+        fprintf( stderr, "%s: out of memory\n", d->model );
+        return 1;
+    }
+    if ( !Run_setInputs( &api, d, instance, inputs, inputCount, step, 0, inputValues ) || api.start( instance ) != OMBD_OK )
     {
         fprintf( stderr, "%s: the engine failed to start\n", d->model );
         return 1;
@@ -300,7 +374,7 @@ int main( int argc, char *argv[] )
     Run_writeRow( out, &api, d, instance, joints, drift, values );
     for ( long long n = 1 ; n <= steps ; n++ )
     {
-        if ( api.step( instance, step ) != OMBD_OK )
+        if ( !Run_setInputs( &api, d, instance, inputs, inputCount, step, n - 1, inputValues ) || api.step( instance, step ) != OMBD_OK )
         {
             fprintf( stderr, "%s: the engine failed at t = %.17g s\n", d->model, api.time( instance ) );
             status = 1;
@@ -311,6 +385,7 @@ int main( int argc, char *argv[] )
 
     if ( out != stdout ) fclose( out );
     free( values );
+    free( inputValues );
     api.free( instance );
     return status;
 }
