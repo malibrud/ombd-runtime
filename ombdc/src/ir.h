@@ -93,6 +93,7 @@ struct IrJoint
 enum IrForceKind
 {
     IR_FORCE_TSDA,
+    IR_FORCE_BUSHING,
 
     IR_FORCE_KIND_COUNT          // the number of kinds; not a kind
 };
@@ -102,6 +103,13 @@ enum IrForceKind
 //   TSDA   a force along the line from p1 to p2, as the two bodies carry
 //          them: -rate (length - free) - damping (d length / dt), positive
 //          pushing the points apart. An absent `rate` or `damping` is 0 (D158).
+//   bushing  a force and a torque between a copy of `frame` fixed to each body.
+//          In the axes of body1's copy, with u and θ body2's displacement and
+//          rotation vector, and v and ω its velocities as body1 sees them, body2
+//          gets the force -(spring u + damper v) and the torque
+//          -(spring θ + damper ω), axis by axis, the linear three entries first.
+//          body1 gets the opposite, at the same point: the origin of body2's
+//          copy (D224). An absent `stiffness` or `damping` is 0 (D165).
 struct IrForce
 {
     const char  *name;
@@ -115,6 +123,9 @@ struct IrForce
     double       rate;           // N/m
     double       damping;        // N·s/m
     double       free;           // m; 0 when there is no `rate`
+    IrFrame      frame;          // bushing: root frame, at assembly, where it's unloaded; the rest are 0
+    double       spring[6];      // N/m three times, then N·m/rad
+    double       damper[6];      // N·s/m three times, then N·m·s/rad
 };
 
 // A part of the driveline that spins as one: every component flange and body

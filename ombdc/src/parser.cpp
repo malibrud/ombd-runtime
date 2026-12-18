@@ -720,8 +720,8 @@ static bool tryParseGrid( Parser *p, uint32_t *node )
     return tryParseUnitAfter( p, grid, node );
 }
 
-// half = three entries, then the half's unit: a unit run, or `1` for a
-// dimensionless half (D148, D194). The `1` is a UNIT node over the NUMBER.
+// half = three entries [ unit_run ]. Whatever follows the third entry is the
+// half's unit, and a half with none is dimensionless (D148, D217).
 static bool tryParseHalf( Parser *p, uint32_t *node )
 {
     uint32_t start   = Parser_index( p );
@@ -733,26 +733,17 @@ static bool tryParseHalf( Parser *p, uint32_t *node )
                                                       "then its unit (D64, D148)" );
     }
 
-    uint32_t     unit = 0;
-    const Token *t    = Parser_peek( p );
-    if ( t->kind == TOK_NUMBER )
+    const Token *t = Parser_peek( p );
+    if ( t->kind == TOK_IDENT )
     {
-        if ( !Parser_isText( p, t, "1" ) )
-        {
-            return Parser_failAt( p, t, "a half's unit is a unit name, or '1' for a dimensionless half (D194)" );
-        }
-        uint32_t i = Parser_advance( p );
-        unit = Parser_newNode( p, NODE_UNIT, i, i );
+        uint32_t unit = 0;
+        if ( !tryParseUnit( p, &unit ) ) return false;
+        Chain_append( p, &entries, unit );
     }
-    else if ( t->kind != TOK_IDENT )
+    else if ( t->kind == TOK_NUMBER )
     {
-        return Parser_failExpected( p, "the half's unit, or '1' for a dimensionless half (D148, D194)" );
+        return Parser_failAt( p, t, "only the half's unit may follow its third entry; a dimensionless half has none (D148, D217)" );
     }
-    else if ( !tryParseUnit( p, &unit ) )
-    {
-        return false;
-    }
-    Chain_append( p, &entries, unit );
     *node = Parser_makeParent( p, NODE_HALF, start, start, &entries );
     return true;
 }

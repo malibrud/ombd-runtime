@@ -1,0 +1,27 @@
+system 0 engineMount axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 engine.case system 0 mass 130 cg (0 0 0) inertia (6 0 0) (0 9 0) (0 0 9)
+force 0 mount bushing world -> engine.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1) stiffness (200000 200000 208000) ; (3750 4000 4000) damping (1000 1000 1040) ; (30 40 40)
+rotor 0 engine.crank axis (1 0 0) inertia 2
+map 0 flatTorque linear clamp in [0 1] in [0 628.3185307179587] out [0 0 ; 200 200]
+engine engine rotor 0 case engine.case torque map 0 of (throttle, spin) throttle #1
+input throttle #1
+signal 1 throttle = input : scalar 1
+signal 2 = engine.case (0 0 0).pos in engineMount : point L
+signal 3 height = #2.z : scalar L
+signal 4 = engine.case (0 1 0).pos in engineMount : point L
+signal 5 = #4.z : scalar L
+signal 6 = #5 - #3 : scalar L
+signal 7 = engine.case (0 1 0).pos in engineMount : point L
+signal 8 = #7.y : scalar L
+signal 9 = engine.case (0 0 0).pos in engineMount : point L
+signal 10 = #9.y : scalar L
+signal 11 = #8 - #10 : scalar L
+signal 12 roll = atan2(#6, #11) : scalar A
+signal 13 speed = spin of rotor 0 in engine.case : scalar T-1 A
+output height <- #3
+output roll <- #12
+output speed <- #13
+horizon 2
+output period 0.001

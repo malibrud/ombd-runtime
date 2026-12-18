@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U23) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U24) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -80,6 +80,10 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
 - **M4 (U23).** `backends\chrono\m4.bat` runs the first driveline at full throttle, then closed, through
   `--input`. It checks SpinUp against its closed form, and `m4_free.ombd`, a test-only model beside the
   script whose housings turn freely, against its own and for zero total angular momentum.
+- **M5 (U24).** `backends\chrono\m5.bat` runs EngineMount, the first bushing, against its closed form,
+  and `m5_free.ombd`, a test-only free-floating pair, against D224's law integrated separately in
+  `m5_check.cpp` and for zero total momentum. The bushing is a generated `BushingLoad`. Don't replace
+  it with Chrono's own: that one puts a moment on the model that nothing reacts.
 - **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a
   plain revolute then goes unstable. Even so there's a speed limit, which is Open in `Unreal.md`.
 

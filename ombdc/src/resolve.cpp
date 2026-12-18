@@ -1286,8 +1286,26 @@ static bool tryDeclareCase( Loader *l, uint32_t s )
     m->symbols[ s ].caseBody    = body;
     Loader_info( l, unit, found )->symbol = body;
 
-    SeenProperties seen = {};
-    return tryBindBlock( l, unit, Loader_next( l, unit, key ), &Catalog_body, BIND_ANY, &seen, NULL );
+    // It is a body like any other, so it may hold `points` and `frames` too.
+    // What it declares comes after every name that pass 3 began with: its
+    // values are classified here, and its instances when tryClassify gets there.
+    uint32_t       before = m->symbolCount;
+    SeenProperties seen   = {};
+    if ( !tryDeclareBlock( l, unit, Loader_next( l, unit, key ), own, CONTEXT_BODY, &seen ) ) return false;
+
+    uint8_t *state = (uint8_t *)realloc( l->classifyState, m->symbolCount );
+    if ( state == NULL )
+    {
+        fprintf( stderr, "ombdc: out of memory\n" );
+        exit( 1 );
+    }
+    memset( state + before - 1, 0, m->symbolCount - before + 1 );  // the body's own symbol, too
+    l->classifyState = state;
+    for ( uint32_t v = before ; v < m->symbolCount ; v++ )
+    {
+        if ( m->symbols[ v ].kind == SYM_VALUE && !tryClassifyEquals( l, v ) ) return false;
+    }
+    return true;
 }
 
 // `key: head, …;` where `key` is no property: its head must be a built-in

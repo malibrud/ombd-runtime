@@ -3,8 +3,8 @@
 // The grammar is vocabulary-free, so the words `revolute` and `mass` first
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
-// §4.3, TSDA, maps, and the driveline's `engine`, `transmission`, `shaft` and
-// `fixed` (§4.5). Only §4.1's built-in names are complete, because the no-shadowing rule needs all of them.
+// §4.3, TSDA and bushing, maps, and the driveline's `engine`, `transmission`,
+// `shaft` and `fixed` (§4.5). Only §4.1's built-in names are complete, because the no-shadowing rule needs all of them.
 
 #pragma once
 #include <stdint.h>
@@ -184,6 +184,11 @@ const BuiltinValue *Catalog_findBuiltinValue( const char *name, uint32_t length 
 
 // The dimension an entry stands for. DIM_ANY stands for none, so test for it first.
 Dimension ExpectedDimension_value( ExpectedDimension expected );
+
+// A spatial vector's entry gives its linear half's dimension (§4.4, D64). The
+// rotational half of a stiffness or damping has that times length²/angle:
+// force/length beside torque/angle.
+Dimension ExpectedDimension_rotational( ExpectedDimension expected );
 
 // "scalar", "point", ...
 const char *ValueType_name( ValueType type );

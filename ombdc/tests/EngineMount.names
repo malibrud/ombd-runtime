@@ -1,0 +1,65 @@
+root engineMount
+scope TOP: engineMount
+scope SYSTEM engineMount: mount_at flatTorque engine softMount mount throttle height roll speed engine.case
+scope SIMULATION:
+scope BODY engine.case: arm
+unit 1
+26:1 PROPERTY gravity
+28:1 SYSTEM engineMount
+30:3 PROPERTY units
+31:3 PROPERTY axes
+34:3 SECTION points
+35:5 VALUE mount_at
+39:3 SECTION maps
+40:5 DEFINITION flatTorque : map
+40:18 TYPE map -> BUILTIN_TYPE
+47:3 SECTION components
+48:5 INSTANCE engine : engine
+48:13 TYPE engine -> BUILTIN_TYPE
+49:7 PROPERTY torque
+49:16 REFERENCE flatTorque -> DEFINITION 40:5
+50:7 PROPERTY inertia
+51:7 PROPERTY axis
+52:7 PROPERTY case
+53:9 PROPERTY mass
+53:24 PROPERTY cg
+53:28 REFERENCE mount_at -> VALUE 35:5
+53:39 PROPERTY inertia
+53:48 FUNCTION diag -> BUILTIN_FUNCTION
+54:9 SECTION points
+54:18 VALUE arm
+61:3 SECTION forces
+62:5 DEFINITION softMount : bushing
+62:17 TYPE bushing -> BUILTIN_TYPE
+63:7 PROPERTY stiffness
+64:7 PROPERTY damping
+68:3 SECTION joints
+69:5 INSTANCE mount : bushing
+69:12 TYPE softMount -> DEFINITION 62:5
+69:23 PROPERTY frame
+69:33 REFERENCE mount_at -> VALUE 35:5
+72:3 SECTION assembly
+73:5 REFERENCE world -> BUILTIN_VALUE
+73:12 CONNECTOR mount -> INSTANCE 69:5
+73:19 REFERENCE engine -> INSTANCE 48:5
+76:3 SECTION signals
+77:5 OPEN throttle
+78:5 VALUE height
+78:14 REFERENCE engine -> INSTANCE 48:5
+79:5 VALUE roll
+79:14 FUNCTION atan2 -> BUILTIN_FUNCTION
+79:20 REFERENCE engine -> INSTANCE 48:5
+79:44 REFERENCE height -> VALUE 78:5
+79:52 REFERENCE engine -> INSTANCE 48:5
+79:76 REFERENCE engine -> INSTANCE 48:5
+80:5 VALUE speed
+80:14 REFERENCE engine -> INSTANCE 48:5
+83:3 SECTION drivers
+84:5 REFERENCE engine -> INSTANCE 48:5
+84:24 REFERENCE throttle -> OPEN 77:5
+89:3 PROPERTY horizon
+90:3 SECTION outputs
+90:13 PROPERTY update
+90:27 REFERENCE height -> VALUE 78:5
+90:35 REFERENCE roll -> VALUE 79:5
+90:41 REFERENCE speed -> VALUE 80:5

@@ -69,6 +69,10 @@ static AssemblyCase assemblyCases[] =
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\nc: " TEST_SPRING ";\n"
       "assembly { world <j> a; a <k> b; b <c> world; }\n}", "j world->a ; k a->b ; c b->world" },
 
+    // a bushing joins two bodies (D62)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nm: bushing, frame: <[ (0, 0, 0) m, <1> ]>, stiffness: [| 1 1 1 N/m ; 1 1 1 N-m/rad |];\n"
+      "assembly { a <m> b; }\n}", "m a->b" },
+
     // an instance of a shared definition is a connector too (D152)
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\ncoil = TSDA, rate: 1 N/m, free: 1 m;\n"
       "c: coil, p1: (0, 0, 0) m, p2: (0, 0, 0) m;\nassembly { world <c> a; }\n}", "c world->a" },
@@ -348,5 +352,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "SliderCrank" );
     test_goldenAssembly( examplesDir, goldenDir, "SpringMass" );
     test_goldenAssembly( examplesDir, goldenDir, "SpinUp" );
+    test_goldenAssembly( examplesDir, goldenDir, "EngineMount" );
     ut_endModule();
 }

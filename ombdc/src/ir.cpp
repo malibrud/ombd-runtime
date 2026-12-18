@@ -789,6 +789,40 @@ static bool Lowerer_frame( const Lowerer *l, uint32_t unit, uint32_t node, IrFra
     }
 }
 
+// A static spatial vector in SI, its linear half first: `[| … ; … |]`, or a
+// name for one (D64).
+static bool Lowerer_spatial( const Lowerer *l, uint32_t unit, uint32_t node, double out[6] )
+{
+    switch ( Lowerer_kind( l, unit, node ) )
+    {
+    case NODE_NAME:
+    {
+        const Symbol *s = Lowerer_valueSymbol( l, unit, node );
+        if ( s == NULL ) return false;
+        return Lowerer_spatial( l, s->unit, Lowerer_valueNode( l, s ), out );
+    }
+
+    case NODE_SPATIAL:
+    {
+        uint32_t i = 0;
+        for ( uint32_t half = Lowerer_child( l, unit, node ) ; half != 0 ; half = Lowerer_next( l, unit, half ) )
+        {
+            double   factor = Lowerer_factorOf( l, unit, half );
+            uint32_t e      = Lowerer_child( l, unit, half );
+            for ( uint32_t k = 0 ; k < 3 ; k++, e = Lowerer_next( l, unit, e ) )   // then the half's unit
+            {
+                if ( !Lowerer_scalar( l, unit, e, &out[i] ) ) return false;
+                out[ i++ ] *= factor;
+            }
+        }
+        return true;
+    }
+
+    default:
+        return false;
+    }
+}
+
 // The usual error for a value the IR can't compute.
 static bool Lowerer_failStatic( Lowerer *l, uint32_t unit, uint32_t node, const char *what )
 {
@@ -1162,6 +1196,49 @@ static bool tryLowerTsda( Lowerer *l, const Link *link, const Symbol *c, IrForce
     return true;
 }
 
+// A law's spatial vector in SI, or zeros when nothing gives it. *given says which.
+static bool Lowerer_lawSpatial( Lowerer *l, const Symbol *s, const char *name, double value[6], bool *given )
+{
+    uint32_t unit = 0;
+    uint32_t node = Lowerer_lawProperty( l, s, name, &unit );
+    *given = node != 0;
+    if ( node == 0 ) return true;                                // the IR's arrays start at zero
+    if ( !Lowerer_spatial( l, unit, node, value ) ) return Lowerer_failStatic( l, unit, node, name );
+    return true;
+}
+
+static bool tryLowerBushing( Lowerer *l, const Link *link, const Symbol *c, IrForce *out )
+{
+    out->name   = c->name;
+    out->length = c->length;
+    out->system = 0;
+    out->kind   = IR_FORCE_BUSHING;
+    out->body1  = Lowerer_endpoint( l, link->from );             // the frame's axes stay with it (D224)
+    out->body2  = Lowerer_endpoint( l, link->to );
+
+    if ( c->kind != SYM_INSTANCE )
+    {
+        return Lowerer_failAt( l, link->unit, Lowerer_at( l, link->unit, link->node ), "a bushing in the assembly is a positioned instance, "
+                               "with 'frame:' (D45, D62)" );
+    }
+
+    uint32_t frame = Lowerer_elementProperty( l, c->unit, c->node, "frame" );
+    if ( !Lowerer_frame( l, c->unit, frame, &out->frame ) ) return Lowerer_failStatic( l, c->unit, frame, "frame" );
+
+    bool hasStiffness = false;
+    bool hasDamping   = false;
+    if ( !Lowerer_lawSpatial( l, c, "stiffness", out->spring, &hasStiffness ) ) return false;
+    if ( !Lowerer_lawSpatial( l, c, "damping", out->damper, &hasDamping ) )     return false;
+
+    // D165, checked here until the types stage follows definitions' laws.
+    if ( !hasStiffness && !hasDamping )
+    {
+        return Lowerer_failAt( l, c->unit, c->token, "the bushing '%.*s' gives neither 'stiffness' nor 'damping'; it needs at least one (D165)",
+                               (int)c->length, c->name );
+    }
+    return true;
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // Links
 //////////////////////////////////////////////////////////////////////////////
@@ -1183,6 +1260,12 @@ static bool tryLowerLinks( Lowerer *l )
         if ( c->type != NULL && strcmp( c->type->name, "TSDA" ) == 0 )
         {
             if ( !tryLowerTsda( l, link, c, &ir->forces[ ir->forceCount ] ) ) return false;
+            ir->forceCount++;
+            continue;
+        }
+        if ( c->type != NULL && strcmp( c->type->name, "bushing" ) == 0 )
+        {
+            if ( !tryLowerBushing( l, link, c, &ir->forces[ ir->forceCount ] ) ) return false;
             ir->forceCount++;
             continue;
         }
@@ -2228,8 +2311,9 @@ const char *IrForceKind_name( IrForceKind kind )
 {
     switch ( kind )
     {
-    case IR_FORCE_TSDA: return "TSDA";
-    default:            return "?";
+    case IR_FORCE_TSDA:    return "TSDA";
+    case IR_FORCE_BUSHING: return "bushing";
+    default:               return "?";
     }
 }
 
@@ -2305,6 +2389,13 @@ static void Ir_appendFrame( char *buffer, uint32_t size, uint32_t *used, const I
     Ir_appendTriple( buffer, size, used, f->axis[1] );
     Ir_append( buffer, size, used, " z " );
     Ir_appendTriple( buffer, size, used, f->axis[2] );
+}
+
+static void Ir_appendSpatial( char *buffer, uint32_t size, uint32_t *used, const double v[6] )
+{
+    Ir_appendTriple( buffer, size, used, v );
+    Ir_append( buffer, size, used, " ; " );
+    Ir_appendTriple( buffer, size, used, v + 3 );
 }
 
 static const char *IrLevel_name( IrLevel level, bool rotational )
@@ -2524,8 +2615,19 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
         const IrForce *f     = &ir->forces[i];
         const IrBody  *body1 = &ir->bodies[ f->body1 ];
         const IrBody  *body2 = &ir->bodies[ f->body2 ];
-        Ir_append( buffer, size, &used, "force %u %.*s %s %.*s -> %.*s p1 ", i, (int)f->length, f->name, IrForceKind_name( f->kind ),
+        Ir_append( buffer, size, &used, "force %u %.*s %s %.*s -> %.*s ", i, (int)f->length, f->name, IrForceKind_name( f->kind ),
                    (int)body1->length, body1->name, (int)body2->length, body2->name );
+        if ( f->kind == IR_FORCE_BUSHING )
+        {
+            Ir_appendFrame( buffer, size, &used, &f->frame );
+            Ir_append( buffer, size, &used, " stiffness " );
+            Ir_appendSpatial( buffer, size, &used, f->spring );
+            Ir_append( buffer, size, &used, " damping " );
+            Ir_appendSpatial( buffer, size, &used, f->damper );
+            Ir_append( buffer, size, &used, "\n" );
+            continue;
+        }
+        Ir_append( buffer, size, &used, "p1 " );
         Ir_appendTriple( buffer, size, &used, f->p1 );
         Ir_append( buffer, size, &used, " p2 " );
         Ir_appendTriple( buffer, size, &used, f->p2 );

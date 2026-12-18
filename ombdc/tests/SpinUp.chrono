@@ -47,6 +47,8 @@ struct Model
     std::shared_ptr<chrono::ChShaftBodyRotation> gearbox_output_bWheel;  // gearbox_output turns with bWheel
     std::shared_ptr<chrono::ChShaftsGearbox> gearbox;  // in 2: engine_crank -> gearbox_output
     std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
+
+    // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
 
     // Inputs, which the host writes before start() and before each step (D80, U22):

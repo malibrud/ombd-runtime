@@ -277,9 +277,10 @@ static TreeCase expressionCases[] =
       "(SPATIAL (HALF ka kb kc N/m) (HALF ra rb rc N-m/rad))" },
     { "[| 300000, 300000, 450000 N/m ; 4000 4000 3000 N-m/rad |]",
       "(SPATIAL (HALF 300000 300000 450000 N/m) (HALF 4000 4000 3000 N-m/rad))" },
-    // a dimensionless half writes the unit 1 (D194)
-    { "[| a b c 1 ; d e f N-m/rad |]",    "(SPATIAL (HALF a b c 1) (HALF d e f N-m/rad))" },
-    { "[| 1 2 3 1 ; 4 5 6 1 |]",          "(SPATIAL (HALF 1 2 3 1) (HALF 4 5 6 1))" },
+    // a half with no unit is dimensionless (D217)
+    { "[| a b c ; d e f N-m/rad |]",      "(SPATIAL (HALF a b c) (HALF d e f N-m/rad))" },
+    { "[| 1 2 3 N ; 4 5 6 |]",            "(SPATIAL (HALF 1 2 3 N) (HALF 4 5 6))" },
+    { "[| 1, 2, 3 ; a, b, c |]",          "(SPATIAL (HALF 1 2 3) (HALF a b c))" },
 
     // quaternions (D38, D128, D131)
     { "<1>",                              "(QUATERNION 1)" },
@@ -597,10 +598,8 @@ static ParseErrorCase parseErrorCases[] =
     { "system t {\nx = <a, b>;\n}",                     2, 9,  "a quaternion has one scalar part" },
     { "system t {\nx = <>;\n}",                         2, 6,  "expected the quaternion's scalar part" },
     { "system t {\nx = [| a b ; c d e N |];\n}",        2, 8,  "exactly three entries" },
-    { "system t {\nx = [| a b c ; d e f N |];\n}",      2, 14, "the half's unit" },
-    { "system t {\nx = [| a b c 2 ; d e f N |];\n}",    2, 14, "or '1' for a dimensionless half (D194)" },
-    { "system t {\nx = [| a b c 1.0 ; d e f N |];\n}",  2, 14, "or '1' for a dimensionless half" },
-    { "system t {\nx = [| a b c 1 m ; d e f N |];\n}",  2, 16, "expected ';' between the halves" },
+    { "system t {\nx = [| a b c 1 ; d e f N |];\n}",    2, 14, "a dimensionless half has none (D148, D217)" },
+    { "system t {\nx = [| a b c, d ; d e f N |];\n}",   2, 13, "expected ';' between the halves" },
     { "system t {\nx = <[ p ]>;\n}",                    2, 5,  "a frame is <[ point, orientation ]>" },
     { "system t {\nx = <[ p, q ]> m;\n}",               2, 16, "a frame takes no unit" },
     { "system t {\nx = <[ p, Y': q ]>;\n}",             2, 11, "a frame entry takes no label" },
@@ -784,5 +783,6 @@ void parser_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAst( examplesDir, goldenDir, "SliderCrank" );
     test_goldenAst( examplesDir, goldenDir, "SpringMass" );
     test_goldenAst( examplesDir, goldenDir, "SpinUp" );
+    test_goldenAst( examplesDir, goldenDir, "EngineMount" );
     ut_endModule();
 }

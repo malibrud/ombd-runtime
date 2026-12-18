@@ -14,7 +14,8 @@
 struct ValueInfo
 {
     ValueType type;              // TYPE_NONE: the node is not a value
-    Dimension dimension;
+    Dimension dimension;         // a spatial vector's linear half's
+    Dimension rotational;        // a spatial vector's rotational half's (D64); else none
     double    factor;            // takes this literal's numbers to SI; 0 if it carries no unit of its own
     uint32_t  rows;              // a list's entries, or a grid's rows
     uint32_t  columns;           // a grid's columns

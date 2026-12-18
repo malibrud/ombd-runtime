@@ -1,0 +1,76 @@
+// m5_free.ombd -- a test of a bushing's whole law (D224, Unreal.md U24), not an example.
+//
+// Two bodies float free, joined only by an off-center bushing: a subframe on
+// the left, and an engine on the right whose torque turns the two against each
+// other. The mount is far too soft for a real one, so it moves by centimeters
+// and the pair turns, and what Examples/EngineMount.ombd can't see shows here:
+//   - the axes of the stiffness turn with the left body;
+//   - both forces act at one point, so the momentum of the model stays zero;
+//   - the mount's frame is turned from the root's, and each axis differs.
+//
+// All of it moves in the x-y plane. m5_check.cpp integrates the same law there.
+
+gravity: [0, 0, 0] m/s2;
+
+system m5_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    sub_cg    = (0, 0, 0);
+    engine_cg = (0.5, 0.2, 0);
+    mount_at  = (0.3, -0.1, 0);
+  }
+
+  bodies {
+    bSub { mass: 60 kg;  cg: sub_cg;  inertia: diag(4, 5, 6) kg-m2;  points { arm = (1, 0, 0); } }
+  }
+
+  maps {
+    flatTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ 0, 0 ; 100, 100 ]] N-m;
+    }
+  }
+
+  components {
+    engine: engine {
+      torque:  flatTorque;
+      inertia: 2.0 kg-m2;
+      axis:    [0, 0, 1];
+      case:    { mass: 130 kg;  cg: engine_cg;  inertia: diag(6, 9, 9) kg-m2;  points { arm = (1.5, 0.2, 0); } }
+    }
+  }
+
+  // Written inline this time, and the values named (D45, D64).
+  k = [| 2000, 8000, 4000 N/m ; 300, 300, 400 N-m/rad |];
+  joints {
+    mount: bushing {
+      frame:     <[ mount_at, <| 30 deg, [0, 0, 1] |> ]>;
+      stiffness: k;
+      damping:   [| 60, 200, 100 N-s/m ; 5, 5, 8 N-m-s/rad |];
+    }
+  }
+
+  assembly {
+    bSub <mount> engine.case;
+  }
+
+  signals { throttle: open; }
+
+  drivers {
+    engine.throttle <- throttle;
+  }
+}
+
+simulation {
+  horizon: 2 s;
+  outputs {
+    update: 10 ms;
+    bSub.cg.pos;         bSub.cg.vel;         bSub.arm.pos;         bSub.arm.vel;
+    engine.case.cg.pos;  engine.case.cg.vel;  engine.case.arm.pos;  engine.case.arm.vel;
+    engine.crank.speed;
+  }
+}

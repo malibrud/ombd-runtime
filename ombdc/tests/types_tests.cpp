@@ -373,6 +373,17 @@ static TypeCase typeCases[] =
       "p=point L factor 1" },
     { "system s {\nunits: m;\nc = TSDA { rate: 10 N/m; free: 300 mm; }\n}", "" },
 
+    // a spatial vector (D64), as a bushing's stiffness or damping and as a value; each half has its own unit, or none (D217)
+    { "system s {\nunits: m;\np = (0, 0, 0);\nm: bushing, frame: <[ p, <1> ]>, stiffness: [| 1, 2, 3 kN/m ; 4 5 6 N-m/deg |], damping: [| 1 2 3 N-s/m ; 4 5 6 N-m-s/rad |];\n}",
+      "p=point L factor 1" },
+    { "system s {\nunits: in;\np = (0, 0, 0);\nm: bushing, frame: <[ p, <1> ]>, stiffness: [| 1 2 3 lb/in ; 4 5 6 lb-in/rad |];\n}", "p=point L factor 0.0254" },
+    { "system s {\nunits: m;\nk = [| 1 2 3 N/m ; 4 5 6 N-m/rad |];\nj = k;\nsoft = bushing, stiffness: j;\n}", "k=spatial M T-2 ; j=spatial M T-2" },
+    { "system s {\nunits: m;\nw = [| 1 2 3 N ; 4 5 6 N-m |];\nn = [| 1 2 3 ; 4 5 6 |];\n}", "w=spatial L M T-2 ; n=spatial 1" },
+
+    // a housing is a body, so it may hold points (§4.5)
+    { "system s {\nunits: m, kg, s;\ng: transmission { ratios: { 1: 1; } axis: [1, 0, 0];\n"
+      "case: { mass: 1; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; points { arm = (0, 1, 0); } } }\nh = g.case.arm.pos.z;\n}", "h=scalar L ; arm=point L factor 1" },
+
     // the pound, by the property that expects it (D145)
     { "system s {\nunits: in;\nbodies { b { mass: 12 lb; cg: (0, 0, 0); inertia: diag(1, 2, 3) lb-in2; } }\n}", "" },
     { "system s {\nunits: in;\np = (0, 0, 0);\nc: TSDA, rate: 250 lb/in, damping: 15 lb-s/in, free: 8, p1: p, p2: p;\n}",
@@ -456,6 +467,14 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m, kg;\nbodies { b { inertia: diag(1, 2, 3); mass: 1; cg: (0, 0, 0); } }\n}", 3, 23, "must carry a unit" },
     { "gravity: [0, 0, -9.81];\nsystem s { }",                     1, 10, "must carry a unit" },
     { "system s {\nc = TSDA, rate: 10;\n}",                        2, 17, "must carry a unit" },
+
+    // a bushing's stiffness and damping (§4.4, D64): a half with no unit is dimensionless (D217)
+    { "system s {\nc = bushing, stiffness: [| 1 2 3 ; 4 5 6 N-m/rad |];\n}", 2, 28, "the linear half of 'stiffness' has no unit, so it is dimensionless; it takes one such as N/m (D217)" },
+    { "system s {\nc = bushing, damping: [| 1 2 3 N-s/m ; 4 5 6 |];\n}",     2, 40, "the rotational half of 'damping' has no unit, so it is dimensionless; it takes one such as N-m-s/rad (D217)" },
+    { "system s {\nc = bushing, stiffness: [| 1 2 3 N/m ; 4 5 6 N-m |];\n}", 2, 40, "the rotational half of 'stiffness' takes dimension L2 M T-2 A-1, as in N-m/rad, and this has dimension L2 M T-2" },
+    { "system s {\nc = bushing, stiffness: [| 1 2 3 N-m/rad ; 4 5 6 N/m |];\n}", 2, 28, "the linear half of 'stiffness' takes dimension M T-2" },
+    { "system s {\nc = bushing, stiffness: 3 N/m;\n}",                      2, 25, "'stiffness' takes a spatial vector, '[| x y z unit ; x y z unit |]', and this is a scalar" },
+    { "system s {\nc = bushing, stiffness: [| 1 2 (3 m) N/m ; 4 5 6 N-m/rad |];\n}", 2, 33, "spatial vector" },
 
     // units belong to the system (D186)
     { "system s {\nunits: m;\nsystem t { }\n}",                    3, 8,  "the system 't' states no 'units:'; every system names its default units" },
@@ -745,5 +764,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "SliderCrank" );
     test_goldenTypes( examplesDir, goldenDir, "SpringMass" );
     test_goldenTypes( examplesDir, goldenDir, "SpinUp" );
+    test_goldenTypes( examplesDir, goldenDir, "EngineMount" );
     ut_endModule();
 }

@@ -167,6 +167,19 @@ static ChronoCase chronoCases[] =
       "    return Map_lookup( rows, 2, columns, 2, values, spin, s.s1 );\n"
       "    model->loads_2->Add( model->e );" },
 
+    // a bushing (U24): a generated load between its two bodies, with no signals to evaluate
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nm: bushing, frame: <[ (0, 0, 1), <1> ]>, stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |];\n"
+      "assembly { a <m> b; }\n}",
+      "#include \"chrono/physics/ChLoadContainer.h\"\n"
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> m;  // bushing, a -> b\n"
+      "    std::shared_ptr<chrono::ChLoadContainer> loads;\n"
+      "struct BushingLoad : public ChLoadCustomMultiple\n"
+      "    system.Add( model->loads );\n"
+      "        ChVector3d( 1, 2, 3 ) /* N/m */,\n"
+      "        ChVector3d( 4, 5, 6 ) /* N m/rad */,\n"
+      "        ChVector3d( 0, 0, 0 ) /* N s/m */,\n"
+      "    model->loads->Add( model->m );" },
+
     // the files, by the root system's name
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\n}",
       "//// s_chrono.h\n"
@@ -446,5 +459,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "SliderCrank" );
     test_goldenChrono( examplesDir, goldenDir, "SpringMass" );
     test_goldenChrono( examplesDir, goldenDir, "SpinUp" );
+    test_goldenChrono( examplesDir, goldenDir, "EngineMount" );
     ut_endModule();
 }

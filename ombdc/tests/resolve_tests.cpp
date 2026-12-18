@@ -247,6 +247,8 @@ static LoadCase loadCases[] =
     { TEST_GRAVITY "system s {\ncoil = TSDA { rate: 1; free: 2; }\na = 1;\nc: coil { p1: a; p2: a; }\n}", NULL, "s",
       "SYSTEM s@top DEFINITION coil@s:TSDA VALUE a@s INSTANCE c@s:TSDA",
       "TSDA->BUILTIN_TYPE@builtin coil->DEFINITION@s a->VALUE@s a->VALUE@s" },
+    { TEST_GRAVITY "system s {\nsoft = bushing, stiffness: 1;\na = 1;\nm: soft, frame: a;\n}", NULL, "s",
+      "SYSTEM s@top DEFINITION soft@s:bushing VALUE a@s INSTANCE m@s:bushing", "bushing->BUILTIN_TYPE@builtin soft->DEFINITION@s a->VALUE@s" },
     { TEST_GRAVITY "system s {\nd = TSDA, damping: 3;\n}", NULL, "s", "SYSTEM s@top DEFINITION d@s:TSDA", "TSDA->BUILTIN_TYPE@builtin" },
 
     // an instance or value may share a type's name (D144)
@@ -644,7 +646,10 @@ static LoadErrorCase loadErrorCases[] =
     { "gravity: [0, 0, -1] m/s2;\nsystem s {\n" TEST_TORQUE_MAP "\ne: engine { torque: q; inertia: 1; axis: 1;\ncase: { mass: 1; cg: 1; } }\n}", NULL, 0, 5, 1,
       "'e.case' is missing the required property 'inertia'" },
     { "system s {\ng: transmission { case: { mass: 1; mass: 2; } }\n}", NULL, 0, 2, 36, "property 'mass' is set twice" },
-    { "system s {\ng: transmission { case: { speed: 1; } }\n}", NULL, 0, 2, 27, "'speed' is not a property of a body" },
+    { "system s {\ng: transmission { case: { speed: 2; } }\n}", NULL, 0, 2, 27, "'speed' is not a property of a body" },
+    { "system s {\ng: transmission { case: { a = 1; points { a = 2; } } }\n}", NULL, 0, 2, 43, "already declared" },
+    { "system s {\nm: bushing, stiffness: 1;\n}", NULL, 0, 2, 1, "'m' is missing the required property 'frame'" },
+    { "system s {\na = 1;\nsoft = bushing, frame: a;\n}", NULL, 0, 3, 17, "'frame' is placement" },
     { "system s {\nx = engine, inertia: 1;\n}", NULL, 0, 2, 5,  "'engine' has no law to share" },
     { "system s {\nbodies { b { g: transmission { } } }\n}", NULL, 0, 2, 14, "not implemented yet: a component declared anywhere but in a system" },
 
@@ -779,5 +784,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "SliderCrank" );
     test_goldenNames( examplesDir, goldenDir, "SpringMass" );
     test_goldenNames( examplesDir, goldenDir, "SpinUp" );
+    test_goldenNames( examplesDir, goldenDir, "EngineMount" );
     ut_endModule();
 }

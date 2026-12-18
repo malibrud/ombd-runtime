@@ -153,6 +153,16 @@ static IrCase irCases[] =
       "stiff = coil, rate: 200 N/m;\nc: stiff, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\nassembly { world <c> a; }\n}",
       "force 0 c TSDA world -> a p1 (0 0 1) p2 (0 0 0) rate 200 damping 1 free 0.5" },
 
+    // a bushing (D62, D224): its frame turned from the root's, each half in its own unit, its absent damping 0 (D165)
+    { "system s { units: mm; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\n"
+      "m: bushing, frame: <[ (100, 0, 50), <0.5; 0.5, 0.5, 0.5> ]>, stiffness: [| 1 2 3 N/mm ; 4 5 6 N-m/rad |];\nassembly { a <m> b; }\n}",
+      "force 0 m bushing a -> b origin (0.1 0 0.05) x (0 1 0) y (0 0 1) z (1 0 0) stiffness (1000 2000 3000) ; (4 5 6) damping (0 0 0) ; (0 0 0)" },
+
+    // through definitions and a named value (D45, D200)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nk = [| 1 2 3 N/m ; 4 5 6 N-m/rad |];\nsoft = bushing, stiffness: k;\n"
+      "damped = soft, damping: [| 7 8 9 N-s/m ; 1 2 3 N-m-s/rad |];\nm: damped, frame: <[ (0, 0, 1), <1> ]>;\nassembly { world <m> a; }\n}",
+      "force 0 m bushing world -> a origin (0 0 1) x (1 0 0) y (0 1 0) z (0 0 1) stiffness (1 2 3) ; (4 5 6) damping (7 8 9) ; (1 2 3)" },
+
     // min and max of more than two fold left
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\n"
       "assembly { world <j> a; }\nj.angle.vel <- max(1 rad/s2 * time, -1 rad/s2 * time, 0.5 rad/s);\n}",
@@ -269,6 +279,10 @@ static IrErrorCase irErrorCases[] =
       "assembly { world <c> a; }\n}", 4, 1, "the TSDA 'c' gives 'rate' without 'free'; a spring needs its free length (D158)" },
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, damping: 1 N-s/m, free: 1 m, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
       "assembly { world <c> a; }\n}", 3, 1, "the TSDA 'c' gives 'free' without 'rate'; only a spring has a free length (D158)" },
+
+    // D165: a bushing gives at least one of stiffness and damping
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nm: bushing, frame: <[ (0, 0, 1), <1> ]>;\nassembly { world <m> a; }\n}", 3, 1,
+      "the bushing 'm' gives neither 'stiffness' nor 'damping'; it needs at least one (D165)" },
 
     // signal arithmetic is on scalars only, for now
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
@@ -401,5 +415,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "SliderCrank" );
     test_goldenIr( examplesDir, goldenDir, "SpringMass" );
     test_goldenIr( examplesDir, goldenDir, "SpinUp" );
+    test_goldenIr( examplesDir, goldenDir, "EngineMount" );
     ut_endModule();
 }

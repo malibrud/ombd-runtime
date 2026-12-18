@@ -33,7 +33,7 @@ struct Model
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> jGuide;  // prismatic, world -> bMass
 
-    // Force elements: p1's body -> p2's.
+    // Force elements: left body -> right.
     std::shared_ptr<chrono::ChLinkTSDA> spring;  // TSDA, world -> bMass
 
     // Inputs and open ports, which the host writes before each step (D80, U22): none.
@@ -135,7 +135,7 @@ void build( ChSystem &system, Model *model )
     model->jGuide->SetName( "jGuide" );
     system.AddLink( model->jGuide );
 
-    // Force elements: p1 and p2 in the root frame, as assembled.
+    // Force elements, placed in the root frame, as assembled.
 
     // spring: TSDA from p1 on world to p2 on bMass
     model->spring = chrono_types::make_shared<ChLinkTSDA>();

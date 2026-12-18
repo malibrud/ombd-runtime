@@ -675,5 +675,6 @@ void lexer_ut( const char *examplesDir, const char *goldenDir )
     test_goldenDump( examplesDir, goldenDir, "SliderCrank" );
     test_goldenDump( examplesDir, goldenDir, "SpringMass" );
     test_goldenDump( examplesDir, goldenDir, "SpinUp" );
+    test_goldenDump( examplesDir, goldenDir, "EngineMount" );
     ut_endModule();
 }

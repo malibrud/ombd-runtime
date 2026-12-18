@@ -68,6 +68,14 @@ static const PropertyInfo catalogTsdaProperties[] =      // §4.4
     { "p2",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,    NULL },
 };
 
+// §4.4, D62, D64. For a spatial vector, the dimension listed is its linear half's.
+static const PropertyInfo catalogBushingProperties[] =
+{
+    { "stiffness", VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SPATIAL, DIM_STIFFNESS, NULL },   // D165 is checked as the IR is lowered
+    { "damping",   VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SPATIAL, DIM_DAMPING,   NULL },
+    { "frame",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_FRAME,   DIM_NONE,      NULL },
+};
+
 // §4.5. A component's properties are none of them law or placement, so none
 // can be a shared definition (D152).
 static const PropertyInfo catalogEngineProperties[] =    // D57, D160, D223
@@ -117,6 +125,7 @@ static_assert( CATALOG_COUNT( catalogRevoluteProperties ) <= CATALOG_MAX_PROPERT
 static_assert( CATALOG_COUNT( catalogSphericalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogUniversalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTsdaProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogBushingProperties )  <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogEngineProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTransmissionProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
@@ -143,6 +152,7 @@ static const ElementInfo catalogSpherical = { "spherical", catalogSphericalPrope
 static const ElementInfo catalogUniversal = { "universal", catalogUniversalProperties, CATALOG_COUNT( catalogUniversalProperties ), CATALOG_BODY_TO_BODY, NULL, 0, 3, "frame", NULL, 0 };
 static const ElementInfo catalogDistance  = { "distance",  NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 2, NULL, NULL, 0 };   // only positional points, p and q
 static const ElementInfo catalogTsda      = { "TSDA",      catalogTsdaProperties,      CATALOG_COUNT( catalogTsdaProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
+static const ElementInfo catalogBushing   = { "bushing",   catalogBushingProperties,   CATALOG_COUNT( catalogBushingProperties ),   CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
 
 // §4.5. Both connectors have no properties, so they're written directly in a slot (D170).
 static const ElementInfo catalogShaft        = { "shaft",        NULL, 0, CATALOG_SPIN_TO_SPIN, NULL, 0, 0, NULL, NULL, 0 };   // D65
@@ -165,6 +175,7 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogUniversal,
     &catalogDistance,
     &catalogTsda,
+    &catalogBushing,
     &catalogShaft,
     &catalogFixed,
     &catalogEngine,
@@ -290,6 +301,13 @@ Dimension ExpectedDimension_value( ExpectedDimension expected )
     case DIM_ANGULAR_SPEED: return Dimension_make( 0, 0, -1, 1 );
     default:               return Dimension_none();
     }
+}
+
+Dimension ExpectedDimension_rotational( ExpectedDimension expected )
+{
+    Dimension linear = ExpectedDimension_value( expected );
+    Dimension lever  = Dimension_make( 2, 0, 0, -1 );            // length²/angle
+    return Dimension_multiply( &linear, &lever );
 }
 
 const char *ValueType_name( ValueType type )

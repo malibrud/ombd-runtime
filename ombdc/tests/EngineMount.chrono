@@ -1,0 +1,499 @@
+//// engineMount_chrono.h
+// engineMount_chrono.h -- EngineMount.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone. Every number is SI, in the root system's frame
+// (U19), which is Chrono's absolute frame here: each body starts with its
+// reference frame at its cg and its axes along the root's.
+//
+//     engineMount::Model model;                 // must outlive the system's use of it
+//     engineMount::build( system, &model );     // adds the model to a ChSystem you own
+//     engineMount::configureSolver( system );   // optional: the reference settings (U14)
+//     engineMount::start( system );             // the starting state, before the first step
+//     system.DoStepDynamics( h );
+//     engineMount::outputs( &model, system.GetChTime(), values );
+
+#pragma once
+#include <memory>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLoad.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/physics/ChShaft.h"
+#include "chrono/physics/ChSystem.h"
+
+namespace engineMount {
+
+// The model's parts, by their names in EngineMount.ombd. build() fills it.
+struct Model
+{
+    // Bodies. world is fixed.
+    std::shared_ptr<chrono::ChBody> world;
+    std::shared_ptr<chrono::ChBody> engine_case;
+
+    // Force elements: left body -> right.
+    std::shared_ptr<chrono::ChLoadCustomMultiple> mount;  // bushing, world -> engine.case
+
+    // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
+    std::shared_ptr<chrono::ChShaft> engine_crank;
+    std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
+
+    // What holds the generated loads.
+    std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    // Inputs, which the host writes before start() and before each step (D80, U22):
+    // the model's open signals, dimensionless, held through the step.
+    double throttle = 0;
+};
+
+// The `outputs` dataset (D82), as columns: a point or vector is three.
+const int outputCount = 3;
+extern const char *const outputNames[outputCount];
+
+// Add the model to `system`, as authored and at rest (D32): gravity, then the
+// bodies, joints, force elements and driveline. Its drivers read `model` as the system runs.
+void build( chrono::ChSystem &system, Model *model );
+
+// The reference solver settings (U14, U23): HHT with light numerical damping,
+// and a direct sparse solver. Optional, and numerics only (D35, D102).
+void configureSolver( chrono::ChSystem &system );
+
+// The starting state's accelerations. Call it once, after build() and any
+// change to the starting position, before the first step: HHT reads them,
+// and left at zero the whole run lags by half a step (U21).
+void start( chrono::ChSystem &system );
+
+// The outputs at time t, for the system's current state: outputCount values.
+void outputs( const Model *model, double t, double values[] );
+
+}  // namespace engineMount
+
+//// engineMount_chrono.cpp
+// engineMount_chrono.cpp -- EngineMount.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone; engineMount_chrono.h says how to use it.
+
+#include "engineMount_chrono.h"
+
+#include <math.h>
+
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+
+using namespace chrono;
+
+namespace engineMount {
+
+namespace {
+
+// The signal graph (U17): one member per node, evaluated in index order.
+struct Signals
+{
+    double     s0;  // no signal
+    double     s1;  // throttle
+    ChVector3d s2;
+    double     s3;  // height
+    ChVector3d s4;
+    double     s5;
+    double     s6;
+    ChVector3d s7;
+    double     s8;
+    ChVector3d s9;
+    double     s10;
+    double     s11;
+    double     s12;  // roll
+    double     s13;  // speed
+};
+
+void Signals_evaluate( const Model *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = model->throttle;
+    s->s2 = model->engine_case->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
+    s->s3 = s->s2.z();
+    s->s4 = model->engine_case->TransformPointLocalToParent( ChVector3d( 0, 1, 0 ) );
+    s->s5 = s->s4.z();
+    s->s6 = s->s5 - s->s3;
+    s->s7 = model->engine_case->TransformPointLocalToParent( ChVector3d( 0, 1, 0 ) );
+    s->s8 = s->s7.y();
+    s->s9 = model->engine_case->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
+    s->s10 = s->s9.y();
+    s->s11 = s->s8 - s->s10;
+    s->s12 = atan2( s->s6, s->s11 );
+    s->s13 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+}
+
+// A bushing (D62, D224): a copy of the mount's frame is fixed to each body as
+// assembled, and a spring and damper per axis hold the two copies together.
+// The axes are the left copy's. Both forces act at the right copy's origin, so
+// the loads on the two bodies balance.
+struct BushingLoad : public ChLoadCustomMultiple
+{
+    ChFramed   leftMount, rightMount;        // the copies, in the bodies' frames
+    ChVector3d stiffness, rotaryStiffness;   // N/m, N m/rad
+    ChVector3d damping, rotaryDamping;       // N s/m, N m s/rad
+
+    // `mount` is in the root frame, and the bodies are where they are assembled.
+    BushingLoad( std::shared_ptr<ChBody> left, std::shared_ptr<ChBody> right, const ChFramed &mount, const ChVector3d &k,
+                 const ChVector3d &kRotary, const ChVector3d &c, const ChVector3d &cRotary )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( left ), std::static_pointer_cast<ChLoadable>( right ) ),
+          stiffness( k ), rotaryStiffness( kRotary ), damping( c ), rotaryDamping( cRotary )
+    {
+        leftMount  = ChFramed( left->GetPos(), left->GetRot() ).TransformParentToLocal( mount );
+        rightMount = ChFramed( right->GetPos(), right->GetRot() ).TransformParentToLocal( mount );
+    }
+    BushingLoad *Clone() const override { return new BushingLoad( *this ); }
+    bool IsStiff() override { return true; }     // the stiffness and damping reach HHT's Newton steps
+
+    // A body's state is its position and rotation, then its linear velocity and
+    // its angular one, which is in its own frame. Q is laid out as the velocities.
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        ChVector3d    position[2], velocity[2], spin[2];
+        ChQuaterniond rotation[2];
+        for ( int i = 0 ; i < 2 ; i++ )
+        {
+            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );
+            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();
+            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();
+            velocity[i] = w != nullptr ? ChVector3d( w->segment( 6 * i, 3 ) ) : body->GetPosDt();
+            spin[i]     = rotation[i].Rotate( w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal() );
+        }
+
+        // From each body's origin to the right copy's, and the left copy's axes.
+        ChVector3d    rightArm = rotation[1].Rotate( rightMount.GetPos() );
+        ChVector3d    leftArm  = position[1] + rightArm - position[0];
+        ChQuaterniond axes     = rotation[0] * leftMount.GetRot();
+
+        // The right copy's turn from the left one. q and -q are the same turn, and
+        // GetRotVec() takes the shorter way round, 180 degrees at most, from e0 >= 0.
+        ChQuaterniond turn = axes.GetConjugate() * rotation[1] * rightMount.GetRot();
+        if ( turn.e0() < 0 ) turn = -turn;
+
+        // How far the right copy has moved and turned, and how fast, as the left body sees it.
+        ChVector3d moved   = axes.RotateBack( leftArm - rotation[0].Rotate( leftMount.GetPos() ) );
+        ChVector3d turned  = turn.GetRotVec();
+        ChVector3d moving  = axes.RotateBack( velocity[1] + spin[1].Cross( rightArm ) - velocity[0] - spin[0].Cross( leftArm ) );
+        ChVector3d turning = axes.RotateBack( spin[1] - spin[0] );
+
+        // On the right body; the left gets the opposite at the same point.
+        ChVector3d force  = axes.Rotate( -( stiffness * moved + damping * moving ) );
+        ChVector3d torque = axes.Rotate( -( rotaryStiffness * turned + rotaryDamping * turning ) );
+        load_Q.segment( 0, 3 ) = ( -force ).eigen();
+        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( -torque - leftArm.Cross( force ) ).eigen();
+        load_Q.segment( 6, 3 ) = force.eigen();
+        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque + rightArm.Cross( force ) ).eigen();
+    }
+};
+
+// Where x falls in a strictly increasing grid: between entries *i and *j, a
+// fraction *f of the way along, and held at its ends (clamp).
+void Map_locate( const double *grid, int count, double x, int *i, int *j, double *f )
+{
+    *i = 0;
+    *f = 0;
+    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;
+    *j = *i < count - 1 ? *i + 1 : *i;
+    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );
+}
+
+// A map over two axes, linear between its entries: values has a row for each
+// entry of `rows` and a column for each entry of `columns`.
+double Map_lookup( const double *rows, int rowCount, const double *columns, int columnCount, const double *values, double a, double b )
+{
+    int    r0, r1, c0, c1;
+    double f, g;
+    Map_locate( rows, rowCount, a, &r0, &r1, &f );
+    Map_locate( columns, columnCount, b, &c0, &c1, &g );
+    const double *low  = values + r0 * columnCount;
+    const double *high = values + r1 * columnCount;
+    return ( 1 - f ) * ( ( 1 - g ) * low[c0] + g * low[c1] ) + f * ( ( 1 - g ) * high[c0] + g * high[c1] );
+}
+
+// An engine's torque: on its shaft, and the opposite on its case, about an
+// axis fixed in the case (D50, D57). `spin` is the shaft's, relative to the case.
+struct EngineLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *torque )( const Model *model, double t, double spin );
+    ChVector3d axis;                         // in the case's frame
+
+    EngineLoad( const Model *m, std::shared_ptr<ChShaft> shaft, std::shared_ptr<ChBody> engineCase, const ChVector3d &a,
+                double ( *law )( const Model *, double, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( shaft ), std::static_pointer_cast<ChLoadable>( engineCase ) ),
+          model( m ), torque( law ), axis( a )
+    {
+    }
+    EngineLoad *Clone() const override { return new EngineLoad( *this ); }
+    bool IsStiff() override { return true; }     // the torque's slope reaches HHT's Newton steps
+
+    // The speeds are the shaft's one, then the case's linear three and its
+    // angular three, which are in its own frame. Q is laid out the same way.
+    void ComputeQ( ChState *, ChStateDelta *w ) override
+    {
+        double     shaft = w != nullptr ? ( *w )( 0 ) : std::dynamic_pointer_cast<ChShaft>( loadables[0] )->GetPosDt();
+        ChVector3d turn  = w != nullptr ? ChVector3d( ( *w )( 4 ), ( *w )( 5 ), ( *w )( 6 ) )
+                                        : std::dynamic_pointer_cast<ChBody>( loadables[1] )->GetAngVelLocal();
+        double     value = torque( model, GetChTime(), shaft - turn.Dot( axis ) );
+        load_Q.setZero();
+        load_Q( 0 ) = value;
+        load_Q( 4 ) = -value * axis.x();
+        load_Q( 5 ) = -value * axis.y();
+        load_Q( 6 ) = -value * axis.z();
+    }
+};
+
+// engine.torque: the map flatTorque, N m, over throttle and spin (rad/s); engine.throttle <- #1
+double Engine_0( const Model *model, double t, double spin )
+{
+    static const double rows[]    = { 0, 1 };
+    static const double columns[] = { 0, 628.3185307179587 };
+    static const double values[]  = { 0, 0,  200, 200 };
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return Map_lookup( rows, 2, columns, 2, values, s.s1, spin );
+}
+
+}  // namespace
+
+const char *const outputNames[outputCount] = { "height", "roll", "speed" };
+
+void outputs( const Model *model, double t, double values[] )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    values[0] = s.s3;
+    values[1] = s.s12;
+    values[2] = s.s13;
+}
+
+void build( ChSystem &system, Model *model )
+{
+    system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    // Bodies: mass, the inertia about the cg in root axes (diagonal, then
+    // xy xz yz), and the cg.
+    model->world = chrono_types::make_shared<ChBody>();
+    model->world->SetName( "world" );
+    model->world->SetFixed( true );
+    system.AddBody( model->world );
+
+    // engine.case
+    model->engine_case = chrono_types::make_shared<ChBody>();
+    model->engine_case->SetName( "engine.case" );
+    model->engine_case->SetMass( 130 );
+    model->engine_case->SetInertia( ChMatrix33d( ChVector3d( 6, 9, 9 ), ChVector3d( 0, 0, 0 ) ) );
+    model->engine_case->SetPos( ChVector3d( 0, 0, 0 ) );
+    system.AddBody( model->engine_case );
+
+    // Force elements, placed in the root frame, as assembled.
+
+    model->loads = chrono_types::make_shared<ChLoadContainer>();
+    system.Add( model->loads );
+
+    // mount: bushing, world -> engine.case
+    model->mount = chrono_types::make_shared<BushingLoad>( model->world, model->engine_case, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ),
+        ChVector3d( 200000, 200000, 208000 ) /* N/m */,
+        ChVector3d( 3750, 4000, 4000 ) /* N m/rad */,
+        ChVector3d( 1000, 1000, 1040 ) /* N s/m */,
+        ChVector3d( 30, 40, 40 ) /* N m s/rad */ );
+    model->loads->Add( model->mount );
+
+    // The driveline: shafts, the bodies that turn with them, gears and engines.
+
+    // engine.crank
+    model->engine_crank = chrono_types::make_shared<ChShaft>();
+    model->engine_crank->SetName( "engine_crank" );
+    model->engine_crank->SetInertia( 2 );  // kg m2
+    system.AddShaft( model->engine_crank );
+
+    // engine: its torque on engine_crank, and the reaction on engine.case
+    model->engine = chrono_types::make_shared<EngineLoad>( model, model->engine_crank, model->engine_case, ChVector3d( 1, 0, 0 ), Engine_0 );
+    model->loads->Add( model->engine );
+}
+
+void configureSolver( ChSystem &system )
+{
+    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
+    system.SetTimestepperType( ChTimestepper::Type::HHT );
+    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
+    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
+    hht->SetMaxIters( 20 );
+    hht->SetAbsTolerances( 1e-10 );
+    hht->SetStepControl( false );
+}
+
+void start( ChSystem &system )
+{
+    // Chrono's acceleration-level assembly finds them by finite differences,
+    // which moves the state a little: keep the accelerations, and put the
+    // positions and velocities back exactly.
+    system.Setup();
+    system.Update();
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );
+    double       t = 0;
+    system.StateGather( x, v, t );
+    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );
+    system.StateGatherAcceleration( a );
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    system.StateScatterAcceleration( a );
+}
+
+}  // namespace engineMount
+
+//// engineMount_ombd.cpp
+// engineMount_ombd.cpp -- the OMBD adapter over engineMount_chrono.h, written by
+// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.
+//
+// It implements ombd_adapter.h, the C interface every engine's adapter
+// shares, so a driver runs EngineMount.ombd without knowing it's Chrono underneath.
+// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it
+// statically with an OMBD_FUNCTION_PREFIX.
+
+#include "ombd_adapter.h"
+#include "engineMount_chrono.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "chrono/physics/ChSystemNSC.h"
+
+using namespace chrono;
+
+// One run of the model: the system it owns, and the model's parts.
+struct OmbdInstance
+{
+    ChSystemNSC system;
+    engineMount::Model model;
+};
+
+namespace {
+
+const char *const inputNames[] = { "throttle" };
+
+const OmbdDescription description =
+{
+    OMBD_ADAPTER_VERSION,
+    "engineMount",
+    "EngineMount.ombd",
+    "chrono",
+    2,  // horizon, s (0: none given)
+    0.001,  // output period, s (0: none given)
+    engineMount::outputCount, engineMount::outputNames,
+    1, inputNames,
+    0, nullptr,  // knobs (D35): none yet
+    0, nullptr,  // one-DOF joints: none
+};
+
+}  // namespace
+
+int OMBD_NAME( ombd_version )( void )
+{
+    return OMBD_ADAPTER_VERSION;
+}
+
+const OmbdDescription *OMBD_NAME( ombd_describe )( void )
+{
+    return &description;
+}
+
+OmbdInstance *OMBD_NAME( ombd_instantiate )( void )
+{
+    OmbdInstance *instance = nullptr;
+    try
+    {
+        instance = new OmbdInstance();
+        engineMount::build( instance->system, &instance->model );
+        engineMount::configureSolver( instance->system );
+        return instance;
+    }
+    catch ( ... )
+    {
+        delete instance;
+        return nullptr;
+    }
+}
+
+void OMBD_NAME( ombd_free )( OmbdInstance *instance )
+{
+    delete instance;
+}
+
+int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )
+{
+    (void)instance;
+    (void)name;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )
+{
+    (void)instance;
+    (void)joint;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_start )( OmbdInstance *instance )
+{
+    try
+    {
+        engineMount::start( instance->system );
+        return OMBD_OK;
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )
+{
+    instance->model.throttle = values[0];
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
+{
+    try
+    {
+        instance->system.DoStepDynamics( h );
+        return OMBD_OK;
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
+{
+    return instance->system.GetChTime();
+}
+
+int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
+{
+    engineMount::outputs( &instance->model, instance->system.GetChTime(), values );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )
+{
+    (void)instance;
+    (void)values;
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+    (void)instance;
+    return OMBD_OK;
+}

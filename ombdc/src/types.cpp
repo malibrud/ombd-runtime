@@ -25,8 +25,7 @@
 // evaluator computes static values in SI: a singular `^M` (D204), an inverse
 // trig argument out of domain (D205) and a universal's collinear points (D209).
 //
-// Not implemented yet, each with its own error: spatial literals, the vector
-// diad, reading a component's signal inputs, indexing, guards and discrete
+// Not implemented yet, each with its own error: the vector diad, reading a component's signal inputs, indexing, guards and discrete
 // types beyond a constant gear, drivers that bind an open signal, bare
 // references outside `simulation`, and dimensioned entries inside brackets.
 
@@ -298,11 +297,12 @@ static bool Checker_tokenIs( const Checker *c, uint32_t unit, uint32_t token, co
 static void Checker_setValue( Checker *c, uint32_t unit, uint32_t node, ValueType type, Dimension dimension )
 {
     ValueInfo *v = Checker_value( c, unit, node );
-    v->type      = type;
-    v->dimension = dimension;
-    v->factor    = 0.0;
-    v->rows      = 0;
-    v->columns   = 0;
+    v->type       = type;
+    v->dimension  = dimension;
+    v->rotational = Dimension_none();
+    v->factor     = 0.0;
+    v->rows       = 0;
+    v->columns    = 0;
 }
 
 // What the node's callee is, for a call to a built-in function.
@@ -784,11 +784,12 @@ static bool      tryInferAccess( Checker *c, Site site, uint32_t node );
 static Dimension Checker_angle( void );
 
 // The entries inside brackets are scalars of no dimension of their own: the
-// bracket's single unit covers them all (D63, D129).
+// bracket's single unit covers them all (D63, D129). In a spatial vector's
+// half that unit is the last child, not an entry.
 static bool tryCheckEntries( Checker *c, Site site, uint32_t first, const char *what, uint32_t *count )
 {
     *count = 0;
-    for ( uint32_t e = first ; e != 0 ; e = Checker_next( c, site.unit, e ) )
+    for ( uint32_t e = first ; e != 0 && Checker_kind( c, site.unit, e ) != NODE_UNIT ; e = Checker_next( c, site.unit, e ) )
     {
         if ( !tryInfer( c, site, e, NULL ) ) return false;
 
@@ -1179,6 +1180,52 @@ static bool tryInferFrame( Checker *c, Site site, uint32_t node )
     if ( !tryInfer( c, site, orientation, NULL ) ) return false;
     if ( !tryRequireShape( c, site, orientation, "a frame's second entry", TYPE_ORIENTATION, NULL ) ) return false;
     Checker_setValue( c, site.unit, node, TYPE_FRAME, Dimension_none() );
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Spatial vectors (D64)
+//////////////////////////////////////////////////////////////////////////////
+
+// The unit at the end of a half, or 0: the half is dimensionless (D217).
+static uint32_t Checker_halfUnit( const Checker *c, uint32_t unit, uint32_t half )
+{
+    uint32_t last = Checker_child( c, unit, half );
+    while ( Checker_next( c, unit, last ) != 0 ) last = Checker_next( c, unit, last );
+    return Checker_kind( c, unit, last ) == NODE_UNIT ? last : 0;
+}
+
+// `[| a b c unit ; d e f unit |]`. Each half is a vector with its own unit.
+// `wanted`, if given, is the two halves' dimensions, which settle an `lb`.
+static bool tryInferSpatial( Checker *c, Site site, uint32_t node, const Dimension *wanted )
+{
+    Dimension dimensions[2];
+    uint32_t  half = Checker_child( c, site.unit, node );
+    for ( uint32_t i = 0 ; i < 2 ; i++, half = Checker_next( c, site.unit, half ) )
+    {
+        uint32_t count = 0;                                      // the parser has checked that it's three
+        if ( !tryCheckEntries( c, site, Checker_child( c, site.unit, half ), "a spatial vector", &count ) ) return false;
+        Checker_setValue( c, site.unit, half, TYPE_VECTOR, Dimension_none() );
+
+        uint32_t unitNode = Checker_halfUnit( c, site.unit, half );
+        if ( unitNode != 0 )
+        {
+            const Unit *u   = &c->model->units[ site.unit ];
+            const Node *run = &u->ast.nodes[ unitNode ];
+            Measure     measure;
+            UnitError   unitError;
+            if ( !tryReadUnitRun( u->tokens.data, run->firstToken, run->lastToken, u->source.text,
+                                  wanted != NULL ? &wanted[i] : NULL, &measure, &unitError ) )
+            {
+                return Checker_failAt( c, site.unit, unitError.token, "%s", unitError.message );
+            }
+            Checker_value( c, site.unit, half )->dimension = measure.dimension;
+            Checker_value( c, site.unit, half )->factor    = measure.factor;
+        }
+        dimensions[i] = Checker_value( c, site.unit, half )->dimension;
+    }
+    Checker_setValue( c, site.unit, node, TYPE_SPATIAL, dimensions[0] );
+    Checker_value( c, site.unit, node )->rotational = dimensions[1];
     return true;
 }
 
@@ -2036,6 +2083,9 @@ static bool tryInfer( Checker *c, Site site, uint32_t node, const Dimension *exp
     case NODE_FRAME:
         return tryInferFrame( c, site, node );
 
+    case NODE_SPATIAL:
+        return tryInferSpatial( c, site, node, NULL );
+
     case NODE_ACCESS:
         return tryInferAccess( c, site, node );
 
@@ -2073,10 +2123,52 @@ static bool tryCheckTorqueMap( Checker *c, Site site, uint32_t value )
                            "(§4.5, D160)", (int)map->length, map->name, axes, throttles, speeds );
 }
 
+// A spatial property (§4.4): a half of each dimension, the linear one first (D64).
+static bool tryCheckSpatialProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
+{
+    Dimension wanted[2] = { ExpectedDimension_value( property->dimension ), ExpectedDimension_rotational( property->dimension ) };
+    bool      isLiteral = Checker_kind( c, site.unit, value ) == NODE_SPATIAL;
+    if ( !( isLiteral ? tryInferSpatial( c, site, value, wanted ) : tryInfer( c, site, value, NULL ) ) ) return false;
+
+    const ValueInfo *v = Checker_value( c, site.unit, value );
+    if ( v->type != TYPE_SPATIAL )
+    {
+        char type[64];
+        ValueInfo_formatType( v, type, sizeof( type ) );
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "'%s' takes a spatial vector, '[| x y z unit ; x y z unit |]', "
+                               "and this is a %s (§4.4, D64)", property->name, type );
+    }
+
+    static const char *const names[2]    = { "linear", "rotational" };
+    static const char *const units[2][2] = { { "N/m", "N-m/rad" }, { "N-s/m", "N-m-s/rad" } };
+    Dimension                got[2]      = { v->dimension, v->rotational };
+    for ( uint32_t i = 0 ; i < 2 ; i++ )
+    {
+        if ( Dimension_equal( &got[i], &wanted[i] ) ) continue;
+
+        uint32_t at = value;
+        if ( isLiteral ) at = i == 0 ? Checker_child( c, site.unit, value ) : Checker_next( c, site.unit, Checker_child( c, site.unit, value ) );
+        const char *unit = units[ property->dimension == DIM_DAMPING ? 1 : 0 ][i];
+        if ( Dimension_isNone( &got[i] ) )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, at ), "the %s half of '%s' has no unit, so it is dimensionless; "
+                                   "it takes one such as %s (D217)", names[i], property->name, unit );
+        }
+        char want[ DIMENSION_TEXT_SIZE ];
+        char have[ DIMENSION_TEXT_SIZE ];
+        Dimension_format( &wanted[i], want, sizeof( want ) );
+        Dimension_format( &got[i], have, sizeof( have ) );
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, at ), "the %s half of '%s' takes dimension %s, as in %s, and this has "
+                               "dimension %s (§4.4)", names[i], property->name, want, unit, have );
+    }
+    return true;
+}
+
 // Check a value against what the catalog says of its property (§4).
 static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
 {
     if ( property->space != VALUE_EXPRESSION ) return true;
+    if ( property->type == TYPE_SPATIAL ) return tryCheckSpatialProperty( c, site, value, property );
 
     bool      any    = property->dimension == DIM_ANY || property->dimension == DIM_RATE_OR_PERIOD;
     Dimension wanted = ExpectedDimension_value( property->dimension );
@@ -2121,6 +2213,8 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
     return true;
 }
 
+static bool tryCheckBlock( Checker *c, uint32_t unit, uint32_t block, uint32_t scope );
+
 // `key: value;`, or a component's `case:` or `ratios:` block (§4.5).
 static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement )
 {
@@ -2129,12 +2223,7 @@ static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement
     uint32_t        items = Checker_next( c, site.unit, key );
     if ( info->property->space == VALUE_BODY )
     {
-        Site inside = { site.unit, c->model->symbols[ info->symbol ].ownScope };
-        for ( uint32_t s = Checker_child( c, site.unit, items ) ; s != 0 ; s = Checker_next( c, site.unit, s ) )
-        {
-            if ( !tryCheckPropertyStatement( c, inside, s ) ) return false;
-        }
-        return true;
+        return tryCheckBlock( c, site.unit, items, c->model->symbols[ info->symbol ].ownScope );
     }
     if ( info->property->space == VALUE_RATIOS )
     {
@@ -2460,8 +2549,6 @@ static bool Checker_innerBlock( const Checker *c, uint32_t unit, uint32_t statem
     }
 }
 
-static bool tryCheckBlock( Checker *c, uint32_t unit, uint32_t block, uint32_t scope );
-
 static bool tryCheckStatement( Checker *c, uint32_t unit, uint32_t statement, uint32_t scope )
 {
     uint32_t block = 0;
@@ -2660,6 +2747,11 @@ static void Checker_formatNode( const Model *m, uint32_t unit, uint32_t index, c
         Dimension_format( &value->dimension, dimension, sizeof( dimension ) );
 
         Checker_append( buffer, size, used, "%u:%u %s %s %s", at->line, at->col, NodeKind_name( node->kind ), type, dimension );
+        if ( value->type == TYPE_SPATIAL )
+        {
+            Dimension_format( &value->rotational, dimension, sizeof( dimension ) );
+            Checker_append( buffer, size, used, " ; %s", dimension );
+        }
         if ( value->factor != 0.0 ) Checker_append( buffer, size, used, " factor %.17g", value->factor );
         Checker_append( buffer, size, used, "\n" );
     }

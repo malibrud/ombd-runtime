@@ -56,13 +56,13 @@ enum NodeKind
     NODE_GRID,           // ROW ROW { ROW }                         `[[ … ; … ]]` (D143)
     NODE_ROW,            // expr { expr }                           one grid row
     NODE_SPATIAL,        // HALF HALF                               `[| … ; … |]` (D64, D148)
-    NODE_HALF,           // expr expr expr UNIT                     one spatial-vector half, with its unit
+    NODE_HALF,           // expr expr expr [ UNIT ]                 one spatial-vector half; with no unit it's dimensionless (D217)
     NODE_QUATERNION,     // expr [ expr expr expr ]                 `<1>`, `<w; x y z>` (D38, D128)
     NODE_ORIENTATION,    // expr { expr }                           `<| … |>`; Euler entries are PROPERTY nodes (D140)
     NODE_FRAME,          // expr expr                               `<[ p, o ]>` (D149)
     NODE_TYPED_BLOCK,    // NAME BLOCK                              `map { }`, `differential { }` as a value
     NODE_QUANTITY,       // expr UNIT                               a value literal and its unit run
-    NODE_UNIT,           //                                         a unit run (§2.6), kept as its token span; or a half's `1` (D194)
+    NODE_UNIT,           //                                         a unit run (§2.6), kept as its token span
 
     NODE_KIND_COUNT      // the number of kinds; not a node
 };
