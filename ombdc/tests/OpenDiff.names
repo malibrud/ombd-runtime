@@ -1,0 +1,109 @@
+root openDiff
+scope TOP: openDiff
+scope SYSTEM openDiff: engine_at diff_at left_hub right_hub bLeft bRight engineTorque engine diff jLeft jRight throttle engine_speed left_speed right_speed engine.case diff.case
+scope BODY bLeft:
+scope BODY bRight:
+scope SIMULATION:
+scope BODY engine.case:
+scope BODY diff.case:
+unit 1
+28:1 PROPERTY gravity
+30:1 SYSTEM openDiff
+32:3 PROPERTY units
+33:3 PROPERTY axes
+36:3 SECTION points
+37:5 VALUE engine_at
+38:5 VALUE diff_at
+39:5 VALUE left_hub
+40:5 VALUE right_hub
+43:3 SECTION bodies
+44:5 BODY bLeft
+44:14 PROPERTY mass
+44:28 PROPERTY cg
+44:32 REFERENCE left_hub -> VALUE 39:5
+44:44 PROPERTY inertia
+44:53 FUNCTION diag -> BUILTIN_FUNCTION
+45:5 BODY bRight
+45:14 PROPERTY mass
+45:28 PROPERTY cg
+45:32 REFERENCE right_hub -> VALUE 40:5
+45:44 PROPERTY inertia
+45:53 FUNCTION diag -> BUILTIN_FUNCTION
+48:3 SECTION maps
+49:5 DEFINITION engineTorque : map
+49:20 TYPE map -> BUILTIN_TYPE
+54:7 PROPERTY interp
+59:3 SECTION components
+60:5 INSTANCE engine : engine
+60:13 TYPE engine -> BUILTIN_TYPE
+61:7 PROPERTY torque
+61:16 REFERENCE engineTorque -> DEFINITION 49:5
+62:7 PROPERTY inertia
+63:7 PROPERTY axis
+64:7 PROPERTY case
+64:18 PROPERTY mass
+64:33 PROPERTY cg
+64:37 REFERENCE engine_at -> VALUE 37:5
+64:49 PROPERTY inertia
+64:58 FUNCTION diag -> BUILTIN_FUNCTION
+66:5 INSTANCE diff : differential
+66:11 TYPE differential -> BUILTIN_TYPE
+67:7 PROPERTY ratio
+68:7 PROPERTY bias
+69:7 PROPERTY axis
+70:7 PROPERTY output_axis
+71:7 PROPERTY case
+71:22 PROPERTY mass
+71:36 PROPERTY cg
+71:40 REFERENCE diff_at -> VALUE 38:5
+71:50 PROPERTY inertia
+71:59 FUNCTION diag -> BUILTIN_FUNCTION
+75:3 SECTION joints
+76:5 INSTANCE jLeft : revolute
+76:13 TYPE revolute -> BUILTIN_TYPE
+76:23 PROPERTY at
+76:27 REFERENCE left_hub -> VALUE 39:5
+76:38 PROPERTY axis
+77:5 INSTANCE jRight : revolute
+77:13 TYPE revolute -> BUILTIN_TYPE
+77:23 PROPERTY at
+77:27 REFERENCE right_hub -> VALUE 40:5
+77:38 PROPERTY axis
+80:3 SECTION assembly
+81:5 REFERENCE world -> BUILTIN_VALUE
+81:12 CONNECTOR lock -> BUILTIN_TYPE
+81:18 REFERENCE engine -> INSTANCE 60:5
+81:31 CONNECTOR fixed -> BUILTIN_TYPE
+81:38 REFERENCE diff -> INSTANCE 66:5
+82:5 REFERENCE diff -> INSTANCE 66:5
+82:16 CONNECTOR jLeft -> INSTANCE 76:5
+82:24 REFERENCE bLeft -> BODY 44:5
+83:5 REFERENCE diff -> INSTANCE 66:5
+83:16 CONNECTOR jRight -> INSTANCE 77:5
+83:24 REFERENCE bRight -> BODY 45:5
+85:5 REFERENCE engine -> INSTANCE 60:5
+85:19 CONNECTOR shaft -> BUILTIN_TYPE
+85:26 REFERENCE diff -> INSTANCE 66:5
+86:5 REFERENCE diff -> INSTANCE 66:5
+86:19 CONNECTOR shaft -> BUILTIN_TYPE
+86:26 REFERENCE bLeft -> BODY 44:5
+87:5 REFERENCE diff -> INSTANCE 66:5
+87:19 CONNECTOR shaft -> BUILTIN_TYPE
+87:26 REFERENCE bRight -> BODY 45:5
+90:3 SECTION signals
+91:5 OPEN throttle
+92:5 VALUE engine_speed
+92:20 REFERENCE engine -> INSTANCE 60:5
+93:5 VALUE left_speed
+93:20 REFERENCE jLeft -> INSTANCE 76:5
+94:5 VALUE right_speed
+94:20 REFERENCE jRight -> INSTANCE 77:5
+97:3 SECTION drivers
+98:5 REFERENCE engine -> INSTANCE 60:5
+98:24 REFERENCE throttle -> OPEN 91:5
+103:3 PROPERTY horizon
+104:3 SECTION outputs
+104:13 PROPERTY update
+104:28 REFERENCE engine_speed -> VALUE 92:5
+104:42 REFERENCE left_speed -> VALUE 93:5
+104:54 REFERENCE right_speed -> VALUE 94:5

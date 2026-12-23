@@ -1544,7 +1544,7 @@ static const PortInfo *Checker_port( Checker *c, uint32_t unit, const Symbol *co
 }
 
 // `component.port…`: a rotational port is read through `.speed`, the spin
-// about the component's axis relative to its own case (§4.8, D223).
+// about the port's axis relative to the component's own case (§4.8, D223, D225).
 static bool tryInferPortPath( Checker *c, Site site, uint32_t node, const Symbol *component, const PortInfo *port,
                               const uint32_t *names, uint32_t count )
 {
@@ -2164,10 +2164,20 @@ static bool tryCheckSpatialProperty( Checker *c, Site site, uint32_t value, cons
     return true;
 }
 
+// Is this one of the property's own labels, as `bias: open;`? It has no type.
+static bool Checker_isLabel( Checker *c, uint32_t unit, uint32_t value, const PropertyInfo *property )
+{
+    if ( property->labels == NULL || Checker_kind( c, unit, value ) != NODE_NAME ) return false;
+    uint32_t    length;
+    const char *text = Checker_text( c, unit, Checker_node( c, unit, value )->token, &length );
+    return PropertyInfo_hasLabel( property, text, length );
+}
+
 // Check a value against what the catalog says of its property (§4).
 static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
 {
     if ( property->space != VALUE_EXPRESSION ) return true;
+    if ( Checker_isLabel( c, site.unit, value, property ) ) return true;
     if ( property->type == TYPE_SPATIAL ) return tryCheckSpatialProperty( c, site, value, property );
 
     bool      any    = property->dimension == DIM_ANY || property->dimension == DIM_RATE_OR_PERIOD;

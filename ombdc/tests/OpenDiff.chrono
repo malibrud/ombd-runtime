@@ -1,0 +1,804 @@
+//// openDiff_chrono.h
+// openDiff_chrono.h -- OpenDiff.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone. Every number is SI, in the root system's frame
+// (U19), which is Chrono's absolute frame here: each body starts with its
+// reference frame at its cg and its axes along the root's.
+//
+//     openDiff::Model model;                 // must outlive the system's use of it
+//     openDiff::build( system, &model );     // adds the model to a ChSystem you own
+//     openDiff::configureSolver( system );   // optional: the reference settings (U14)
+//     openDiff::start( system );             // the starting state, before the first step
+//     system.DoStepDynamics( h );
+//     openDiff::outputs( &model, system.GetChTime(), values );
+
+#pragma once
+#include <memory>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLoad.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/physics/ChShaft.h"
+#include "chrono/physics/ChShaftBodyConstraint.h"
+#include "chrono/physics/ChShaftsPlanetary.h"
+#include "chrono/physics/ChSystem.h"
+
+namespace openDiff {
+
+// What an open differential adds to the shafts it joins (D51, D225): massless
+// shafts, and the gears between them. Shaft speeds are absolute, and its law is
+// relative to its case, so two of the shafts carry the case's own spin.
+struct Differential
+{
+    std::shared_ptr<chrono::ChShaft> caseInput;   // the case's spin about the input's axis
+    std::shared_ptr<chrono::ChShaft> caseOutput;  // and about the outputs'
+    std::shared_ptr<chrono::ChShaft> pinion;      // the input's spin relative to the case
+    std::shared_ptr<chrono::ChShaft> carrier;     // about the outputs' axis
+    std::shared_ptr<chrono::ChShaftBodyRotation> caseInputTie;
+    std::shared_ptr<chrono::ChShaftBodyRotation> caseOutputTie;
+    std::shared_ptr<chrono::ChShaftsPlanetary> relative;    // pinion = input - caseInput
+    std::shared_ptr<chrono::ChShaftsPlanetary> finalDrive;  // carrier - caseOutput = pinion / ratio
+    std::shared_ptr<chrono::ChShaftsPlanetary> split;       // left + right = 2 carrier
+};
+
+// The model's parts, by their names in OpenDiff.ombd. build() fills it.
+struct Model
+{
+    // Bodies. world is fixed.
+    std::shared_ptr<chrono::ChBody> world;
+    std::shared_ptr<chrono::ChBody> bLeft;
+    std::shared_ptr<chrono::ChBody> bRight;
+    std::shared_ptr<chrono::ChBody> engine_case;
+    std::shared_ptr<chrono::ChBody> diff_case;
+
+    // Joints: kind, base -> follower.
+    std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> engine.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed;  // lock, engine.case -> diff.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> jLeft;  // revolute, diff.case -> bLeft
+    std::shared_ptr<chrono::ChLinkMateGeneric> jRight;  // revolute, diff.case -> bRight
+
+    // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
+    std::shared_ptr<chrono::ChShaft> engine_crank;
+    std::shared_ptr<chrono::ChShaft> diff_left;
+    std::shared_ptr<chrono::ChShaft> diff_right;
+    std::shared_ptr<chrono::ChShaftBodyRotation> diff_left_bLeft;  // diff_left turns with bLeft
+    std::shared_ptr<chrono::ChShaftBodyRotation> diff_right_bRight;  // diff_right turns with bRight
+    Differential diff;  // engine_crank -> diff_left, diff_right
+    std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
+
+    // What holds the generated loads.
+    std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    // Inputs, which the host writes before start() and before each step (D80, U22):
+    // the model's open signals, dimensionless, held through the step.
+    double throttle = 0;
+};
+
+// The `outputs` dataset (D82), as columns: a point or vector is three.
+const int outputCount = 3;
+extern const char *const outputNames[outputCount];
+
+// Add the model to `system`, as authored and at rest (D32): gravity, then the
+// bodies, joints, force elements and driveline. Its drivers read `model` as the system runs.
+void build( chrono::ChSystem &system, Model *model );
+
+// The reference solver settings (U14, U23): HHT with light numerical damping,
+// and a direct sparse solver. Optional, and numerics only (D35, D102).
+void configureSolver( chrono::ChSystem &system );
+
+// The starting state's accelerations. Call it once, after build() and any
+// change to the starting position, before the first step: HHT reads them,
+// and left at zero the whole run lags by half a step (U21).
+void start( chrono::ChSystem &system );
+
+// The outputs at time t, for the system's current state: outputCount values.
+void outputs( const Model *model, double t, double values[] );
+
+}  // namespace openDiff
+
+//// openDiff_chrono.cpp
+// openDiff_chrono.cpp -- OpenDiff.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone; openDiff_chrono.h says how to use it.
+
+#include "openDiff_chrono.h"
+
+#include <math.h>
+#include <string>
+
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+
+using namespace chrono;
+
+namespace openDiff {
+
+namespace {
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+// The signal graph (U17): one member per node, evaluated in index order.
+struct Signals
+{
+    double     s0;  // no signal
+    double     s1;  // throttle
+    double     s2;  // engine_speed
+    double     s3;  // left_speed
+    double     s4;  // right_speed
+};
+
+void Signals_evaluate( const Model *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = model->throttle;
+    s->s2 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s3 = dof( *model->jLeft, *model->diff_case, *model->bLeft, true, LEVEL_VEL );
+    s->s4 = dof( *model->jRight, *model->diff_case, *model->bRight, true, LEVEL_VEL );
+}
+
+// One of a differential's own shafts: massless, but Chrono ignores a zero (U23).
+std::shared_ptr<ChShaft> Differential_shaft( ChSystem &system, const std::string &name )
+{
+    auto shaft = chrono_types::make_shared<ChShaft>();
+    shaft->SetName( name );
+    shaft->SetInertia( 1e-06 );
+    system.AddShaft( shaft );
+    return shaft;
+}
+
+// Tie a shaft to the case's spin about `axis`, in the case's frame.
+std::shared_ptr<ChShaftBodyRotation> Differential_tie( ChSystem &system, std::shared_ptr<ChShaft> shaft, std::shared_ptr<ChBody> body,
+                                                       const ChVector3d &axis )
+{
+    auto tie = chrono_types::make_shared<ChShaftBodyRotation>();
+    tie->Initialize( shaft, body, axis );
+    system.Add( tie );
+    return tie;
+}
+
+// r1 w1 + r2 w2 + r3 w3 = 0, on three shafts' speeds.
+std::shared_ptr<ChShaftsPlanetary> Differential_gear( ChSystem &system, std::shared_ptr<ChShaft> shaft1, std::shared_ptr<ChShaft> shaft2,
+                                                      std::shared_ptr<ChShaft> shaft3, double r1, double r2, double r3 )
+{
+    auto gear = chrono_types::make_shared<ChShaftsPlanetary>();
+    gear->Initialize( shaft1, shaft2, shaft3 );
+    gear->SetTransmissionRatios( r1, r2, r3 );
+    system.Add( gear );
+    return gear;
+}
+
+// An open differential: relative to its case, left + right = 2 input / ratio.
+// The case takes the reaction about both axes, through the shafts tied to it.
+// Chrono's ChShaftsGearboxAngled turns the case the wrong way (U25).
+void Differential_build( ChSystem &system, Differential *d, const std::string &name, std::shared_ptr<ChShaft> input, std::shared_ptr<ChShaft> left,
+                         std::shared_ptr<ChShaft> right, std::shared_ptr<ChBody> body, const ChVector3d &axis, const ChVector3d &outputAxis, double ratio )
+{
+    d->caseInput     = Differential_shaft( system, name + ".caseInput" );
+    d->caseOutput    = Differential_shaft( system, name + ".caseOutput" );
+    d->pinion        = Differential_shaft( system, name + ".pinion" );
+    d->carrier       = Differential_shaft( system, name + ".carrier" );
+    d->caseInputTie  = Differential_tie( system, d->caseInput, body, axis );
+    d->caseOutputTie = Differential_tie( system, d->caseOutput, body, outputAxis );
+    d->relative      = Differential_gear( system, d->pinion, input, d->caseInput, -1, 1, -1 );
+    d->finalDrive    = Differential_gear( system, d->carrier, d->caseOutput, d->pinion, -1, 1, 1 / ratio );
+    d->split         = Differential_gear( system, d->carrier, left, right, -2, 1, 1 );
+}
+
+// Where x falls in a strictly increasing grid: between entries *i and *j, a
+// fraction *f of the way along, and held at its ends (clamp).
+void Map_locate( const double *grid, int count, double x, int *i, int *j, double *f )
+{
+    *i = 0;
+    *f = 0;
+    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;
+    *j = *i < count - 1 ? *i + 1 : *i;
+    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );
+}
+
+// A map over two axes, linear between its entries: values has a row for each
+// entry of `rows` and a column for each entry of `columns`.
+double Map_lookup( const double *rows, int rowCount, const double *columns, int columnCount, const double *values, double a, double b )
+{
+    int    r0, r1, c0, c1;
+    double f, g;
+    Map_locate( rows, rowCount, a, &r0, &r1, &f );
+    Map_locate( columns, columnCount, b, &c0, &c1, &g );
+    const double *low  = values + r0 * columnCount;
+    const double *high = values + r1 * columnCount;
+    return ( 1 - f ) * ( ( 1 - g ) * low[c0] + g * low[c1] ) + f * ( ( 1 - g ) * high[c0] + g * high[c1] );
+}
+
+// An engine's torque: on its shaft, and the opposite on its case, about an
+// axis fixed in the case (D50, D57). `spin` is the shaft's, relative to the case.
+struct EngineLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *torque )( const Model *model, double t, double spin );
+    ChVector3d axis;                         // in the case's frame
+
+    EngineLoad( const Model *m, std::shared_ptr<ChShaft> shaft, std::shared_ptr<ChBody> engineCase, const ChVector3d &a,
+                double ( *law )( const Model *, double, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( shaft ), std::static_pointer_cast<ChLoadable>( engineCase ) ),
+          model( m ), torque( law ), axis( a )
+    {
+    }
+    EngineLoad *Clone() const override { return new EngineLoad( *this ); }
+    bool IsStiff() override { return true; }     // the torque's slope reaches HHT's Newton steps
+
+    // The speeds are the shaft's one, then the case's linear three and its
+    // angular three, which are in its own frame. Q is laid out the same way.
+    void ComputeQ( ChState *, ChStateDelta *w ) override
+    {
+        double     shaft = w != nullptr ? ( *w )( 0 ) : std::dynamic_pointer_cast<ChShaft>( loadables[0] )->GetPosDt();
+        ChVector3d turn  = w != nullptr ? ChVector3d( ( *w )( 4 ), ( *w )( 5 ), ( *w )( 6 ) )
+                                        : std::dynamic_pointer_cast<ChBody>( loadables[1] )->GetAngVelLocal();
+        double     value = torque( model, GetChTime(), shaft - turn.Dot( axis ) );
+        load_Q.setZero();
+        load_Q( 0 ) = value;
+        load_Q( 4 ) = -value * axis.x();
+        load_Q( 5 ) = -value * axis.y();
+        load_Q( 6 ) = -value * axis.z();
+    }
+};
+
+// engine.torque: the map engineTorque, N m, over throttle and spin (rad/s); engine.throttle <- #1
+double Engine_0( const Model *model, double t, double spin )
+{
+    static const double rows[]    = { 0, 1 };
+    static const double columns[] = { 0, 628.3185307179587 };
+    static const double values[]  = { 0, -60,  200, 0 };
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return Map_lookup( rows, 2, columns, 2, values, s.s1, spin );
+}
+
+}  // namespace
+
+const char *const outputNames[outputCount] = { "engine_speed", "left_speed", "right_speed" };
+
+void outputs( const Model *model, double t, double values[] )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    values[0] = s.s2;
+    values[1] = s.s3;
+    values[2] = s.s4;
+}
+
+void build( ChSystem &system, Model *model )
+{
+    system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    // Bodies: mass, the inertia about the cg in root axes (diagonal, then
+    // xy xz yz), and the cg.
+    model->world = chrono_types::make_shared<ChBody>();
+    model->world->SetName( "world" );
+    model->world->SetFixed( true );
+    system.AddBody( model->world );
+
+    // bLeft
+    model->bLeft = chrono_types::make_shared<ChBody>();
+    model->bLeft->SetName( "bLeft" );
+    model->bLeft->SetMass( 20 );
+    model->bLeft->SetInertia( ChMatrix33d( ChVector3d( 0.6, 1, 0.6 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bLeft->SetPos( ChVector3d( 0, 0.75, 0 ) );
+    system.AddBody( model->bLeft );
+
+    // bRight
+    model->bRight = chrono_types::make_shared<ChBody>();
+    model->bRight->SetName( "bRight" );
+    model->bRight->SetMass( 30 );
+    model->bRight->SetInertia( ChMatrix33d( ChVector3d( 0.9, 1.5, 0.9 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bRight->SetPos( ChVector3d( 0, -0.75, 0 ) );
+    system.AddBody( model->bRight );
+
+    // engine.case
+    model->engine_case = chrono_types::make_shared<ChBody>();
+    model->engine_case->SetName( "engine.case" );
+    model->engine_case->SetMass( 100 );
+    model->engine_case->SetInertia( ChMatrix33d( ChVector3d( 5, 5, 5 ), ChVector3d( 0, 0, 0 ) ) );
+    model->engine_case->SetPos( ChVector3d( 1, 0, 0 ) );
+    system.AddBody( model->engine_case );
+
+    // diff.case
+    model->diff_case = chrono_types::make_shared<ChBody>();
+    model->diff_case->SetName( "diff.case" );
+    model->diff_case->SetMass( 40 );
+    model->diff_case->SetInertia( ChMatrix33d( ChVector3d( 2, 2, 2 ), ChVector3d( 0, 0, 0 ) ) );
+    model->diff_case->SetPos( ChVector3d( 0, 0, 0 ) );
+    system.AddBody( model->diff_case );
+
+    // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
+
+    // lock: lock, world -> engine.case
+    model->lock = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->lock->Initialize( model->engine_case, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->lock->SetName( "lock" );
+    system.AddLink( model->lock );
+
+    // fixed: lock, engine.case -> diff.case
+    model->fixed = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed->Initialize( model->diff_case, model->engine_case, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed->SetName( "fixed" );
+    system.AddLink( model->fixed );
+
+    // jLeft: revolute, diff.case -> bLeft
+    model->jLeft = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->jLeft->Initialize( model->bLeft, model->diff_case, ChFramed( ChVector3d( 0, 0.75, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
+    model->jLeft->SetName( "jLeft" );
+    system.AddLink( model->jLeft );
+
+    // jRight: revolute, diff.case -> bRight
+    model->jRight = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->jRight->Initialize( model->bRight, model->diff_case, ChFramed( ChVector3d( 0, -0.75, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
+    model->jRight->SetName( "jRight" );
+    system.AddLink( model->jRight );
+
+    // The driveline: shafts, the bodies that turn with them, gears and engines.
+
+    // engine.crank
+    model->engine_crank = chrono_types::make_shared<ChShaft>();
+    model->engine_crank->SetName( "engine_crank" );
+    model->engine_crank->SetInertia( 0.2 );  // kg m2
+    system.AddShaft( model->engine_crank );
+
+    // diff.left
+    model->diff_left = chrono_types::make_shared<ChShaft>();
+    model->diff_left->SetName( "diff_left" );
+    model->diff_left->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->diff_left );
+
+    // diff.right
+    model->diff_right = chrono_types::make_shared<ChShaft>();
+    model->diff_right->SetName( "diff_right" );
+    model->diff_right->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->diff_right );
+
+    // diff_left turns with bLeft, about this axis of the body
+    model->diff_left_bLeft = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->diff_left_bLeft->Initialize( model->diff_left, model->bLeft, ChVector3d( 0, 1, 0 ) );
+    system.Add( model->diff_left_bLeft );
+
+    // diff_right turns with bRight, about this axis of the body
+    model->diff_right_bRight = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->diff_right_bRight->Initialize( model->diff_right, model->bRight, ChVector3d( 0, 1, 0 ) );
+    system.Add( model->diff_right_bRight );
+
+    // diff: left + right = 2 input / 5, relative to diff.case, which takes the reaction
+    Differential_build( system, &model->diff, "diff", model->engine_crank, model->diff_left, model->diff_right, model->diff_case,
+                        ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), 5 );
+
+    model->loads = chrono_types::make_shared<ChLoadContainer>();
+    system.Add( model->loads );
+
+    // engine: its torque on engine_crank, and the reaction on engine.case
+    model->engine = chrono_types::make_shared<EngineLoad>( model, model->engine_crank, model->engine_case, ChVector3d( 1, 0, 0 ), Engine_0 );
+    model->loads->Add( model->engine );
+}
+
+void configureSolver( ChSystem &system )
+{
+    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
+    system.SetTimestepperType( ChTimestepper::Type::HHT );
+    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
+    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
+    hht->SetMaxIters( 20 );
+    hht->SetAbsTolerances( 1e-10 );
+    hht->SetStepControl( false );
+}
+
+void start( ChSystem &system )
+{
+    // Chrono's acceleration-level assembly finds them by finite differences,
+    // which moves the state a little: keep the accelerations, and put the
+    // positions and velocities back exactly.
+    system.Setup();
+    system.Update();
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );
+    double       t = 0;
+    system.StateGather( x, v, t );
+    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );
+    system.StateGatherAcceleration( a );
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    system.StateScatterAcceleration( a );
+}
+
+}  // namespace openDiff
+
+//// openDiff_ombd.cpp
+// openDiff_ombd.cpp -- the OMBD adapter over openDiff_chrono.h, written by
+// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.
+//
+// It implements ombd_adapter.h, the C interface every engine's adapter
+// shares, so a driver runs OpenDiff.ombd without knowing it's Chrono underneath.
+// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it
+// statically with an OMBD_FUNCTION_PREFIX.
+
+#include "ombd_adapter.h"
+#include "openDiff_chrono.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "chrono/physics/ChSystemNSC.h"
+
+using namespace chrono;
+
+// One run of the model: the system it owns, and the model's parts.
+struct OmbdInstance
+{
+    ChSystemNSC system;
+    openDiff::Model model;
+};
+
+namespace {
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+enum Kind
+{
+    JOINT_LOCK,
+    JOINT_REVOLUTE,
+    JOINT_PRISMATIC,
+    JOINT_SPHERICAL,
+    JOINT_UNIVERSAL,
+    JOINT_DISTANCE,
+};
+
+// The angle between two directions, rad; robust near 0 and pi.
+double angleBetween( const ChVector3d &a, const ChVector3d &b )
+{
+    return atan2( a.Cross( b ).Length(), a.Dot( b ) );
+}
+
+// The angle of the rotation that takes frame 2's axes to frame 1's, rad.
+double rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )
+{
+    ChMatrix33d r   = r2.transpose() * r1;
+    double      sx  = r( 2, 1 ) - r( 1, 2 );
+    double      sy  = r( 0, 2 ) - r( 2, 0 );
+    double      sz  = r( 1, 0 ) - r( 0, 1 );
+    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );
+    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );
+    return atan2( sin, cos );
+}
+
+// How far a joint has drifted from what it constrains, measured from its
+// two frames rather than from Chrono's own residuals: `pos` in m (the gap
+// in the directions it holds) and `rot` in rad (the angle by which the
+// axes it holds have turned apart). Zero for a joint exactly closed.
+void drift( const ChLink &link, Kind kind, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+
+    if ( kind == JOINT_DISTANCE )
+    {
+        const ChLinkDistance &distance = static_cast<const ChLinkDistance &>( link );
+        *pos = fabs( distance.GetCurrentDistance() - distance.GetImposedDistance() );
+        return;
+    }
+
+    ChFramed    frame1 = link.GetFrame1Abs();
+    ChFramed    frame2 = link.GetFrame2Abs();
+    ChMatrix33d r1     = frame1.GetRotMat();
+    ChMatrix33d r2     = frame2.GetRotMat();
+    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();
+
+    switch ( kind )
+    {
+    case JOINT_LOCK:
+        *pos = gap.Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    case JOINT_REVOLUTE:
+        // The axes stay parallel; the angle about them is the free DOF.
+        *pos = gap.Length();
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_PRISMATIC:
+    {
+        // The gap off the axis, and any turn at all (rz is held too).
+        ChVector3d z = r2.GetAxisZ();
+        *pos = ( gap - z * gap.Dot( z ) ).Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    }
+    case JOINT_SPHERICAL:
+        *pos = gap.Length();
+        break;
+    case JOINT_UNIVERSAL:
+        // Frame 1 is the base: its x pin stays square to the follower's y pin.
+        *pos = gap.Length();
+        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case JOINT_DISTANCE:
+        break;
+    }
+}
+
+// Fold one joint's drift into the worst so far.
+void worstDrift( const ChLink &link, Kind kind, double *worstPos, double *worstRot )
+{
+    double pos = 0;
+    double rot = 0;
+    drift( link, kind, &pos, &rot );
+    if ( pos > *worstPos ) *worstPos = pos;
+    if ( rot > *worstRot ) *worstRot = rot;
+}
+
+// Set a revolute or prismatic joint's DOF before the run starts, by moving
+// its follower about or along the joint axis, then re-assembling. A harness
+// hook, until the language spells initial conditions (D32).
+void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool revolute, double value )
+{
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d origin = frame2.GetPos();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+
+    if ( revolute )
+    {
+        ChQuaterniond turn;
+        turn.SetFromAngleAxis( value, z );
+        follower.SetPos( origin + turn.Rotate( follower.GetPos() - origin ) );
+        follower.SetRot( turn * follower.GetRot() );
+    }
+    else
+    {
+        follower.SetPos( follower.GetPos() + z * value );
+    }
+
+    // The motor of a driven DOF would fight this, and other joints on the
+    // follower may now be violated: let Chrono close them.
+    system.DoAssembly( AssemblyAnalysis::Level::POSITION );
+}
+
+// The revolute and prismatic joints' DOFs, in IR order.
+const char *const jointNames[] = { "jLeft.angle", "jRight.angle" };
+
+const char *const inputNames[] = { "throttle" };
+
+const OmbdDescription description =
+{
+    OMBD_ADAPTER_VERSION,
+    "openDiff",
+    "OpenDiff.ombd",
+    "chrono",
+    5,  // horizon, s (0: none given)
+    0.01,  // output period, s (0: none given)
+    openDiff::outputCount, openDiff::outputNames,
+    1, inputNames,
+    0, nullptr,  // knobs (D35): none yet
+    2, jointNames,
+};
+
+}  // namespace
+
+int OMBD_NAME( ombd_version )( void )
+{
+    return OMBD_ADAPTER_VERSION;
+}
+
+const OmbdDescription *OMBD_NAME( ombd_describe )( void )
+{
+    return &description;
+}
+
+OmbdInstance *OMBD_NAME( ombd_instantiate )( void )
+{
+    OmbdInstance *instance = nullptr;
+    try
+    {
+        instance = new OmbdInstance();
+        openDiff::build( instance->system, &instance->model );
+        openDiff::configureSolver( instance->system );
+        return instance;
+    }
+    catch ( ... )
+    {
+        delete instance;
+        return nullptr;
+    }
+}
+
+void OMBD_NAME( ombd_free )( OmbdInstance *instance )
+{
+    delete instance;
+}
+
+int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )
+{
+    (void)instance;
+    (void)name;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )
+{
+    openDiff::Model &m = instance->model;
+    try
+    {
+        if ( strcmp( joint, "jLeft" ) == 0 )
+        {
+            setInitial( instance->system, *m.jLeft, *m.bLeft, true, value );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "jRight" ) == 0 )
+        {
+            setInitial( instance->system, *m.jRight, *m.bRight, true, value );
+            return OMBD_OK;
+        }
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_start )( OmbdInstance *instance )
+{
+    try
+    {
+        openDiff::start( instance->system );
+        return OMBD_OK;
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )
+{
+    instance->model.throttle = values[0];
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
+{
+    try
+    {
+        instance->system.DoStepDynamics( h );
+        return OMBD_OK;
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
+{
+    return instance->system.GetChTime();
+}
+
+int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
+{
+    openDiff::outputs( &instance->model, instance->system.GetChTime(), values );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )
+{
+    const openDiff::Model &m = instance->model;
+    values[0] = dof( *m.jLeft, *m.diff_case, *m.bLeft, true, LEVEL_POS );
+    values[1] = dof( *m.jRight, *m.diff_case, *m.bRight, true, LEVEL_POS );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+    const openDiff::Model &m = instance->model;
+    worstDrift( *m.lock, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed, JOINT_LOCK, pos, rot );
+    worstDrift( *m.jLeft, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.jRight, JOINT_REVOLUTE, pos, rot );
+    return OMBD_OK;
+}

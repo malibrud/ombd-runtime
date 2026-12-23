@@ -21,6 +21,9 @@
 //     body on it is tied by ChShaftBodyRotation; the body keeps its inertia.
 //   - a gear is ChShaftsGearbox with the case as its truss. Chrono's ratio is
 //     output over input, the reciprocal of the IR's (D59).
+//   - a differential is ChShaftsPlanetary parts, and massless shafts that ride
+//     on the case to give them speeds relative to it (U25). Chrono's own
+//     ChShaftsGearboxAngled turns the case the wrong way.
 //   - an engine is a generated ChLoad on its shaft and its case, with the
 //     torque map's derivatives in HHT's Newton steps.
 //   - each body starts with its axes along the root's, so an axis at assembly
@@ -203,6 +206,7 @@ struct ChronoNames
     uint32_t  rotors;                        // ... and so on
     uint32_t  ties;
     uint32_t  gears;
+    uint32_t  differentials;
     uint32_t  engines;
     uint32_t  inputs;
     uint32_t  loads;                         // the one ChLoadContainer, when there is an engine or a bushing
@@ -221,7 +225,7 @@ static const char *const chronoReserved[] =
     "requires", "return", "short", "signed", "sizeof", "static", "static_assert", "static_cast", "struct",
     "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename",
     "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
-    "Model", "chrono", "std",
+    "Model", "Differential", "chrono", "std",
 };
 
 static bool ChronoNames_isReserved( const char *text )
@@ -284,7 +288,8 @@ static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
     names->rotors  = names->forces + ir->forceCount;
     names->ties    = names->rotors + ir->rotorCount;
     names->gears   = names->ties + ir->tieCount;
-    names->engines = names->gears + ir->gearCount;
+    names->differentials = names->gears + ir->gearCount;
+    names->engines = names->differentials + ir->differentialCount;
     names->inputs  = names->engines + ir->engineCount;
     names->loads   = names->inputs + ir->inputCount;
     uint32_t count = names->loads + 1;
@@ -309,6 +314,10 @@ static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
         ChronoNames_add( names, names->ties + i, text, (uint32_t)strlen( text ) );
     }
     for ( uint32_t i = 0 ; i < ir->gearCount ; i++ )   ChronoNames_add( names, names->gears + i, ir->gears[i].name, ir->gears[i].length );
+    for ( uint32_t i = 0 ; i < ir->differentialCount ; i++ )
+    {
+        ChronoNames_add( names, names->differentials + i, ir->differentials[i].name, ir->differentials[i].length );
+    }
     for ( uint32_t i = 0 ; i < ir->engineCount ; i++ ) ChronoNames_add( names, names->engines + i, ir->engines[i].name, ir->engines[i].length );
     for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )  ChronoNames_add( names, names->inputs + i, ir->inputs[i].name, ir->inputs[i].length );
     ChronoNames_add( names, names->loads, "loads", 5 );
@@ -327,6 +336,7 @@ static const char *ChronoNames_force( const ChronoNames *names, uint32_t i ) { r
 static const char *ChronoNames_rotor( const ChronoNames *names, uint32_t i ) { return names->members[ names->rotors + i ]; }
 static const char *ChronoNames_tie( const ChronoNames *names, uint32_t i )   { return names->members[ names->ties + i ]; }
 static const char *ChronoNames_gear( const ChronoNames *names, uint32_t i )  { return names->members[ names->gears + i ]; }
+static const char *ChronoNames_differential( const ChronoNames *names, uint32_t i ) { return names->members[ names->differentials + i ]; }
 static const char *ChronoNames_engine( const ChronoNames *names, uint32_t i ) { return names->members[ names->engines + i ]; }
 static const char *ChronoNames_input( const ChronoNames *names, uint32_t i ) { return names->members[ names->inputs + i ]; }
 
@@ -714,6 +724,74 @@ static const char chronoTextBushing[] =
     "    }\n"
     "};\n";
 
+// In <model>_chrono.h, before Model.
+static const char chronoTextDifferential[] =
+"// What an open differential adds to the shafts it joins (D51, D225): massless\n"
+"// shafts, and the gears between them. Shaft speeds are absolute, and its law is\n"
+"// relative to its case, so two of the shafts carry the case's own spin.\n"
+"struct Differential\n"
+"{\n"
+"    std::shared_ptr<chrono::ChShaft> caseInput;   // the case's spin about the input's axis\n"
+"    std::shared_ptr<chrono::ChShaft> caseOutput;  // and about the outputs'\n"
+"    std::shared_ptr<chrono::ChShaft> pinion;      // the input's spin relative to the case\n"
+"    std::shared_ptr<chrono::ChShaft> carrier;     // about the outputs' axis\n"
+"    std::shared_ptr<chrono::ChShaftBodyRotation> caseInputTie;\n"
+"    std::shared_ptr<chrono::ChShaftBodyRotation> caseOutputTie;\n"
+"    std::shared_ptr<chrono::ChShaftsPlanetary> relative;    // pinion = input - caseInput\n"
+"    std::shared_ptr<chrono::ChShaftsPlanetary> finalDrive;  // carrier - caseOutput = pinion / ratio\n"
+"    std::shared_ptr<chrono::ChShaftsPlanetary> split;       // left + right = 2 carrier\n"
+"};\n";
+
+// In <model>_chrono.cpp. The inertia is CHRONO_MASSLESS_INERTIA.
+static const char chronoTextDifferentialBuild[] =
+"// One of a differential's own shafts: massless, but Chrono ignores a zero (U23).\n"
+"std::shared_ptr<ChShaft> Differential_shaft( ChSystem &system, const std::string &name )\n"
+"{\n"
+"    auto shaft = chrono_types::make_shared<ChShaft>();\n"
+"    shaft->SetName( name );\n"
+"    shaft->SetInertia( 1e-06 );\n"
+"    system.AddShaft( shaft );\n"
+"    return shaft;\n"
+"}\n"
+"\n"
+"// Tie a shaft to the case's spin about `axis`, in the case's frame.\n"
+"std::shared_ptr<ChShaftBodyRotation> Differential_tie( ChSystem &system, std::shared_ptr<ChShaft> shaft, std::shared_ptr<ChBody> body,\n"
+"                                                       const ChVector3d &axis )\n"
+"{\n"
+"    auto tie = chrono_types::make_shared<ChShaftBodyRotation>();\n"
+"    tie->Initialize( shaft, body, axis );\n"
+"    system.Add( tie );\n"
+"    return tie;\n"
+"}\n"
+"\n"
+"// r1 w1 + r2 w2 + r3 w3 = 0, on three shafts' speeds.\n"
+"std::shared_ptr<ChShaftsPlanetary> Differential_gear( ChSystem &system, std::shared_ptr<ChShaft> shaft1, std::shared_ptr<ChShaft> shaft2,\n"
+"                                                      std::shared_ptr<ChShaft> shaft3, double r1, double r2, double r3 )\n"
+"{\n"
+"    auto gear = chrono_types::make_shared<ChShaftsPlanetary>();\n"
+"    gear->Initialize( shaft1, shaft2, shaft3 );\n"
+"    gear->SetTransmissionRatios( r1, r2, r3 );\n"
+"    system.Add( gear );\n"
+"    return gear;\n"
+"}\n"
+"\n"
+"// An open differential: relative to its case, left + right = 2 input / ratio.\n"
+"// The case takes the reaction about both axes, through the shafts tied to it.\n"
+"// Chrono's ChShaftsGearboxAngled turns the case the wrong way (U25).\n"
+"void Differential_build( ChSystem &system, Differential *d, const std::string &name, std::shared_ptr<ChShaft> input, std::shared_ptr<ChShaft> left,\n"
+"                         std::shared_ptr<ChShaft> right, std::shared_ptr<ChBody> body, const ChVector3d &axis, const ChVector3d &outputAxis, double ratio )\n"
+"{\n"
+"    d->caseInput     = Differential_shaft( system, name + \".caseInput\" );\n"
+"    d->caseOutput    = Differential_shaft( system, name + \".caseOutput\" );\n"
+"    d->pinion        = Differential_shaft( system, name + \".pinion\" );\n"
+"    d->carrier       = Differential_shaft( system, name + \".carrier\" );\n"
+"    d->caseInputTie  = Differential_tie( system, d->caseInput, body, axis );\n"
+"    d->caseOutputTie = Differential_tie( system, d->caseOutput, body, outputAxis );\n"
+"    d->relative      = Differential_gear( system, d->pinion, input, d->caseInput, -1, 1, -1 );\n"
+"    d->finalDrive    = Differential_gear( system, d->carrier, d->caseOutput, d->pinion, -1, 1, 1 / ratio );\n"
+"    d->split         = Differential_gear( system, d->carrier, left, right, -2, 1, 1 );\n"
+"}\n";
+
 static const char chronoTextEngine[] =
     "// An engine's torque: on its shaft, and the opposite on its case, about an\n"
     "// axis fixed in the case (D50, D57). `spin` is the shaft's, relative to the case.\n"
@@ -994,17 +1072,19 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
     if ( ChronoEmit_hasForce( ir, IR_FORCE_TSDA ) ) ChronoEmit_append( w, "#include \"chrono/physics/ChLinkTSDA.h\"\n" );
     if ( loads ) ChronoEmit_append( w, "#include \"chrono/physics/ChLoad.h\"\n#include \"chrono/physics/ChLoadContainer.h\"\n" );
     if ( ir->rotorCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaft.h\"\n" );
-    if ( ir->tieCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftBodyConstraint.h\"\n" );
+    if ( ir->tieCount > 0 || ir->differentialCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftBodyConstraint.h\"\n" );
     if ( ir->gearCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftsGearbox.h\"\n" );
+    if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftsPlanetary.h\"\n" );
     ChronoEmit_append( w, "#include \"chrono/physics/ChSystem.h\"\n"
                           "\n"
                           "namespace %s {\n"
-                          "\n"
-                          "// The model's parts, by their names in %s. build() fills it.\n"
+                          "\n", ns );
+    if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "%s\n", chronoTextDifferential );
+    ChronoEmit_append( w, "// The model's parts, by their names in %s. build() fills it.\n"
                           "struct Model\n"
                           "{\n"
                           "    // Bodies. world is fixed.\n",
-                       ns, sources );
+                       sources );
     for ( uint32_t i = 0 ; i < ir->bodyCount ; i++ )
     {
         ChronoEmit_append( w, "    std::shared_ptr<chrono::ChBody> %s;\n", ChronoNames_body( names, i ) );
@@ -1050,6 +1130,12 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
         const IrGear *g = &ir->gears[i];
         ChronoEmit_append( w, "    std::shared_ptr<chrono::ChShaftsGearbox> %s;  // in %.*s: %s -> %s\n", ChronoNames_gear( names, i ),
                            (int)g->labelLength, g->label, ChronoNames_rotor( names, g->input ), ChronoNames_rotor( names, g->output ) );
+    }
+    for ( uint32_t i = 0 ; i < ir->differentialCount ; i++ )
+    {
+        const IrDifferential *d = &ir->differentials[i];
+        ChronoEmit_append( w, "    Differential %s;  // %s -> %s, %s\n", ChronoNames_differential( names, i ), ChronoNames_rotor( names, d->input ),
+                           ChronoNames_rotor( names, d->left ), ChronoNames_rotor( names, d->right ) );
     }
     for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
     {
@@ -1315,6 +1401,25 @@ static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const Chro
         ChronoEmit_append( w, " );\n    system.Add( model->%s );\n", member );
     }
 
+    for ( uint32_t i = 0 ; i < ir->differentialCount ; i++ )
+    {
+        const IrDifferential *d      = &ir->differentials[i];
+        const char           *member = ChronoNames_differential( names, i );
+        ChronoEmit_append( w, "\n    // %.*s: left + right = 2 input / ", (int)d->length, d->name );
+        ChronoEmit_number( w, d->ratio );
+        ChronoEmit_append( w, ", relative to %.*s, which takes the reaction\n"
+                              "    Differential_build( system, &model->%s, ", (int)ir->bodies[ d->body ].length, ir->bodies[ d->body ].name, member );
+        ChronoEmit_string( w, d->name, d->length, "" );
+        ChronoEmit_append( w, ", model->%s, model->%s, model->%s, model->%s,\n                        ", ChronoNames_rotor( names, d->input ),
+                           ChronoNames_rotor( names, d->left ), ChronoNames_rotor( names, d->right ), ChronoNames_body( names, d->body ) );
+        ChronoEmit_vector( w, ir->rotors[ d->input ].axis );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_vector( w, ir->rotors[ d->left ].axis );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_number( w, d->ratio );
+        ChronoEmit_append( w, " );\n" );
+    }
+
     if ( ir->engineCount == 0 ) return;
     const char *loads = names->members[ names->loads ];
     if ( !ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) ) ChronoEmit_loads( w, names );   // else the first bushing has made it
@@ -1348,8 +1453,9 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "#include \"%s_chrono.h\"\n"
                           "\n"
                           "#include <math.h>\n"
+                          "%s"
                           "\n",
-                       ns, sources, ns, ns );
+                       ns, sources, ns, ns, ir->differentialCount > 0 ? "#include <string>\n" : "" );
     if ( ir->driverCount > 0 ) ChronoEmit_append( w, "#include \"chrono/functions/ChFunctionLambda.h\"\n" );
     ChronoEmit_append( w, "#include \"chrono/solver/ChDirectSolverLS.h\"\n"
                           "#include \"chrono/timestepper/ChTimestepperHHT.h\"\n"
@@ -1358,12 +1464,13 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "\n"
                           "namespace %s {\n", ns );
 
-    if ( graph || mounts )
+    if ( graph || mounts || ir->differentialCount > 0 )
     {
         ChronoEmit_append( w, "\nnamespace {\n" );
         if ( dofs ) ChronoEmit_append( w, "\n%s\n%s", chronoTextLevel, chronoTextDof );
         if ( graph ) ChronoEmit_signals( w, ir, names );
         if ( mounts ) ChronoEmit_append( w, "\n%s", chronoTextBushing );
+        if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextDifferentialBuild );
         if ( ir->engineCount > 0 ) ChronoEmit_engineLaws( w, ir );
         ChronoEmit_append( w, "\n}  // namespace\n" );
     }

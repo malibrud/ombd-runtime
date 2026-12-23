@@ -1580,13 +1580,14 @@ static bool tryResolvePropertyValue( Loader *l, uint32_t unit, uint32_t value, c
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, value ), "'%s' takes a block, so its element is written in block form (§4.5)", property->name );
     }
-    if ( property->space == VALUE_LABEL )
+    if ( property->labels != NULL )
     {
         // A label is looked up among the property's own labels, never as a name (D124).
         uint32_t    length = 0;
         const char *label  = Loader_kind( l, unit, value ) == NODE_NAME ? Loader_text( l, unit, Loader_node( l, unit, value )->token, &length ) : NULL;
         if ( label == NULL || !PropertyInfo_hasLabel( property, label, length ) )
         {
+            if ( property->space == VALUE_EXPRESSION ) return tryResolveExpression( l, unit, value, scope );
             char choices[96];
             snprintf( choices, sizeof( choices ), "%s", property->labels );
             for ( char *space = strchr( choices, ' ' ) ; space != NULL ; space = strchr( space + 1, ' ' ) ) *space = '/';

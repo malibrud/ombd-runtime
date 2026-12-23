@@ -1,0 +1,384 @@
+28:1 SOURCE
+  28:1 DECLARATION
+    28:1 NAME 'gravity'
+    28:10 ITEMS
+      28:10 QUANTITY
+        28:10 LIST
+          28:11 NUMBER '0'
+          28:14 NUMBER '0'
+          28:17 UNARY '-'
+            28:18 NUMBER '9.81'
+        28:24 UNIT 'm/s2'
+  30:1 SYSTEM
+    30:8 NAME 'openDiff'
+    30:17 BLOCK
+      32:3 DECLARATION
+        32:3 NAME 'units'
+        32:10 ITEMS
+          32:10 NAME 'm'
+          32:13 NAME 'kg'
+      33:3 DECLARATION
+        33:3 NAME 'axes'
+        33:9 ITEMS
+          33:9 NAME 'FLU'
+      36:3 SCOPE
+        36:3 NAME 'points'
+        36:10 BLOCK
+          37:5 DEFINITION
+            37:5 NAME 'engine_at'
+            37:17 ITEMS
+              37:17 POINT
+                37:18 NUMBER '1.0'
+                37:24 NUMBER '0'
+                37:30 NUMBER '0'
+          38:5 DEFINITION
+            38:5 NAME 'diff_at'
+            38:17 ITEMS
+              38:17 POINT
+                38:18 NUMBER '0'
+                38:24 NUMBER '0'
+                38:30 NUMBER '0'
+          39:5 DEFINITION
+            39:5 NAME 'left_hub'
+            39:17 ITEMS
+              39:17 POINT
+                39:18 NUMBER '0'
+                39:24 NUMBER '0.75'
+                39:30 NUMBER '0'
+          40:5 DEFINITION
+            40:5 NAME 'right_hub'
+            40:17 ITEMS
+              40:17 POINT
+                40:18 NUMBER '0'
+                40:23 UNARY '-'
+                  40:24 NUMBER '0.75'
+                40:30 NUMBER '0'
+      43:3 SCOPE
+        43:3 NAME 'bodies'
+        43:10 BLOCK
+          44:5 SCOPE
+            44:5 NAME 'bLeft'
+            44:12 BLOCK
+              44:14 DECLARATION
+                44:14 NAME 'mass'
+                44:20 ITEMS
+                  44:20 QUANTITY
+                    44:20 NUMBER '20'
+                    44:23 UNIT 'kg'
+              44:28 DECLARATION
+                44:28 NAME 'cg'
+                44:32 ITEMS
+                  44:32 NAME 'left_hub'
+              44:44 DECLARATION
+                44:44 NAME 'inertia'
+                44:53 ITEMS
+                  44:53 QUANTITY
+                    44:53 CALL
+                      44:53 NAME 'diag'
+                      44:58 NUMBER '0.6'
+                      44:63 NUMBER '1.0'
+                      44:68 NUMBER '0.6'
+                    44:73 UNIT 'kg-m2'
+          45:5 SCOPE
+            45:5 NAME 'bRight'
+            45:12 BLOCK
+              45:14 DECLARATION
+                45:14 NAME 'mass'
+                45:20 ITEMS
+                  45:20 QUANTITY
+                    45:20 NUMBER '30'
+                    45:23 UNIT 'kg'
+              45:28 DECLARATION
+                45:28 NAME 'cg'
+                45:32 ITEMS
+                  45:32 NAME 'right_hub'
+              45:44 DECLARATION
+                45:44 NAME 'inertia'
+                45:53 ITEMS
+                  45:53 QUANTITY
+                    45:53 CALL
+                      45:53 NAME 'diag'
+                      45:58 NUMBER '0.9'
+                      45:63 NUMBER '1.5'
+                      45:68 NUMBER '0.9'
+                    45:73 UNIT 'kg-m2'
+      48:3 SCOPE
+        48:3 NAME 'maps'
+        48:8 BLOCK
+          49:5 DEFINITION
+            49:5 NAME 'engineTorque'
+            49:20 TYPED_BLOCK
+              49:20 NAME 'map'
+              49:24 BLOCK
+                50:7 AXIS 'in'
+                  50:11 NAME 'throttle'
+                  50:21 ITEMS
+                    50:21 LIST
+                      50:22 NUMBER '0'
+                      50:25 NUMBER '1'
+                51:7 AXIS 'in'
+                  51:11 NAME 'rpm'
+                  51:21 ITEMS
+                    51:21 QUANTITY
+                      51:21 LIST
+                        51:22 NUMBER '0'
+                        51:25 NUMBER '6000'
+                      51:31 UNIT 'rpm'
+                52:7 AXIS 'out'
+                  52:11 NAME 'torque'
+                  52:21 ITEMS
+                    52:21 QUANTITY
+                      52:21 GRID
+                        52:26 ROW
+                          52:26 NUMBER '0'
+                          52:29 UNARY '-'
+                            52:30 NUMBER '60'
+                        53:24 ROW
+                          53:24 NUMBER '200'
+                          53:31 NUMBER '0'
+                      53:36 UNIT 'N-m'
+                54:7 DECLARATION
+                  54:7 NAME 'interp'
+                  54:15 ITEMS
+                    54:15 NAME 'linear'
+      59:3 SCOPE
+        59:3 NAME 'components'
+        59:14 BLOCK
+          60:5 DECLARATION
+            60:5 NAME 'engine'
+            60:13 TYPED_BLOCK
+              60:13 NAME 'engine'
+              60:20 BLOCK
+                61:7 DECLARATION
+                  61:7 NAME 'torque'
+                  61:16 ITEMS
+                    61:16 NAME 'engineTorque'
+                62:7 DECLARATION
+                  62:7 NAME 'inertia'
+                  62:16 ITEMS
+                    62:16 QUANTITY
+                      62:16 NUMBER '0.2'
+                      62:20 UNIT 'kg-m2'
+                63:7 DECLARATION
+                  63:7 NAME 'axis'
+                  63:16 ITEMS
+                    63:16 LIST
+                      63:17 NUMBER '1'
+                      63:20 NUMBER '0'
+                      63:23 NUMBER '0'
+                64:7 DECLARATION
+                  64:7 NAME 'case'
+                  64:16 BLOCK
+                    64:18 DECLARATION
+                      64:18 NAME 'mass'
+                      64:24 ITEMS
+                        64:24 QUANTITY
+                          64:24 NUMBER '100'
+                          64:28 UNIT 'kg'
+                    64:33 DECLARATION
+                      64:33 NAME 'cg'
+                      64:37 ITEMS
+                        64:37 NAME 'engine_at'
+                    64:49 DECLARATION
+                      64:49 NAME 'inertia'
+                      64:58 ITEMS
+                        64:58 QUANTITY
+                          64:58 CALL
+                            64:58 NAME 'diag'
+                            64:63 NUMBER '5'
+                            64:66 NUMBER '5'
+                            64:69 NUMBER '5'
+                          64:72 UNIT 'kg-m2'
+          66:5 DECLARATION
+            66:5 NAME 'diff'
+            66:11 TYPED_BLOCK
+              66:11 NAME 'differential'
+              66:24 BLOCK
+                67:7 DECLARATION
+                  67:7 NAME 'ratio'
+                  67:20 ITEMS
+                    67:20 NUMBER '5'
+                68:7 DECLARATION
+                  68:7 NAME 'bias'
+                  68:20 ITEMS
+                    68:20 NAME 'open'
+                69:7 DECLARATION
+                  69:7 NAME 'axis'
+                  69:20 ITEMS
+                    69:20 LIST
+                      69:21 NUMBER '1'
+                      69:24 NUMBER '0'
+                      69:27 NUMBER '0'
+                70:7 DECLARATION
+                  70:7 NAME 'output_axis'
+                  70:20 ITEMS
+                    70:20 LIST
+                      70:21 NUMBER '0'
+                      70:24 NUMBER '1'
+                      70:27 NUMBER '0'
+                71:7 DECLARATION
+                  71:7 NAME 'case'
+                  71:20 BLOCK
+                    71:22 DECLARATION
+                      71:22 NAME 'mass'
+                      71:28 ITEMS
+                        71:28 QUANTITY
+                          71:28 NUMBER '40'
+                          71:31 UNIT 'kg'
+                    71:36 DECLARATION
+                      71:36 NAME 'cg'
+                      71:40 ITEMS
+                        71:40 NAME 'diff_at'
+                    71:50 DECLARATION
+                      71:50 NAME 'inertia'
+                      71:59 ITEMS
+                        71:59 QUANTITY
+                          71:59 CALL
+                            71:59 NAME 'diag'
+                            71:64 NUMBER '2'
+                            71:67 NUMBER '2'
+                            71:70 NUMBER '2'
+                          71:73 UNIT 'kg-m2'
+      75:3 SCOPE
+        75:3 NAME 'joints'
+        75:10 BLOCK
+          76:5 DECLARATION
+            76:5 NAME 'jLeft'
+            76:13 ITEMS
+              76:13 NAME 'revolute'
+              76:23 PROPERTY
+                76:23 NAME 'at'
+                76:27 NAME 'left_hub'
+              76:38 PROPERTY
+                76:38 NAME 'axis'
+                76:44 LIST
+                  76:45 NUMBER '0'
+                  76:48 NUMBER '1'
+                  76:51 NUMBER '0'
+          77:5 DECLARATION
+            77:5 NAME 'jRight'
+            77:13 ITEMS
+              77:13 NAME 'revolute'
+              77:23 PROPERTY
+                77:23 NAME 'at'
+                77:27 NAME 'right_hub'
+              77:38 PROPERTY
+                77:38 NAME 'axis'
+                77:44 LIST
+                  77:45 NUMBER '0'
+                  77:48 NUMBER '1'
+                  77:51 NUMBER '0'
+      80:3 SCOPE
+        80:3 NAME 'assembly'
+        80:12 BLOCK
+          81:5 CHAIN
+            81:5 NAME 'world'
+            81:11 SLOT
+              81:12 NAME 'lock'
+            81:18 ACCESS
+              81:18 NAME 'engine'
+              81:25 NAME 'case'
+            81:30 SLOT
+              81:31 NAME 'fixed'
+            81:38 ACCESS
+              81:38 NAME 'diff'
+              81:43 NAME 'case'
+          82:5 CHAIN
+            82:5 ACCESS
+              82:5 NAME 'diff'
+              82:10 NAME 'case'
+            82:15 SLOT
+              82:16 NAME 'jLeft'
+            82:24 NAME 'bLeft'
+          83:5 CHAIN
+            83:5 ACCESS
+              83:5 NAME 'diff'
+              83:10 NAME 'case'
+            83:15 SLOT
+              83:16 NAME 'jRight'
+            83:24 NAME 'bRight'
+          85:5 CHAIN
+            85:5 ACCESS
+              85:5 NAME 'engine'
+              85:12 NAME 'crank'
+            85:18 SLOT
+              85:19 NAME 'shaft'
+            85:26 ACCESS
+              85:26 NAME 'diff'
+              85:31 NAME 'input'
+          86:5 CHAIN
+            86:5 ACCESS
+              86:5 NAME 'diff'
+              86:10 NAME 'left'
+            86:18 SLOT
+              86:19 NAME 'shaft'
+            86:26 NAME 'bLeft'
+          87:5 CHAIN
+            87:5 ACCESS
+              87:5 NAME 'diff'
+              87:10 NAME 'right'
+            87:18 SLOT
+              87:19 NAME 'shaft'
+            87:26 NAME 'bRight'
+      90:3 SCOPE
+        90:3 NAME 'signals'
+        90:11 BLOCK
+          91:5 DECLARATION
+            91:5 NAME 'throttle'
+            91:15 ITEMS
+              91:15 NAME 'open'
+          92:5 DEFINITION
+            92:5 NAME 'engine_speed'
+            92:20 ITEMS
+              92:20 ACCESS
+                92:20 ACCESS
+                  92:20 NAME 'engine'
+                  92:27 NAME 'crank'
+                92:33 NAME 'speed'
+          93:5 DEFINITION
+            93:5 NAME 'left_speed'
+            93:20 ITEMS
+              93:20 ACCESS
+                93:20 ACCESS
+                  93:20 NAME 'jLeft'
+                  93:26 NAME 'angle'
+                93:32 NAME 'vel'
+          94:5 DEFINITION
+            94:5 NAME 'right_speed'
+            94:20 ITEMS
+              94:20 ACCESS
+                94:20 ACCESS
+                  94:20 NAME 'jRight'
+                  94:27 NAME 'angle'
+                94:33 NAME 'vel'
+      97:3 SCOPE
+        97:3 NAME 'drivers'
+        97:11 BLOCK
+          98:5 DRIVE
+            98:5 ACCESS
+              98:5 NAME 'engine'
+              98:12 NAME 'throttle'
+            98:24 NAME 'throttle'
+  102:1 SIMULATION
+    102:12 BLOCK
+      103:3 DECLARATION
+        103:3 NAME 'horizon'
+        103:12 ITEMS
+          103:12 QUANTITY
+            103:12 NUMBER '5'
+            103:14 UNIT 's'
+      104:3 SCOPE
+        104:3 NAME 'outputs'
+        104:11 BLOCK
+          104:13 DECLARATION
+            104:13 NAME 'update'
+            104:21 ITEMS
+              104:21 QUANTITY
+                104:21 NUMBER '10'
+                104:24 UNIT 'ms'
+          104:28 REFERENCE
+            104:28 NAME 'engine_speed'
+          104:42 REFERENCE
+            104:42 NAME 'left_speed'
+          104:54 REFERENCE
+            104:54 NAME 'right_speed'

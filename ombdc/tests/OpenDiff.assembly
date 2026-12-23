@@ -1,0 +1,8 @@
+unit 1
+81:5 lock lock world -> engine.case
+81:18 fixed fixed engine.case -> diff.case
+82:5 jLeft revolute diff.case -> bLeft
+83:5 jRight revolute diff.case -> bRight
+85:5 shaft shaft engine.crank -> diff.input
+86:5 shaft shaft diff.left -> bLeft
+87:5 shaft shaft diff.right -> bRight

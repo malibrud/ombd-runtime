@@ -1,0 +1,88 @@
+// m6_free.ombd -- a test of the differential's reactions (Unreal.md U25), not an example.
+//
+// Examples/OpenDiff.ombd's engine and differential, with the changes that its
+// held housings would hide:
+//   - the housings turn freely on a hinge that is square to neither spin axis,
+//     so nothing outside turns the model about it: the total angular momentum
+//     about the hinge stays zero, and a reaction that is missing, reversed or
+//     about the wrong axis shows, whether it's the input's or the outputs';
+//   - the input axis is -x, and the right wheel's bearing points along -y while
+//     the outputs' axis is +y (D223 accepts either sign for a body);
+//   - the wheels are read once through a port and once through a bearing.
+//
+// Every cg is on the hinge, so nothing but the driveline moves anything.
+// m6_check.cpp has its closed form.
+
+gravity: [0, 0, 0] m/s2;
+
+system m6_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bLeft  { mass: 20 kg;  cg: o;  inertia: diag(0.6, 1.0, 0.6) kg-m2; }
+    bRight { mass: 30 kg;  cg: o;  inertia: diag(0.9, 1.5, 0.9) kg-m2; }
+  }
+
+  maps {
+    engineTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ 0, -60 ; 200, 0 ]] N-m;
+    }
+  }
+
+  // The bias is left out, which means open (D161).
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 0.2 kg-m2;
+      axis:    [-1, 0, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(20, 30, 25) kg-m2; }
+    }
+    diff: differential {
+      ratio:       5;
+      axis:        [-2, 0, 0];
+      output_axis: [0, 3, 0];
+      case:        { mass: 40 kg;  cg: o;  inertia: diag(10, 8, 9) kg-m2; }
+    }
+  }
+
+  joints {
+    jCase:  revolute, at: o, axis: [3, 4, 0];
+    jLeft:  revolute, at: o, axis: [0, 1, 0];
+    jRight: revolute, at: o, axis: [0, -1, 0];
+  }
+
+  assembly {
+    world <jCase> engine.case <fixed> diff.case;
+    diff.case <jLeft>  bLeft;
+    diff.case <jRight> bRight;
+
+    engine.crank <shaft> diff.input;
+    diff.left    <shaft> bLeft;
+    bRight       <shaft> diff.right;
+  }
+
+  signals {
+    throttle: open;
+    engine_speed = engine.crank.speed;       // about -x, relative to the housings
+    left_speed   = diff.left.speed;          // about +y, relative to the housings
+    right_speed  = jRight.angle.vel;         // about -y, relative to the housings
+    case_speed   = jCase.angle.vel;          // about the hinge
+  }
+
+  drivers {
+    engine.throttle <- throttle;
+  }
+}
+
+simulation {
+  horizon: 5 s;
+  outputs { update: 10 ms; engine_speed; left_speed; right_speed; case_speed; }
+}

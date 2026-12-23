@@ -130,7 +130,7 @@ struct IrForce
 
 // A part of the driveline that spins as one: every component flange and body
 // that `<shaft>` joins, directly or through others (§4.5). Its spin is absolute,
-// about `axis`, which every member shares (D223). A body among them keeps its
+// about `axis`, which every member shares (D223, D225). A body among them keeps its
 // own inertia; `inertia` is what the components add.
 struct IrRotor
 {
@@ -159,6 +159,23 @@ struct IrGear
     uint32_t    input;           // rotors
     uint32_t    output;
     double      ratio;           // never 0
+    uint32_t    body;            // the case
+};
+
+// An open differential (D51, D53, D225). Relative to its case, with the
+// input's spin about the input rotor's axis and the others' about the left
+// rotor's, which is the right's too:
+//     spin(left) + spin(right) = 2 spin(input) / ratio
+// left and right take equal torque, and the case takes what the three leave,
+// about both axes. A `bias` torque isn't lowered yet.
+struct IrDifferential
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    input;           // rotors, no two the same
+    uint32_t    left;
+    uint32_t    right;
+    double      ratio;           // input over carrier, never 0
     uint32_t    body;            // the case
 };
 
@@ -272,6 +289,7 @@ struct IrModel
     IrRotor  *rotors;    uint32_t rotorCount;
     IrTie    *ties;      uint32_t tieCount;
     IrGear   *gears;     uint32_t gearCount;
+    IrDifferential *differentials; uint32_t differentialCount;
     IrMap    *maps;      uint32_t mapCount;      // those an engine uses
     IrEngine *engines;   uint32_t engineCount;
     IrInput  *inputs;    uint32_t inputCount;

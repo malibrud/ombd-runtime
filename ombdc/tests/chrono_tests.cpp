@@ -167,6 +167,19 @@ static ChronoCase chronoCases[] =
       "    return Map_lookup( rows, 2, columns, 2, values, spin, s.s1 );\n"
       "    model->loads_2->Add( model->e );" },
 
+    // a differential (U25): its own shafts and gears in a struct, built from the shafts it joins, its case and both axes
+    { "system s { units: m, kg, s; axes: FLU;\nDifferential: " TEST_DIFF "\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\n"
+      "assembly { world <lock> Differential.case; world <j> a; Differential.left <shaft> a; }\n}",
+      "#include \"chrono/physics/ChShaftBodyConstraint.h\"\n"
+      "#include \"chrono/physics/ChShaftsPlanetary.h\"\n"
+      "struct Differential\n"
+      "    Differential Differential_;  // Differential_input -> Differential_left, Differential_right\n"
+      "#include <string>\n"
+      "    d->relative      = Differential_gear( system, d->pinion, input, d->caseInput, -1, 1, -1 );\n"
+      "    // Differential: left + right = 2 input / 4, relative to Differential.case, which takes the reaction\n"
+      "    Differential_build( system, &model->Differential_, \"Differential\", model->Differential_input, model->Differential_left, model->Differential_right, model->Differential_case,\n"
+      "                        ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), 4 );" },
+
     // a bushing (U24): a generated load between its two bodies, with no signals to evaluate
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nm: bushing, frame: <[ (0, 0, 1), <1> ]>, stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |];\n"
       "assembly { a <m> b; }\n}",
@@ -460,5 +473,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "SpringMass" );
     test_goldenChrono( examplesDir, goldenDir, "SpinUp" );
     test_goldenChrono( examplesDir, goldenDir, "EngineMount" );
+    test_goldenChrono( examplesDir, goldenDir, "OpenDiff" );
     ut_endModule();
 }

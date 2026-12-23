@@ -4,7 +4,8 @@
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
 // §4.3, TSDA and bushing, maps, and the driveline's `engine`, `transmission`,
-// `shaft` and `fixed` (§4.5). Only §4.1's built-in names are complete, because the no-shadowing rule needs all of them.
+// `differential`, `shaft` and `fixed` (§4.5). Only §4.1's built-in names are
+// complete, because the no-shadowing rule needs all of them.
 
 #pragma once
 #include <stdint.h>
@@ -75,7 +76,8 @@ struct PropertyInfo
     Requirement       requirement;
     ValueType         type;      // TYPE_NONE when `space` is not VALUE_EXPRESSION
     ExpectedDimension dimension;
-    const char       *labels;    // VALUE_LABEL: the labels it takes, space-separated, as "linear cubic step"; else NULL
+    const char       *labels;    // the labels it takes, space-separated, as "linear cubic step", or NULL. A
+                                 // VALUE_LABEL takes only these; a VALUE_EXPRESSION may take them too, as `bias: open;`
 };
 
 // What one end of a connector attaches to (§3.7, D50, D52).
@@ -101,6 +103,7 @@ struct PortInfo
     const char       *alias;     // a second name for it, or NULL
     PortKind          kind;
     ExpectedDimension dimension; // PORT_SIGNAL: the signal's
+    const char       *axis;      // PORT_ROTATIONAL: the component's property that is its spin axis (D223, D225); else NULL
 };
 
 // A joint DOF (§4.3), addressed as `joint.dof.level` (D20). A rotational DOF
@@ -163,7 +166,7 @@ extern const uint32_t    Catalog_builtinFunctionCount;
 extern const ElementInfo *const Catalog_types[];
 extern const uint32_t    Catalog_typeCount;
 
-// Is `name` one of the labels a VALUE_LABEL property takes?
+// Is `name` one of the property's own labels?
 bool PropertyInfo_hasLabel( const PropertyInfo *property, const char *name, uint32_t length );
 
 // The DOF of `element` with this name, or NULL.

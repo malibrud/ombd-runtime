@@ -17,4 +17,5 @@ int ut_reportTotals( void );
 #define TEST_CASE       "case: { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; }"
 #define TEST_TORQUE_MAP "q = map { in t: [0, 1]; in w: [0, 100] rad/s; out T: [[0, -1 ; 10, 0]] N-m; } "
 #define TEST_ENGINE     "engine { torque: q; inertia: 0.1 kg-m2; axis: [1, 0, 0]; " TEST_CASE " }"
+#define TEST_DIFF       "differential { ratio: 4; bias: open; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }"
 #define TEST_GEARBOX    "transmission { ratios: { 1: 4; 2: 2; R: -3; } axis: [1, 0, 0]; " TEST_CASE " }"

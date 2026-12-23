@@ -645,6 +645,10 @@ static LoadErrorCase loadErrorCases[] =
       "'e' is missing the required property 'axis'" },
     { "gravity: [0, 0, -1] m/s2;\nsystem s {\n" TEST_TORQUE_MAP "\ne: engine { torque: q; inertia: 1; axis: 1;\ncase: { mass: 1; cg: 1; } }\n}", NULL, 0, 5, 1,
       "'e.case' is missing the required property 'inertia'" },
+    { "gravity: [0, 0, -1] m/s2;\nsystem s {\nd: differential { ratio: 1; axis: 1; case: { mass: 1; cg: 1; inertia: 1; } }\n}", NULL, 0, 3, 1,
+      "'d' is missing the required property 'output_axis'" },
+    { "system s {\nd: differential { bias: shut; }\n}", NULL, 0, 2, 25, "unknown name 'shut'" },       // `open` is the only label
+    { "system s {\nassembly { world <axle> world; }\n}", NULL, 0, 2, 19, "'axle' is neither a declared connector nor a built-in connector type" },   // retired (D226)
     { "system s {\ng: transmission { case: { mass: 1; mass: 2; } }\n}", NULL, 0, 2, 36, "property 'mass' is set twice" },
     { "system s {\ng: transmission { case: { speed: 2; } }\n}", NULL, 0, 2, 27, "'speed' is not a property of a body" },
     { "system s {\ng: transmission { case: { a = 1; points { a = 2; } } }\n}", NULL, 0, 2, 43, "already declared" },
@@ -785,5 +789,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "SpringMass" );
     test_goldenNames( examplesDir, goldenDir, "SpinUp" );
     test_goldenNames( examplesDir, goldenDir, "EngineMount" );
+    test_goldenNames( examplesDir, goldenDir, "OpenDiff" );
     ut_endModule();
 }

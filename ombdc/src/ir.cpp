@@ -5,8 +5,8 @@
 //   1. the systems, the root's axis code, and gravity
 //   2. the bodies, in declaration order
 //   3. the joints and force elements, one per link, in the assembly's order
-//   4. the driveline: the rotors that shafts join, the gears, and the engines
-//      with their maps; then the open signals
+//   4. the driveline: the rotors that shafts join, the gears and
+//      differentials, and the engines with their maps; then the open signals
 //   5. the drivers, then `simulation`'s horizon and outputs; the signal graph
 //      grows from their sources, so it holds only what something uses
 //
@@ -1331,11 +1331,12 @@ static uint32_t Lowerer_portRotor( const Lowerer *l, uint32_t symbol, const char
     return l->flanges[ Lowerer_flange( l, symbol, p ) ].rotor;
 }
 
-// A component's `axis:`, made a unit vector (D223).
-static bool tryLowerSpinAxis( Lowerer *l, const Symbol *s, double axis[3] )
+// The axis a component's flange spins about, made a unit vector: `axis:`, or
+// a differential's `output_axis:` for its left and right (D223, D225).
+static bool tryLowerSpinAxis( Lowerer *l, const Symbol *s, const PortInfo *port, double axis[3] )
 {
-    uint32_t node = Lowerer_blockProperty( l, s->unit, Lowerer_typedBlock( l, s ), "axis" );
-    if ( !Lowerer_triple( l, s->unit, node, axis ) ) return Lowerer_failStatic( l, s->unit, node, "axis" );
+    uint32_t node = Lowerer_blockProperty( l, s->unit, Lowerer_typedBlock( l, s ), port->axis );
+    if ( !Lowerer_triple( l, s->unit, node, axis ) ) return Lowerer_failStatic( l, s->unit, node, port->axis );
     if ( Vector_normalize( axis ) ) return true;
     return Lowerer_failAt( l, s->unit, Lowerer_at( l, s->unit, node ), "a component's axis must not be zero (§4.5, D223)" );
 }
@@ -1376,7 +1377,7 @@ static bool tryLowerShaftEnd( Lowerer *l, uint32_t symbol, const PortInfo *port,
     const Symbol *s = &l->model->symbols[ symbol ];
     end->isBody = port == NULL;
     snprintf( end->name, sizeof( end->name ), "%.*s%s%s", (int)s->length, s->name, port != NULL ? "." : "", port != NULL ? port->name : "" );
-    if ( port != NULL ) return tryLowerSpinAxis( l, s, end->axis );
+    if ( port != NULL ) return tryLowerSpinAxis( l, s, port, end->axis );
     Lowerer_bodyAxis( l, l->bodyOf[ symbol ], end->axis );
     return true;
 }
@@ -1477,7 +1478,7 @@ static bool tryLowerRotors( Lowerer *l )
                 out->name   = s->name;
                 out->length = s->length;
                 out->port   = l->flanges[i].port;
-                ok = tryLowerSpinAxis( l, s, out->axis );
+                ok = tryLowerSpinAxis( l, s, l->flanges[i].port, out->axis );
             }
             else
             {
@@ -1694,6 +1695,37 @@ static bool tryLowerTransmission( Lowerer *l, uint32_t symbol )
                            (int)s->length, s->name );
 }
 
+static bool tryLowerDifferential( Lowerer *l, uint32_t symbol )
+{
+    const Symbol   *s     = &l->model->symbols[ symbol ];
+    uint32_t        block = Lowerer_typedBlock( l, s );
+    IrDifferential *d     = &l->ir->differentials[ l->ir->differentialCount++ ];
+    d->name   = s->name;
+    d->length = s->length;
+    d->input  = Lowerer_portRotor( l, symbol, "input" );
+    d->left   = Lowerer_portRotor( l, symbol, "left" );
+    d->right  = Lowerer_portRotor( l, symbol, "right" );
+    d->body   = l->bodyOf[ s->caseBody ];
+
+    uint32_t ratio = Lowerer_blockProperty( l, s->unit, block, "ratio" );
+    if ( !Lowerer_scalar( l, s->unit, ratio, &d->ratio ) ) return Lowerer_failStatic( l, s->unit, ratio, "ratio" );
+    if ( d->ratio == 0 )
+    {
+        return Lowerer_failAt( l, s->unit, Lowerer_at( l, s->unit, ratio ), "a differential's ratio must not be 0 (§4.5, D225)" );
+    }
+
+    // `open` is a label; the types stage has checked anything else as a torque (D161).
+    uint32_t bias = Lowerer_blockProperty( l, s->unit, block, "bias" );
+    if ( bias != 0 && ( Lowerer_kind( l, s->unit, bias ) != NODE_NAME || !Lowerer_is( l, s->unit, bias, "open" ) ) )
+    {
+        return Lowerer_failAt( l, s->unit, Lowerer_at( l, s->unit, bias ), "not implemented yet: a bias torque in the IR, for the "
+                               "differential '%.*s'; only 'open' is", (int)s->length, s->name );
+    }
+    if ( d->input != d->left && d->input != d->right && d->left != d->right ) return true;
+    return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: the differential '%.*s', two of whose own flanges a <shaft> joins",
+                           (int)s->length, s->name );
+}
+
 static bool tryLowerDriveline( Lowerer *l )
 {
     const Model *m          = l->model;
@@ -1701,6 +1733,7 @@ static bool tryLowerDriveline( Lowerer *l )
     uint32_t     components = 0;
     for ( uint32_t s = 1 ; s < m->symbolCount ; s++ ) components += Lowerer_isComponent( &m->symbols[s] ) ? 1 : 0;
     ir->gears   = (IrGear *)Lowerer_allocate( components, sizeof( IrGear ) );
+    ir->differentials = (IrDifferential *)Lowerer_allocate( components, sizeof( IrDifferential ) );
     ir->engines = (IrEngine *)Lowerer_allocate( components, sizeof( IrEngine ) );
     ir->maps    = (IrMap *)Lowerer_allocate( components, sizeof( IrMap ) );
     if ( !tryLowerRotors( l ) ) return false;
@@ -1712,6 +1745,7 @@ static bool tryLowerDriveline( Lowerer *l )
         bool ok = false;
         if      ( strcmp( s->type->name, "engine" ) == 0 )       ok = tryLowerEngine( l, i );
         else if ( strcmp( s->type->name, "transmission" ) == 0 ) ok = tryLowerTransmission( l, i );
+        else if ( strcmp( s->type->name, "differential" ) == 0 ) ok = tryLowerDifferential( l, i );
         else return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: a %s in the IR", s->type->name );
         if ( !ok ) return false;
     }
@@ -2285,6 +2319,7 @@ void IrModel_free( IrModel *ir )
     free( ir->rotors );
     free( ir->ties );
     free( ir->gears );
+    free( ir->differentials );
     free( ir->engines );
     free( ir->inputs );
     free( ir->signals );
@@ -2519,6 +2554,14 @@ static void Ir_appendDriveline( const IrModel *ir, char *buffer, uint32_t size, 
         Ir_append( buffer, size, used, "gear %.*s rotor %u -> %u in %.*s ratio ", (int)g->length, g->name, g->input, g->output, (int)g->labelLength, g->label );
         Ir_appendNumber( buffer, size, used, g->ratio );
         Ir_append( buffer, size, used, " case %.*s\n", (int)b->length, b->name );
+    }
+    for ( uint32_t i = 0 ; i < ir->differentialCount ; i++ )
+    {
+        const IrDifferential *d = &ir->differentials[i];
+        const IrBody         *b = &ir->bodies[ d->body ];
+        Ir_append( buffer, size, used, "differential %.*s rotor %u -> %u, %u ratio ", (int)d->length, d->name, d->input, d->left, d->right );
+        Ir_appendNumber( buffer, size, used, d->ratio );
+        Ir_append( buffer, size, used, " open case %.*s\n", (int)b->length, b->name );
     }
     for ( uint32_t i = 0 ; i < ir->mapCount ; i++ )
     {

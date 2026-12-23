@@ -188,6 +188,20 @@ static IrCase irCases[] =
       "rotor 0 e.crank axis (0 1 0) inertia 2\ntie rotor 0 to a\nmap 0 q linear clamp in [0 6.283185307179586] in [0 1] out [0 1000 ; 2000 3000]\n"
       "engine e rotor 0 case e.case torque map 0 of (spin, throttle) throttle #1" },
 
+    // a differential (D225): left and right spin about `output_axis`, whichever way the wheel's bearing points; no `bias` is
+    // open (D161), and a negative ratio turns the outputs the other way
+    { "system s { units: m, kg, s; axes: FLU;\nd: differential { ratio: -4; axis: [2, 0, 0]; output_axis: [0, -3, 0]; " TEST_CASE " }\n"
+      "bodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <lock> d.case; world <j> a; a <shaft> d.left; }\n"
+      "w = d.left.speed;\n}\nsimulation { outputs { w; } }",
+      "rotor 0 d.input axis (1 0 0) inertia 0\nrotor 1 d.left axis (0 -1 0) inertia 0\nrotor 2 d.right axis (0 -1 0) inertia 0\n"
+      "tie rotor 1 to a\ndifferential d rotor 0 -> 1, 2 ratio -4 open case d.case\nsignal 1 w = spin of rotor 1 in d.case : scalar T-1 A" },
+
+    // one differential drives another's input, on axes that agree
+    { "system s { units: m, kg, s; axes: FLU;\nd: " TEST_DIFF "\nf: differential { ratio: 1; bias: open; axis: [0, 1, 0]; output_axis: [0, 0, 1]; " TEST_CASE " }\n"
+      "assembly { d.left <shaft> f.input; }\n}",
+      "rotor 1 d.left axis (0 1 0) inertia 0\nrotor 3 f.left axis (0 0 1) inertia 0\ndifferential d rotor 0 -> 1, 2 ratio 4 open case d.case\n"
+      "differential f rotor 1 -> 3, 4 ratio 1 open case f.case" },
+
     // two bodies on a shaft with no flange: the first gives the axis
     { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 0, 1];\n"
       "k: revolute, at: (0, 0, 1), axis: [0, 0, -1];\nassembly { world <j> a; world <k> b; a <shaft> b; }\n}",
@@ -300,7 +314,18 @@ static IrErrorCase irErrorCases[] =
     { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 1: 0; } axis: [1, 0, 0]; " TEST_CASE " }\ng.gear <- 1;\n}", 2, 32,
       "a gear's ratio must not be 0; 'N' is the gear that disconnects input and output" },
 
+    // D225: a differential's outputs have an axis of their own, checked like any flange's
+    { "system s { units: m, kg, s; axes: FLU;\nd: " TEST_DIFF "\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nassembly { world <j> a; d.left <shaft> a; }\n}", 5, 25,
+      "this <shaft> joins 'd.left' and 'a', which spin about different axes" },
+    { "system s { units: m, kg, s; axes: FLU;\nd: " TEST_DIFF "\nf: differential { ratio: 1; axis: [0, -1, 0]; output_axis: [0, 0, 1]; " TEST_CASE " }\nassembly { d.right <shaft> f.input; }\n}", 4, 12,
+      "this <shaft> joins 'd.right' and 'f.input', whose axes point opposite ways" },
+    { "system s { units: m, kg, s; axes: FLU;\nd: differential { ratio: 1; axis: [1, 0, 0]; output_axis: [0, 0, 0]; " TEST_CASE " }\n}", 2, 59, "a component's axis must not be zero (§4.5, D223)" },
+    { "system s { units: m, kg, s; axes: FLU;\nd: differential { ratio: 0; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", 2, 26, "a differential's ratio must not be 0 (§4.5, D225)" },
+
     // the driveline: not implemented yet
+    { "system s { units: m, kg, s; axes: FLU;\nd: differential { ratio: 1; bias: 50 N-m; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", 2, 35,
+      "not implemented yet: a bias torque in the IR, for the differential 'd'; only 'open' is" },
+    { "system s { units: m, kg, s; axes: FLU;\nd: " TEST_DIFF "\nassembly { d.left <shaft> d.right; }\n}", 2, 1, "not implemented yet: the differential 'd', two of whose own flanges a <shaft> joins" },
     { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\ng.gear <- N;\n}", 3, 11, "not implemented yet: neutral, 'N', in the IR" },
     { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\ng.gear <- 1;\nassembly { g.input <shaft> g.output; }\n}", 2, 1,
       "not implemented yet: the transmission 'g', whose input and output a <shaft> joins" },
@@ -416,5 +441,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "SpringMass" );
     test_goldenIr( examplesDir, goldenDir, "SpinUp" );
     test_goldenIr( examplesDir, goldenDir, "EngineMount" );
+    test_goldenIr( examplesDir, goldenDir, "OpenDiff" );
     ut_endModule();
 }

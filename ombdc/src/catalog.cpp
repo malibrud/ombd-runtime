@@ -93,19 +93,36 @@ static const PropertyInfo catalogTransmissionProperties[] =   // D59, D223
     { "case",    VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
 };
 
+static const PropertyInfo catalogDifferentialProperties[] =   // D51, D53, D161, D223, D225
+{
+    { "ratio",       VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE,   NULL },   // input over carrier
+    { "bias",        VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_TORQUE, "open" }, // absent is `open`
+    { "axis",        VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,    NULL },   // the input's
+    { "output_axis", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,    NULL },   // left's and right's
+    { "case",        VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,   NULL },
+};
+
 static const PortInfo catalogEnginePorts[] =
 {
-    { "crank",    NULL,    PORT_ROTATIONAL, DIM_NONE },
-    { "case",     "block", PORT_BODY,       DIM_NONE },
-    { "throttle", NULL,    PORT_SIGNAL,     DIM_NONE },
+    { "crank",    NULL,    PORT_ROTATIONAL, DIM_NONE, "axis" },
+    { "case",     "block", PORT_BODY,       DIM_NONE, NULL },
+    { "throttle", NULL,    PORT_SIGNAL,     DIM_NONE, NULL },
 };
 
 static const PortInfo catalogTransmissionPorts[] =
 {
-    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE },
-    { "output", NULL, PORT_ROTATIONAL, DIM_NONE },
-    { "case",   NULL, PORT_BODY,       DIM_NONE },
-    { "gear",   NULL, PORT_GEAR,       DIM_NONE },
+    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
+    { "output", NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
+    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL },
+    { "gear",   NULL, PORT_GEAR,       DIM_NONE, NULL },
+};
+
+static const PortInfo catalogDifferentialPorts[] =
+{
+    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
+    { "left",   NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis" },
+    { "right",  NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis" },
+    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL },
 };
 
 // §4.6. A map's law is its axis lines, `in` and `out` (§2.4), which are no
@@ -128,6 +145,7 @@ static_assert( CATALOG_COUNT( catalogTsdaProperties )     <= CATALOG_MAX_PROPERT
 static_assert( CATALOG_COUNT( catalogBushingProperties )  <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogEngineProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTransmissionProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogDifferentialProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 
 #define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, NULL, 0
@@ -161,6 +179,8 @@ static const ElementInfo catalogEngine       = { "engine",       catalogEnginePr
                                                  0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogEnginePorts, CATALOG_COUNT( catalogEnginePorts ) };
 static const ElementInfo catalogTransmission = { "transmission", catalogTransmissionProperties, CATALOG_COUNT( catalogTransmissionProperties ),
                                                  0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogTransmissionPorts, CATALOG_COUNT( catalogTransmissionPorts ) };
+static const ElementInfo catalogDifferential = { "differential", catalogDifferentialProperties, CATALOG_COUNT( catalogDifferentialProperties ),
+                                                 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogDifferentialPorts, CATALOG_COUNT( catalogDifferentialPorts ) };
 
 // A map is no connector. It is defined with `=`, or written inline as a property value.
 extern const ElementInfo Catalog_map = { "map", catalogMapProperties, CATALOG_COUNT( catalogMapProperties ), CATALOG_NOT_A_CONNECTOR };
@@ -180,6 +200,7 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogFixed,
     &catalogEngine,
     &catalogTransmission,
+    &catalogDifferential,
     &Catalog_map,
 };
 extern const uint32_t Catalog_typeCount = CATALOG_COUNT( Catalog_types );

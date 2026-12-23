@@ -1,0 +1,29 @@
+system 0 openDiff axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bLeft system 0 mass 20 cg (0 0.75 0) inertia (0.6 0 0) (0 1 0) (0 0 0.6)
+body 2 bRight system 0 mass 30 cg (0 -0.75 0) inertia (0.9 0 0) (0 1.5 0) (0 0 0.9)
+body 3 engine.case system 0 mass 100 cg (1 0 0) inertia (5 0 0) (0 5 0) (0 0 5)
+body 4 diff.case system 0 mass 40 cg (0 0 0) inertia (2 0 0) (0 2 0) (0 0 2)
+joint 0 lock lock world -> engine.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 1 fixed lock engine.case -> diff.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 2 jLeft revolute diff.case -> bLeft origin (0 0.75 0) x (1 0 0) y (0 0 -1) z (0 1 0)
+joint 3 jRight revolute diff.case -> bRight origin (0 -0.75 0) x (1 0 0) y (0 0 -1) z (0 1 0)
+rotor 0 engine.crank axis (1 0 0) inertia 0.2
+rotor 1 diff.left axis (0 1 0) inertia 0
+rotor 2 diff.right axis (0 1 0) inertia 0
+tie rotor 1 to bLeft
+tie rotor 2 to bRight
+differential diff rotor 0 -> 1, 2 ratio 5 open case diff.case
+map 0 engineTorque linear clamp in [0 1] in [0 628.3185307179587] out [0 -60 ; 200 0]
+engine engine rotor 0 case engine.case torque map 0 of (throttle, spin) throttle #1
+input throttle #1
+signal 1 throttle = input : scalar 1
+signal 2 engine_speed = spin of rotor 0 in engine.case : scalar T-1 A
+signal 3 left_speed = jLeft.angle.vel : scalar T-1 A
+signal 4 right_speed = jRight.angle.vel : scalar T-1 A
+output engine_speed <- #2
+output left_speed <- #3
+output right_speed <- #4
+horizon 5
+output period 0.01

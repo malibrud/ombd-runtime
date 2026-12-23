@@ -384,6 +384,11 @@ static TypeCase typeCases[] =
     { "system s {\nunits: m, kg, s;\ng: transmission { ratios: { 1: 1; } axis: [1, 0, 0];\n"
       "case: { mass: 1; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; points { arm = (0, 1, 0); } } }\nh = g.case.arm.pos.z;\n}", "h=scalar L ; arm=point L factor 1" },
 
+    // a differential's bias is a label or a torque, and `open` stays the label where a value has its name (D124, D161)
+    { "system s {\nunits: m, kg, s;\nd: " TEST_DIFF "\nw = d.left.speed + d.right.speed;\n}", "w=scalar T-1 A" },
+    { "system s {\nunits: m, kg, s;\nopen = 3 m;\nd: " TEST_DIFF "\n}", "open=scalar L factor 1" },
+    { "system s {\nunits: m, kg, s;\nb = 5 N-m;\nd: differential { ratio: 4; bias: 2 * b; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", "b=scalar L2 M T-2 factor 1" },
+
     // the pound, by the property that expects it (D145)
     { "system s {\nunits: in;\nbodies { b { mass: 12 lb; cg: (0, 0, 0); inertia: diag(1, 2, 3) lb-in2; } }\n}", "" },
     { "system s {\nunits: in;\np = (0, 0, 0);\nc: TSDA, rate: 250 lb/in, damping: 15 lb-s/in, free: 8, p1: p, p2: p;\n}",
@@ -643,6 +648,12 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m, kg, s;\nq = 3 N-m;\ne: " TEST_ENGINE "\n}",       4, 21, "'torque' takes a map, and this is a scalar" },
     { "system s {\nunits: m, kg, s;\ng: transmission { ratios: { 1: 2 m; } axis: [1, 0, 0]; " TEST_CASE " }\n}", 3, 32, "'ratio' takes dimension 1, and this has dimension L" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.crank.speed;\n}", 4, 7,  "the transmission 'g' has no port 'crank' (§4.5)" },
+    { "system s {\nunits: m, kg, s;\nd: differential { ratio: 4; bias: 3 N; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", 3, 35,
+      "'bias' takes dimension L2 M T-2, and this has dimension L M T-2" },
+    { "system s {\nunits: m, kg, s;\nd: differential { ratio: 4 m; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", 3, 26,
+      "'ratio' takes dimension 1, and this has dimension L" },
+    { "system s {\nunits: m, kg, s;\nd: differential { ratio: 4; axis: [1, 0, 0]; output_axis: 1; " TEST_CASE " }\n}", 3, 59, "'output_axis' takes a vector" },
+    { "system s {\nunits: m, kg, s;\nd: " TEST_DIFF "\nx = d.output.speed;\n}", 4, 7, "the differential 'd' has no port 'output' (§4.5)" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.input;\n}",  4, 5,  "the rotational port 'g.input' is read through .speed" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.input.pos;\n}", 4, 13, "the rotational port 'g.input' is read through .speed" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.case;\n}",   4, 5,  "a body is never read directly; read a port of its placed geometry, as in g.case.cg.pos" },
@@ -765,5 +776,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "SpringMass" );
     test_goldenTypes( examplesDir, goldenDir, "SpinUp" );
     test_goldenTypes( examplesDir, goldenDir, "EngineMount" );
+    test_goldenTypes( examplesDir, goldenDir, "OpenDiff" );
     ut_endModule();
 }
