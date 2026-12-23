@@ -354,5 +354,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "SpinUp" );
     test_goldenAssembly( examplesDir, goldenDir, "EngineMount" );
     test_goldenAssembly( examplesDir, goldenDir, "OpenDiff" );
+    test_goldenAssembly( examplesDir, goldenDir, "TorqueConverter" );
     ut_endModule();
 }

@@ -26,6 +26,9 @@
 //     ChShaftsGearboxAngled turns the case the wrong way.
 //   - an engine is a generated ChLoad on its shaft and its case, with the
 //     torque map's derivatives in HHT's Newton steps.
+//   - a torque converter is a generated ChLoad on its two shafts and its case
+//     (U26). Chrono's own ChShaftsTorqueConverter takes no coast curve and
+//     stops at a backwards pump, and D227 covers both.
 //   - each body starts with its axes along the root's, so an axis at assembly
 //     is also that axis in a body's own frame.
 
@@ -208,8 +211,9 @@ struct ChronoNames
     uint32_t  gears;
     uint32_t  differentials;
     uint32_t  engines;
+    uint32_t  converters;
     uint32_t  inputs;
-    uint32_t  loads;                         // the one ChLoadContainer, when there is an engine or a bushing
+    uint32_t  loads;                         // the one ChLoadContainer, when there is an engine, a torque converter or a bushing
 };
 
 // C++'s keywords, and the names the generated code already uses where a
@@ -290,7 +294,8 @@ static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
     names->gears   = names->ties + ir->tieCount;
     names->differentials = names->gears + ir->gearCount;
     names->engines = names->differentials + ir->differentialCount;
-    names->inputs  = names->engines + ir->engineCount;
+    names->converters = names->engines + ir->engineCount;
+    names->inputs  = names->converters + ir->converterCount;
     names->loads   = names->inputs + ir->inputCount;
     uint32_t count = names->loads + 1;
     names->members = (char ( * )[CHRONO_NAME_SIZE])malloc( (size_t)count * CHRONO_NAME_SIZE );
@@ -319,6 +324,10 @@ static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
         ChronoNames_add( names, names->differentials + i, ir->differentials[i].name, ir->differentials[i].length );
     }
     for ( uint32_t i = 0 ; i < ir->engineCount ; i++ ) ChronoNames_add( names, names->engines + i, ir->engines[i].name, ir->engines[i].length );
+    for ( uint32_t i = 0 ; i < ir->converterCount ; i++ )
+    {
+        ChronoNames_add( names, names->converters + i, ir->converters[i].name, ir->converters[i].length );
+    }
     for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )  ChronoNames_add( names, names->inputs + i, ir->inputs[i].name, ir->inputs[i].length );
     ChronoNames_add( names, names->loads, "loads", 5 );
     return true;
@@ -338,6 +347,7 @@ static const char *ChronoNames_tie( const ChronoNames *names, uint32_t i )   { r
 static const char *ChronoNames_gear( const ChronoNames *names, uint32_t i )  { return names->members[ names->gears + i ]; }
 static const char *ChronoNames_differential( const ChronoNames *names, uint32_t i ) { return names->members[ names->differentials + i ]; }
 static const char *ChronoNames_engine( const ChronoNames *names, uint32_t i ) { return names->members[ names->engines + i ]; }
+static const char *ChronoNames_converter( const ChronoNames *names, uint32_t i ) { return names->members[ names->converters + i ]; }
 static const char *ChronoNames_input( const ChronoNames *names, uint32_t i ) { return names->members[ names->inputs + i ]; }
 
 void IrModel_chronoFileName( const IrModel *ir, ChronoFile file, char *buffer, uint32_t size )
@@ -645,8 +655,9 @@ static const char chronoTextMap[] =
     "    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;\n"
     "    *j = *i < count - 1 ? *i + 1 : *i;\n"
     "    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );\n"
-    "}\n"
-    "\n"
+    "}\n";
+
+static const char chronoTextMapLookup[] =
     "// A map over two axes, linear between its entries: values has a row for each\n"
     "// entry of `rows` and a column for each entry of `columns`.\n"
     "double Map_lookup( const double *rows, int rowCount, const double *columns, int columnCount, const double *values, double a, double b )\n"
@@ -826,6 +837,93 @@ static const char chronoTextEngine[] =
     "    }\n"
     "};\n";
 
+static const char chronoTextConverter[] =
+    "// One of a torque converter's curves, over the speed ratio.\n"
+    "struct ConverterCurve\n"
+    "{\n"
+    "    const double *ratios;\n"
+    "    const double *values;\n"
+    "    int           count;\n"
+    "};\n"
+    "\n"
+    "double ConverterCurve_read( const ConverterCurve &curve, double ratio )\n"
+    "{\n"
+    "    int    i, j;\n"
+    "    double f;\n"
+    "    Map_locate( curve.ratios, curve.count, ratio, &i, &j, &f );\n"
+    "    return ( 1 - f ) * curve.values[i] + f * curve.values[j];\n"
+    "}\n"
+    "\n"
+    "// Torque over speed squared, 1 / K^2. From the curve's last point it falls in a\n"
+    "// straight line to zero at a ratio of 1, where nothing slips (D227).\n"
+    "double ConverterCurve_capacity( const ConverterCurve &curve, double ratio )\n"
+    "{\n"
+    "    double last = curve.ratios[curve.count - 1];\n"
+    "    double fade = ratio > last ? ( 1 - ratio ) / ( 1 - last ) : 1;\n"
+    "    double k    = ConverterCurve_read( curve, ratio );\n"
+    "    return fade / ( k * k );\n"
+    "}\n"
+    "\n"
+    "// A torque converter (D58, D227), between its pump's shaft, its turbine's and its\n"
+    "// case, about an axis fixed in the case. The speeds in its law are relative to\n"
+    "// the case, which takes what the two shafts leave.\n"
+    "struct ConverterLoad : public ChLoadCustomMultiple\n"
+    "{\n"
+    "    ChVector3d     axis;                     // in the case's frame\n"
+    "    ConverterCurve capacity, coastCapacity;  // rad/s per (N m)^(1/2)\n"
+    "    ConverterCurve torqueRatio;\n"
+    "\n"
+    "    ConverterLoad( std::shared_ptr<ChShaft> pump, std::shared_ptr<ChShaft> turbine, std::shared_ptr<ChBody> converterCase, const ChVector3d &a,\n"
+    "                   const ConverterCurve &drive, const ConverterCurve &coast, const ConverterCurve &gain )\n"
+    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( pump ), std::static_pointer_cast<ChLoadable>( turbine ),\n"
+    "                                std::static_pointer_cast<ChLoadable>( converterCase ) ),\n"
+    "          axis( a ), capacity( drive ), coastCapacity( coast ), torqueRatio( gain )\n"
+    "    {\n"
+    "    }\n"
+    "    ConverterLoad *Clone() const override { return new ConverterLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }     // the torques' slopes reach HHT's Newton steps\n"
+    "\n"
+    "    // The speeds are the two shafts' one each, then the case's linear three and\n"
+    "    // its angular three, which are in its own frame. Q is laid out the same way.\n"
+    "    void ComputeQ( ChState *, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        double     speed[2];\n"
+    "        for ( int i = 0 ; i < 2 ; i++ ) speed[i] = w != nullptr ? ( *w )( i ) : std::dynamic_pointer_cast<ChShaft>( loadables[i] )->GetPosDt();\n"
+    "        ChVector3d turn  = w != nullptr ? ChVector3d( ( *w )( 5 ), ( *w )( 6 ), ( *w )( 7 ) )\n"
+    "                                        : std::dynamic_pointer_cast<ChBody>( loadables[2] )->GetAngVelLocal();\n"
+    "        double     pump      = speed[0] - turn.Dot( axis );\n"
+    "        double     turbine   = speed[1] - turn.Dot( axis );\n"
+    "        double     onPump    = 0;\n"
+    "        double     onTurbine = 0;\n"
+    "        if ( pump >= turbine && pump > 0 )       // drive\n"
+    "        {\n"
+    "            double ratio = turbine / pump;\n"
+    "            onPump    = -ConverterCurve_capacity( capacity, ratio ) * pump * pump;\n"
+    "            onTurbine = -ConverterCurve_read( torqueRatio, ratio ) * onPump;\n"
+    "        }\n"
+    "        else if ( turbine > pump && turbine > 0 )    // coast: the stator runs free, so there is no gain\n"
+    "        {\n"
+    "            onPump    = ConverterCurve_capacity( coastCapacity, pump / turbine ) * turbine * turbine;\n"
+    "            onTurbine = -onPump;\n"
+    "        }\n"
+    "        double onCase = -( onPump + onTurbine );\n"
+    "        load_Q.setZero();\n"
+    "        load_Q( 0 ) = onPump;\n"
+    "        load_Q( 1 ) = onTurbine;\n"
+    "        load_Q( 5 ) = onCase * axis.x();\n"
+    "        load_Q( 6 ) = onCase * axis.y();\n"
+    "        load_Q( 7 ) = onCase * axis.z();\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextRequire[] =
+    "// A signal with no `default:` must have a finite value (D73).\n"
+    "void Signal_require( double value, const char *name, double t )\n"
+    "{\n"
+    "    if ( isfinite( value ) ) return;\n"
+    "    throw std::runtime_error( std::string( name ) + \" is undefined at t = \" + std::to_string( t ) + \" s, and has no default (D73)\" );\n"
+    "}\n";
+
 static const char chronoTextStart[] =
     "void start( ChSystem &system )\n"
     "{\n"
@@ -941,8 +1039,18 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
         break;
 
     case IR_SIGNAL_CALL:
-        if ( s->b != 0 ) ChronoEmit_append( w, "%s( s->s%u, s->s%u )", ChronoEmit_function( s->function ), s->a, s->b );
+        // fmin and fmax drop a NaN, which would hide an undefined operand (D73).
+        if ( ( strcmp( s->function, "min" ) == 0 || strcmp( s->function, "max" ) == 0 ) && ( ir->signals[ s->a ].partial || ir->signals[ s->b ].partial ) )
+        {
+            ChronoEmit_append( w, "s->s%u %s s->s%u || isnan( s->s%u ) ? s->s%u : s->s%u", s->a, strcmp( s->function, "min" ) == 0 ? "<" : ">",
+                               s->b, s->a, s->a, s->b );
+        }
+        else if ( s->b != 0 ) ChronoEmit_append( w, "%s( s->s%u, s->s%u )", ChronoEmit_function( s->function ), s->a, s->b );
         else             ChronoEmit_append( w, "%s( s->s%u )", ChronoEmit_function( s->function ), s->a );
+        break;
+
+    case IR_SIGNAL_DEFAULT:
+        ChronoEmit_append( w, "isfinite( s->s%u ) ? s->s%u : s->s%u", s->a, s->a, s->b );
         break;
 
     default:
@@ -950,6 +1058,20 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
         break;
     }
     ChronoEmit_append( w, ";\n" );
+    if ( !s->checked ) return;
+    ChronoEmit_append( w, "    Signal_require( s->s%u, ", index );
+    if ( s->name != NULL ) ChronoEmit_string( w, s->name, s->length, "" );
+    else                   ChronoEmit_append( w, "\"signal #%u, a driver's source,\"", index );
+    ChronoEmit_append( w, ", t );\n" );
+}
+
+static bool ChronoEmit_hasChecked( const IrModel *ir )
+{
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
+    {
+        if ( ir->signals[i].checked ) return true;
+    }
+    return false;
 }
 
 // The graph and the drivers, inside the source's anonymous namespace.
@@ -966,8 +1088,9 @@ static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir, const Chrono
         if ( s->name != NULL ) ChronoEmit_append( w, "  // %.*s", (int)s->length, s->name );
         ChronoEmit_append( w, "\n" );
     }
-    ChronoEmit_append( w, "};\n\n"
-                          "void Signals_evaluate( const Model *model, double t, Signals *s )\n"
+    ChronoEmit_append( w, "};\n\n" );
+    if ( ChronoEmit_hasChecked( ir ) ) ChronoEmit_append( w, "%s\n", chronoTextRequire );
+    ChronoEmit_append( w, "void Signals_evaluate( const Model *model, double t, Signals *s )\n"
                           "{\n"
                           "    (void)model;\n"
                           "    (void)t;\n"
@@ -1002,7 +1125,7 @@ static void ChronoEmit_numbers( ChronoWriter *w, const double *values, uint32_t 
 // The engines' torque laws, inside the source's anonymous namespace.
 static void ChronoEmit_engineLaws( ChronoWriter *w, const IrModel *ir )
 {
-    ChronoEmit_append( w, "\n%s\n%s", chronoTextMap, chronoTextEngine );
+    ChronoEmit_append( w, "\n%s\n%s", chronoTextMapLookup, chronoTextEngine );
     for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
     {
         const IrEngine *e = &ir->engines[i];
@@ -1025,6 +1148,32 @@ static void ChronoEmit_engineLaws( ChronoWriter *w, const IrModel *ir )
     }
 }
 
+// One of converter `i`'s curves, as a row of speed ratios and a row of values.
+static void ChronoEmit_converterCurve( ChronoWriter *w, const IrModel *ir, uint32_t i, const char *curve, const char *unit, uint32_t map )
+{
+    const IrConverter *c = &ir->converters[i];
+    const IrMap       *m = &ir->maps[ map ];
+    ChronoEmit_append( w, "\n// %.*s's %s: the map %.*s, %s, over the speed ratio\n"
+                          "const double Converter_%u_%s[2][%u] = { { ", (int)c->length, c->name, curve, (int)m->length, m->name, unit, i, curve, m->counts[0] );
+    ChronoEmit_numbers( w, m->grids[0], m->counts[0], m->counts[0] );
+    ChronoEmit_append( w, " }, { " );
+    ChronoEmit_numbers( w, m->values, m->counts[0], m->counts[0] );
+    ChronoEmit_append( w, " } };\n" );
+}
+
+// The torque converters' law and curves, inside the source's anonymous namespace.
+static void ChronoEmit_converterLaws( ChronoWriter *w, const IrModel *ir )
+{
+    ChronoEmit_append( w, "\n%s", chronoTextConverter );
+    for ( uint32_t i = 0 ; i < ir->converterCount ; i++ )
+    {
+        const IrConverter *c = &ir->converters[i];
+        ChronoEmit_converterCurve( w, ir, i, "capacity", "rad/s per (N m)^(1/2)", c->capacity );
+        if ( c->coast != c->capacity ) ChronoEmit_converterCurve( w, ir, i, "coast_capacity", "rad/s per (N m)^(1/2)", c->coast );
+        ChronoEmit_converterCurve( w, ir, i, "torque_ratio", "dimensionless", c->torqueRatio );
+    }
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // <model>_chrono.h
 //////////////////////////////////////////////////////////////////////////////
@@ -1040,7 +1189,7 @@ static bool ChronoEmit_hasForce( const IrModel *ir, IrForceKind kind )
 
 static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
 {
-    bool loads = ir->engineCount > 0 || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
+    bool loads = ir->engineCount > 0 || ir->converterCount > 0 || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
     const char *ns      = names->space;
     uint32_t    columns = ChronoEmit_outputColumns( ir );
 
@@ -1141,6 +1290,12 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
     {
         ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // the engine's torque on %s\n", ChronoNames_engine( names, i ),
                            ChronoNames_rotor( names, ir->engines[i].rotor ) );
+    }
+    for ( uint32_t i = 0 ; i < ir->converterCount ; i++ )
+    {
+        const IrConverter *c = &ir->converters[i];
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // the torque converter between %s and %s\n",
+                           ChronoNames_converter( names, i ), ChronoNames_rotor( names, c->pump ), ChronoNames_rotor( names, c->turbine ) );
     }
     if ( loads ) ChronoEmit_append( w, "\n    // What holds the generated loads.\n    std::shared_ptr<chrono::ChLoadContainer> %s;\n", names->members[ names->loads ] );
 
@@ -1420,7 +1575,7 @@ static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const Chro
         ChronoEmit_append( w, " );\n" );
     }
 
-    if ( ir->engineCount == 0 ) return;
+    if ( ir->engineCount == 0 && ir->converterCount == 0 ) return;
     const char *loads = names->members[ names->loads ];
     if ( !ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) ) ChronoEmit_loads( w, names );   // else the first bushing has made it
     for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
@@ -1434,6 +1589,24 @@ static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const Chro
                            ChronoNames_body( names, e->body ) );
         ChronoEmit_vector( w, ir->rotors[ e->rotor ].axis );
         ChronoEmit_append( w, ", Engine_%u );\n    model->%s->Add( model->%s );\n", i, loads, member );
+    }
+    for ( uint32_t i = 0 ; i < ir->converterCount ; i++ )
+    {
+        const IrConverter *c      = &ir->converters[i];
+        const IrBody      *b      = &ir->bodies[ c->body ];
+        const char        *member = ChronoNames_converter( names, i );
+        const char        *curves[3] = { "capacity", c->coast != c->capacity ? "coast_capacity" : "capacity", "torque_ratio" };
+        const uint32_t     maps[3]   = { c->capacity, c->coast, c->torqueRatio };
+        ChronoEmit_append( w, "\n    // %.*s: between %s and %s, and the reaction on %.*s; its curves are\n    // for driving, for coasting, and the gain in torque\n"
+                              "    model->%s = chrono_types::make_shared<ConverterLoad>( model->%s, model->%s, model->%s, ", (int)c->length, c->name,
+                           ChronoNames_rotor( names, c->pump ), ChronoNames_rotor( names, c->turbine ), (int)b->length, b->name, member,
+                           ChronoNames_rotor( names, c->pump ), ChronoNames_rotor( names, c->turbine ), ChronoNames_body( names, c->body ) );
+        ChronoEmit_vector( w, ir->rotors[ c->pump ].axis );
+        for ( uint32_t k = 0 ; k < 3 ; k++ )
+        {
+            ChronoEmit_append( w, ",\n        ConverterCurve{ Converter_%u_%s[0], Converter_%u_%s[1], %u }", i, curves[k], i, curves[k], ir->maps[ maps[k] ].counts[0] );
+        }
+        ChronoEmit_append( w, " );\n    model->%s->Add( model->%s );\n", loads, member );
     }
 }
 
@@ -1455,7 +1628,8 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "#include <math.h>\n"
                           "%s"
                           "\n",
-                       ns, sources, ns, ns, ir->differentialCount > 0 ? "#include <string>\n" : "" );
+                       ns, sources, ns, ns, ChronoEmit_hasChecked( ir ) ? "#include <stdexcept>\n#include <string>\n"
+                                            : ir->differentialCount > 0 ? "#include <string>\n" : "" );
     if ( ir->driverCount > 0 ) ChronoEmit_append( w, "#include \"chrono/functions/ChFunctionLambda.h\"\n" );
     ChronoEmit_append( w, "#include \"chrono/solver/ChDirectSolverLS.h\"\n"
                           "#include \"chrono/timestepper/ChTimestepperHHT.h\"\n"
@@ -1464,14 +1638,16 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "\n"
                           "namespace %s {\n", ns );
 
-    if ( graph || mounts || ir->differentialCount > 0 )
+    if ( graph || mounts || ir->differentialCount > 0 || ir->converterCount > 0 )
     {
         ChronoEmit_append( w, "\nnamespace {\n" );
         if ( dofs ) ChronoEmit_append( w, "\n%s\n%s", chronoTextLevel, chronoTextDof );
         if ( graph ) ChronoEmit_signals( w, ir, names );
         if ( mounts ) ChronoEmit_append( w, "\n%s", chronoTextBushing );
         if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextDifferentialBuild );
+        if ( ir->engineCount > 0 || ir->converterCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextMap );
         if ( ir->engineCount > 0 ) ChronoEmit_engineLaws( w, ir );
+        if ( ir->converterCount > 0 ) ChronoEmit_converterLaws( w, ir );
         ChronoEmit_append( w, "\n}  // namespace\n" );
     }
 
@@ -1605,7 +1781,9 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
                           "#include \"ombd_adapter.h\"\n"
                           "#include \"%s_chrono.h\"\n"
                           "\n"
+                          "#include <exception>\n"
                           "#include <math.h>\n"
+                          "#include <stdio.h>\n"
                           "#include <string.h>\n"
                           "\n",
                        ns, ns, sources, ns );
@@ -1673,6 +1851,13 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
     if ( oneDof > 0 ) ChronoEmit_append( w, "    %u, jointNames,\n", oneDof );
     else              ChronoEmit_append( w, "    0, nullptr,  // one-DOF joints: none\n" );
     ChronoEmit_append( w, "};\n"
+                          "\n"
+                          "// Say what went wrong: the interface returns only that something did.\n"
+                          "int fail( const std::exception &error )\n"
+                          "{\n"
+                          "    fprintf( stderr, \"%%s: %%s\\n\", description.model, error.what() );\n"
+                          "    return OMBD_ERROR;\n"
+                          "}\n"
                           "\n"
                           "}  // namespace\n" );
 
@@ -1765,6 +1950,10 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
                           "        %s::start( instance->system );\n"
                           "        return OMBD_OK;\n"
                           "    }\n"
+                          "    catch ( const std::exception &error )\n"
+                          "    {\n"
+                          "        return fail( error );\n"
+                          "    }\n"
                           "    catch ( ... )\n"
                           "    {\n"
                           "        return OMBD_ERROR;\n"
@@ -1789,6 +1978,10 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
                           "        instance->system.DoStepDynamics( h );\n"
                           "        return OMBD_OK;\n"
                           "    }\n"
+                          "    catch ( const std::exception &error )\n"
+                          "    {\n"
+                          "        return fail( error );\n"
+                          "    }\n"
                           "    catch ( ... )\n"
                           "    {\n"
                           "        return OMBD_ERROR;\n"
@@ -1802,10 +1995,20 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
                           "\n"
                           "int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )\n"
                           "{\n" );
-    if ( columns > 0 ) ChronoEmit_append( w, "    %s::outputs( &instance->model, instance->system.GetChTime(), values );\n", ns );
-    else               ChronoEmit_append( w, "    (void)instance;\n    (void)values;\n" );
-    ChronoEmit_append( w, "    return OMBD_OK;\n"
-                          "}\n"
+    if ( columns > 0 )
+    {
+        ChronoEmit_append( w, "    try\n"
+                              "    {\n"
+                              "        %s::outputs( &instance->model, instance->system.GetChTime(), values );\n"
+                              "        return OMBD_OK;\n"
+                              "    }\n"
+                              "    catch ( const std::exception &error )\n"
+                              "    {\n"
+                              "        return fail( error );\n"
+                              "    }\n", ns );
+    }
+    else ChronoEmit_append( w, "    (void)instance;\n    (void)values;\n    return OMBD_OK;\n" );
+    ChronoEmit_append( w, "}\n"
                           "\n"
                           "int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )\n"
                           "{\n" );

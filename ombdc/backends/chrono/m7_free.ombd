@@ -1,0 +1,95 @@
+// m7_free.ombd -- a test of the torque converter's reactions (Unreal.md U26), not an example.
+//
+// Examples/TorqueConverter.ombd's engine and converter, with the changes that
+// its held housings would hide:
+//   - the housings turn freely on a hinge oblique to the spin axis, so nothing
+//     outside turns the model about it: the total angular momentum about the
+//     hinge stays zero, and a reaction that is missing or reversed shows;
+//   - the housings turn fast enough that a law reading absolute speeds, not
+//     speeds relative to the case, gives another answer;
+//   - the spin axis is -x;
+//   - it coasts on a curve of its own;
+//   - the flywheel is a shaft's inertia, the crank of an engine that pulls
+//     nothing, and not a body. Chrono loses momentum when a body spins fast on
+//     housings that turn (U25), which would hide a fault in the converter.
+//
+// Every cg is on the hinge, so nothing but the driveline moves anything.
+// m7_check.cpp integrates the same law separately.
+
+gravity: [0, 0, 0] m/s2;
+
+system m7_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  maps {
+    engineTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ 0, -60 ; 200, 0 ]] N-m;
+    }
+    noTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ 0, 0 ; 0, 0 ]] N-m;
+    }
+    tcCapacity    = map { in sr: [0, 0.5, 0.8, 0.9];  out k:  [12, 13, 16, 26] rad/s-N^0.5-m^0.5; }
+    tcCoast       = map { in sr: [0.2, 0.7, 0.95];    out k:  [15, 20, 40] rad/s-N^0.5-m^0.5; }
+    tcTorqueRatio = map { in sr: [0, 0.5, 0.8, 0.9];  out tr: [2.0, 1.5, 1.05, 1.0]; }
+  }
+
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 0.2 kg-m2;
+      axis:    [-1, 0, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(2, 3, 2.5) kg-m2; }
+    }
+    converter: torque_converter {
+      capacity:       tcCapacity;
+      torque_ratio:   tcTorqueRatio;
+      coast_capacity: tcCoast;
+      axis:           [-2, 0, 0];
+      case:           { mass: 25 kg;  cg: o;  inertia: diag(1, 1, 1) kg-m2; }
+    }
+    flywheel: engine {
+      torque:  noTorque;
+      inertia: 2.0 kg-m2;
+      axis:    [-1, 0, 0];
+      case:    { mass: 5 kg;  cg: o;  inertia: diag(1, 1, 1) kg-m2; }
+    }
+  }
+
+  joints {
+    jCase: revolute, at: o, axis: [3, 4, 0];
+  }
+
+  assembly {
+    world <jCase> engine.case <fixed> converter.case <fixed> flywheel.case;
+
+    engine.crank      <shaft> converter.pump;
+    converter.turbine <shaft> flywheel.crank;
+  }
+
+  signals {
+    throttle: open;
+    pump_speed    = engine.crank.speed;      // relative to the housings
+    turbine_speed = flywheel.crank.speed;    // likewise
+    case_speed    = jCase.angle.vel;         // about the hinge
+  }
+
+  drivers {
+    engine.throttle   <- throttle;
+    flywheel.throttle <- throttle;
+  }
+}
+
+simulation {
+  horizon: 8 s;
+  outputs { update: 10 ms; pump_speed; turbine_speed; case_speed; }
+}

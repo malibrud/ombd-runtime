@@ -1,0 +1,40 @@
+// m7_undefined.ombd -- a run that must fail (Unreal.md U26), not an example.
+//
+// The speed ratio is 0/0 at rest, and here it has no `default:`, so the run
+// stops with an error that names it (D73).
+
+gravity: [0, 0, 0] m/s2;
+
+system m7_undefined {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    a { mass: 1 kg;  cg: o;  inertia: diag(1, 1, 1) kg-m2; }
+    b { mass: 1 kg;  cg: o;  inertia: diag(1, 1, 1) kg-m2; }
+  }
+
+  joints {
+    jA: revolute, at: o, axis: [1, 0, 0];
+    jB: revolute, at: o, axis: [1, 0, 0];
+  }
+
+  assembly {
+    world <jA> a;
+    world <jB> b;
+  }
+
+  signals {
+    speed_ratio = jB.angle.vel / jA.angle.vel;
+  }
+}
+
+simulation {
+  horizon: 1 s;
+  outputs { update: 10 ms; speed_ratio; }
+}

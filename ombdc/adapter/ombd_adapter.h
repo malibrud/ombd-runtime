@@ -51,7 +51,8 @@ extern "C" {
 typedef enum OmbdStatus
 {
     OMBD_OK           = 0,
-    OMBD_ERROR        = 1,   /* the engine failed: an exception, a solver that didn't converge */
+    OMBD_ERROR        = 1,   /* the engine failed: an exception, a solver that didn't converge,
+                              * an undefined signal with no `default:` (D73). It says why on stderr */
     OMBD_UNKNOWN_NAME = 2,   /* no knob, joint or input by that name */
 } OmbdStatus;
 
@@ -109,7 +110,7 @@ OMBD_API int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *
 OMBD_API int    OMBD_NAME( ombd_step )( OmbdInstance *instance, double h );
 OMBD_API double OMBD_NAME( ombd_time )( const OmbdInstance *instance );
 
-/* outputCount values, for the current state. */
+/* outputCount values, for the current state. OMBD_ERROR if one is undefined (D73). */
 OMBD_API int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values );
 
 /* Diagnostics. jointCount DOF positions, follower relative to base. The

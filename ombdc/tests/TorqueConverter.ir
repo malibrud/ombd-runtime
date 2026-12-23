@@ -1,0 +1,29 @@
+system 0 torqueConverter axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bWheel system 0 mass 60 cg (0 0 0) inertia (2 0 0) (0 1.2 0) (0 0 1.2)
+body 2 engine.case system 0 mass 100 cg (1 0 0) inertia (5 0 0) (0 5 0) (0 0 5)
+body 3 converter.case system 0 mass 25 cg (0.5 0 0) inertia (0.6 0 0) (0 0.6 0) (0 0 0.6)
+joint 0 lock lock world -> engine.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 1 fixed lock engine.case -> converter.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 2 jWheel revolute converter.case -> bWheel origin (0 0 0) x (0 1 0) y (0 0 1) z (1 0 0)
+rotor 0 engine.crank axis (1 0 0) inertia 0.2
+rotor 1 converter.turbine axis (1 0 0) inertia 0
+tie rotor 1 to bWheel
+map 0 engineTorque linear clamp in [0 1] in [0 628.3185307179587] out [0 -60 ; 200 0]
+map 1 tcCapacity linear clamp in [0 0.5 0.8 0.9] out [12 13 16 26]
+map 2 tcTorqueRatio linear clamp in [0 0.5 0.8 0.9] out [2 1.5 1.05 1]
+engine engine rotor 0 case engine.case torque map 0 of (throttle, spin) throttle #1
+converter converter rotor 0 -> 1 case converter.case capacity map 1 coast map 1 torque ratio map 2
+input throttle #1
+signal 1 throttle = input : scalar 1
+signal 2 pump_speed = spin of rotor 0 in converter.case : scalar T-1 A
+signal 3 turbine_speed = spin of rotor 1 in converter.case : scalar T-1 A
+signal 4 = #3 / #2 : scalar 1
+signal 5 = 0 : scalar 1
+signal 6 speed_ratio = #4 default #5 : scalar 1
+output pump_speed <- #2
+output turbine_speed <- #3
+output speed_ratio <- #6
+horizon 8
+output period 0.01

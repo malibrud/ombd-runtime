@@ -6,7 +6,8 @@
 //   2. the bodies, in declaration order
 //   3. the joints and force elements, one per link, in the assembly's order
 //   4. the driveline: the rotors that shafts join, the gears and
-//      differentials, and the engines with their maps; then the open signals
+//      differentials, and the engines and torque converters with their maps;
+//      then the open signals
 //   5. the drivers, then `simulation`'s horizon and outputs; the signal graph
 //      grows from their sources, so it holds only what something uses
 //
@@ -139,6 +140,13 @@ static uint32_t Lowerer_valueNode( const Lowerer *l, const Symbol *s )
     uint32_t key   = Lowerer_child( l, s->unit, s->node );
     uint32_t items = Lowerer_next( l, s->unit, key );
     return Lowerer_child( l, s->unit, items );
+}
+
+// The value after `default:` in the `=` statement that declares symbol `s`, or 0 (D73).
+static uint32_t Lowerer_defaultNode( const Lowerer *l, const Symbol *s )
+{
+    uint32_t item = Lowerer_next( l, s->unit, Lowerer_valueNode( l, s ) );
+    return item != 0 ? Lowerer_next( l, s->unit, Lowerer_child( l, s->unit, item ) ) : 0;
 }
 
 // The user value a NAME node refers to, or NULL.
@@ -416,7 +424,9 @@ static bool Lowerer_scalar( const Lowerer *l, uint32_t unit, uint32_t node, doub
             return true;
         }
         if ( s->kind != SYM_VALUE ) return false;                // `time`, a body, an element: no static value
-        return Lowerer_scalar( l, s->unit, Lowerer_valueNode( l, s ), value );
+        if ( !Lowerer_scalar( l, s->unit, Lowerer_valueNode( l, s ), value ) ) return false;
+        uint32_t fallback = Lowerer_defaultNode( l, s );         // for an undefined value (D73)
+        return isfinite( *value ) || fallback == 0 || Lowerer_scalar( l, s->unit, fallback, value );
     }
 
     case NODE_UNARY:
@@ -1579,7 +1589,8 @@ static bool Lowerer_grid( const Lowerer *l, uint32_t unit, uint32_t node, double
 }
 
 // One `in` axis of a map: its grid, and a check that it clamps.
-static bool tryLowerMapAxis( Lowerer *l, uint32_t unit, uint32_t use, const Symbol *map, uint32_t axis, IrMap *out )
+// `clampOnly` says that the map's use allows no other `edges:` (D227).
+static bool tryLowerMapAxis( Lowerer *l, uint32_t unit, uint32_t use, const Symbol *map, uint32_t axis, bool clampOnly, IrMap *out )
 {
     // The axis's own `edges:` wins over the map's (§4.6).
     uint32_t    grid  = Lowerer_axisGrid( l, map->unit, axis );
@@ -1593,7 +1604,13 @@ static bool tryLowerMapAxis( Lowerer *l, uint32_t unit, uint32_t use, const Symb
         label = Lowerer_text( l, map->unit, Lowerer_node( l, map->unit, value )->token, &length );
     }
     else label = Lowerer_mapLabel( l, named, "edges", "clamp", &length );
-    if ( length != 5 || memcmp( label, "clamp", 5 ) != 0 )
+    bool clamps = length == 5 && memcmp( label, "clamp", 5 ) == 0;
+    if ( !clamps && clampOnly )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, use ), "a torque converter's maps take 'edges: clamp', the default, and '%.*s' has "
+                               "'%.*s' (§4.5, D227)", (int)out->length, out->name, (int)length, label );
+    }
+    if ( !clamps )
     {
         return Lowerer_failAt( l, unit, Lowerer_at( l, unit, use ), "not implemented yet: 'edges: %.*s' in the IR, for the map '%.*s'; "
                                "only clamp is", (int)length, label, (int)out->length, out->name );
@@ -1613,9 +1630,9 @@ static bool tryLowerMapAxis( Lowerer *l, uint32_t unit, uint32_t use, const Symb
     return true;
 }
 
-// Lower the map that `use`, a NAME, refers to. A map that two engines use is
-// lowered for each.
-static bool tryLowerMap( Lowerer *l, uint32_t unit, uint32_t use, uint32_t *index )
+// Lower the map that `use`, a NAME, refers to. A map that two components use
+// is lowered for each.
+static bool tryLowerMap( Lowerer *l, uint32_t unit, uint32_t use, bool clampOnly, uint32_t *index )
 {
     uint32_t      symbol = Lowerer_info( l, unit, use )->symbol;
     const Symbol *named  = &l->model->symbols[ symbol ];
@@ -1641,7 +1658,7 @@ static bool tryLowerMap( Lowerer *l, uint32_t unit, uint32_t use, uint32_t *inde
     {
         if ( Lowerer_kind( l, map->unit, a ) != NODE_AXIS ) continue;
         if ( !Lowerer_is( l, map->unit, a, "in" ) ) values = Lowerer_axisGrid( l, map->unit, a );
-        else if ( !tryLowerMapAxis( l, unit, use, map, a, out ) ) return false;
+        else if ( !tryLowerMapAxis( l, unit, use, map, a, clampOnly, out ) ) return false;
     }
     out->values = (double *)Lowerer_allocate( out->counts[0] * out->counts[1], sizeof( double ) );
     bool ok = out->axisCount == 1 ? Lowerer_list( l, map->unit, values, 1.0, out->values, out->counts[0] )
@@ -1678,7 +1695,89 @@ static bool tryLowerEngine( Lowerer *l, uint32_t symbol )
     double value;
     if ( !Lowerer_scalar( l, s->unit, inertia, &value ) ) return Lowerer_failStatic( l, s->unit, inertia, "inertia" );
     l->ir->rotors[ engine->rotor ].inertia += value;
-    return tryLowerMap( l, s->unit, torque, &engine->map );
+    return tryLowerMap( l, s->unit, torque, false, &engine->map );
+}
+
+// One of a torque converter's curves, over the speed ratio, with D227's limits
+// on its points: a capacity stops short of 1, where the torque is zero.
+static bool tryLowerSpeedRatioMap( Lowerer *l, const Symbol *s, const char *property, bool isCapacity, uint32_t *index )
+{
+    uint32_t use = Lowerer_blockProperty( l, s->unit, Lowerer_typedBlock( l, s ), property );
+    if ( !tryLowerMap( l, s->unit, use, true, index ) ) return false;
+
+    const IrMap *map  = &l->ir->maps[ *index ];
+    uint32_t     at   = Lowerer_at( l, s->unit, use );
+    double       last = map->grids[0][ map->counts[0] - 1 ];
+    if ( map->grids[0][0] < 0 || last > 1 || ( isCapacity && last == 1 ) )
+    {
+        return Lowerer_failAt( l, s->unit, at, "'%s' covers speed ratios from 0 to %s, and a point of '%.*s' is outside (§4.5, D227)", property,
+                               isCapacity ? "below 1, where the torque is zero" : "1", (int)map->length, map->name );
+    }
+    for ( uint32_t i = 0 ; i < map->counts[0] ; i++ )
+    {
+        double v = map->values[i];
+        if ( isfinite( v ) && ( isCapacity ? v > 0 : v >= 0 ) ) continue;
+        return Lowerer_failAt( l, s->unit, at, "entry %u of '%.*s' must%s be %s: it is a torque converter's '%s' (§4.5, D227)", i + 1,
+                               (int)map->length, map->name, isCapacity ? "" : " not", isCapacity ? "positive" : "negative", property );
+    }
+    return true;
+}
+
+// The highest efficiency, TR(s) s, from a speed ratio of 0 to 1. Between two
+// points it is a parabola, which peaks at an end or where its slope is zero.
+static double IrMap_peakEfficiency( const IrMap *ratio, double *at )
+{
+    double peak = 0;
+    *at = 0;
+    for ( uint32_t i = 0 ; i < ratio->counts[0] ; i++ )
+    {
+        bool   isLast = i + 1 == ratio->counts[0];
+        double s0     = ratio->grids[0][i];
+        double v0     = ratio->values[i];
+        double s1     = isLast ? 1.0 : ratio->grids[0][ i + 1 ];     // the last value holds up to 1
+        double v1     = isLast ? v0 : ratio->values[ i + 1 ];
+        double slope  = s1 > s0 ? ( v1 - v0 ) / ( s1 - s0 ) : 0;
+        double top    = slope < 0 ? 0.5 * ( s0 - v0 / slope ) : s1;
+        double tries[3] = { s0, s1, top > s0 && top < s1 ? top : s1 };
+        for ( uint32_t t = 0 ; t < 3 ; t++ )
+        {
+            double efficiency = ( v0 + slope * ( tries[t] - s0 ) ) * tries[t];
+            if ( efficiency <= peak ) continue;
+            peak = efficiency;
+            *at  = tries[t];
+        }
+    }
+    return peak;
+}
+
+static bool tryLowerConverter( Lowerer *l, uint32_t symbol )
+{
+    const Symbol *s     = &l->model->symbols[ symbol ];
+    uint32_t      block = Lowerer_typedBlock( l, s );
+    IrConverter  *c     = &l->ir->converters[ l->ir->converterCount++ ];
+    c->name    = s->name;
+    c->length  = s->length;
+    c->pump    = Lowerer_portRotor( l, symbol, "pump" );
+    c->turbine = Lowerer_portRotor( l, symbol, "turbine" );
+    c->body    = l->bodyOf[ s->caseBody ];
+
+    if ( !tryLowerSpeedRatioMap( l, s, "capacity", true, &c->capacity ) ) return false;
+    c->coast = c->capacity;
+    if ( Lowerer_blockProperty( l, s->unit, block, "coast_capacity" ) != 0
+         && !tryLowerSpeedRatioMap( l, s, "coast_capacity", true, &c->coast ) ) return false;
+    if ( !tryLowerSpeedRatioMap( l, s, "torque_ratio", false, &c->torqueRatio ) ) return false;
+
+    double at;
+    double peak = IrMap_peakEfficiency( &l->ir->maps[ c->torqueRatio ], &at );
+    if ( peak > 1 + 1e-9 )                                       // rounding: 1.25 at 0.8 is allowed
+    {
+        uint32_t use = Lowerer_blockProperty( l, s->unit, block, "torque_ratio" );
+        return Lowerer_failAt( l, s->unit, Lowerer_at( l, s->unit, use ), "this 'torque_ratio' creates energy: at a speed ratio of %.3g its "
+                               "efficiency, the torque ratio times the speed ratio, is %.3g, and it must not exceed 1 (§4.5, D227)", at, peak );
+    }
+    if ( c->pump != c->turbine ) return true;
+    return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: the torque converter '%.*s', whose pump and turbine a <shaft> joins",
+                           (int)s->length, s->name );
 }
 
 static bool tryLowerTransmission( Lowerer *l, uint32_t symbol )
@@ -1735,7 +1834,8 @@ static bool tryLowerDriveline( Lowerer *l )
     ir->gears   = (IrGear *)Lowerer_allocate( components, sizeof( IrGear ) );
     ir->differentials = (IrDifferential *)Lowerer_allocate( components, sizeof( IrDifferential ) );
     ir->engines = (IrEngine *)Lowerer_allocate( components, sizeof( IrEngine ) );
-    ir->maps    = (IrMap *)Lowerer_allocate( components, sizeof( IrMap ) );
+    ir->converters = (IrConverter *)Lowerer_allocate( components, sizeof( IrConverter ) );
+    ir->maps    = (IrMap *)Lowerer_allocate( 3 * components, sizeof( IrMap ) );   // a torque converter has up to three
     if ( !tryLowerRotors( l ) ) return false;
 
     for ( uint32_t i = 1 ; i < m->symbolCount ; i++ )
@@ -1744,6 +1844,7 @@ static bool tryLowerDriveline( Lowerer *l )
         if ( !Lowerer_isComponent( s ) ) continue;
         bool ok = false;
         if      ( strcmp( s->type->name, "engine" ) == 0 )       ok = tryLowerEngine( l, i );
+        else if ( strcmp( s->type->name, "torque_converter" ) == 0 ) ok = tryLowerConverter( l, i );
         else if ( strcmp( s->type->name, "transmission" ) == 0 ) ok = tryLowerTransmission( l, i );
         else if ( strcmp( s->type->name, "differential" ) == 0 ) ok = tryLowerDifferential( l, i );
         else return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: a %s in the IR", s->type->name );
@@ -1953,6 +2054,49 @@ static bool tryLowerPath( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *si
     return true;
 }
 
+// Can this function of finite numbers be undefined? (D73)
+static bool Function_isPartial( const char *name )
+{
+    static const char *const partial[] = { "asin", "acos", "sqrt", "log", "exp" };   // exp overflows
+    for ( uint32_t i = 0 ; i < sizeof( partial ) / sizeof( partial[0] ) ; i++ )
+    {
+        if ( strcmp( name, partial[i] ) == 0 ) return true;
+    }
+    return false;
+}
+
+// Nothing after this signal gives a meaning to its being undefined, so that is
+// a run-time error (D73).
+static void Lowerer_requireDefined( Lowerer *l, uint32_t signal )
+{
+    IrSignal *s = &l->ir->signals[ signal ];
+    if ( s->partial ) s->checked = true;
+    s->partial = false;
+}
+
+// The value of a named value, with its `default:` (D73).
+static bool tryLowerNamed( Lowerer *l, const Symbol *s, uint32_t *signal )
+{
+    uint32_t value    = Lowerer_valueNode( l, s );
+    uint32_t fallback = Lowerer_defaultNode( l, s );
+    double   known;
+    if ( fallback == 0 ) return tryLowerSignal( l, s->unit, value, signal );
+    if ( Lowerer_scalar( l, s->unit, value, &known ) )           // known already, so only one of the two is ever used
+    {
+        return tryLowerSignal( l, s->unit, isfinite( known ) ? value : fallback, signal );
+    }
+
+    uint32_t a;
+    uint32_t b;
+    if ( !tryLowerSignal( l, s->unit, value, &a ) || !tryLowerSignal( l, s->unit, fallback, &b ) ) return false;
+    *signal = Lowerer_addSignal( l, IR_SIGNAL_DEFAULT, TYPE_SCALAR, l->ir->signals[a].dimension );
+    IrSignal *out = &l->ir->signals[ *signal ];
+    out->a       = a;
+    out->b       = b;
+    out->partial = l->ir->signals[b].partial;
+    return true;
+}
+
 // Lower an expression to a signal: folded to a constant when static.
 static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *signal )
 {
@@ -1969,13 +2113,14 @@ static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *
         if ( l->signalOf[ index ] == 0 )
         {
             uint32_t named;
-            if ( !tryLowerSignal( l, s->unit, Lowerer_valueNode( l, s ), &named ) ) return false;
+            if ( !tryLowerNamed( l, s, &named ) ) return false;
             IrSignal *out = &l->ir->signals[ named ];
             if ( out->name == NULL && out->kind != IR_SIGNAL_TIME )
             {
                 out->name   = s->name;
                 out->length = s->length;
             }
+            Lowerer_requireDefined( l, named );
             l->signalOf[ index ] = named;
         }
         *signal = l->signalOf[ index ];
@@ -1997,6 +2142,10 @@ static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *
     double value[3];
     if ( v->type == TYPE_SCALAR && Lowerer_scalar( l, unit, node, &value[0] ) )
     {
+        if ( !isfinite( value[0] ) )
+        {
+            return Lowerer_failAt( l, unit, at, "this is undefined, as 0 / 0 is, and no 'default:' says what to use instead (§3.8, D73)" );
+        }
         *signal = Lowerer_addSignal( l, IR_SIGNAL_CONSTANT, TYPE_SCALAR, v->dimension );
         l->ir->signals[ *signal ].value[0] = value[0];
         return true;
@@ -2025,7 +2174,8 @@ static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *
             return true;
         }
         *signal = Lowerer_addSignal( l, IR_SIGNAL_NEGATE, TYPE_SCALAR, v->dimension );
-        l->ir->signals[ *signal ].a = operand;
+        l->ir->signals[ *signal ].a       = operand;
+        l->ir->signals[ *signal ].partial = l->ir->signals[ operand ].partial;
         return true;
     }
 
@@ -2041,9 +2191,10 @@ static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *
         if ( !tryLowerSignal( l, unit, left, &a ) || !tryLowerSignal( l, unit, right, &b ) ) return false;
         *signal = Lowerer_addSignal( l, IR_SIGNAL_BINARY, TYPE_SCALAR, v->dimension );
         IrSignal *out = &l->ir->signals[ *signal ];
-        out->a  = a;
-        out->b  = b;
-        out->op = op;
+        out->a       = a;
+        out->b       = b;
+        out->op      = op;
+        out->partial = op == OP_DIVIDE || op == OP_MOD || l->ir->signals[a].partial || l->ir->signals[b].partial;
         return true;
     }
 
@@ -2077,6 +2228,7 @@ static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *
             out->function = function;
             out->a        = fold ? result : args[i];
             out->b        = fold ? args[i] : ( n == 2 ? args[1] : 0 );
+            out->partial  = Function_isPartial( function ) || l->ir->signals[ out->a ].partial || l->ir->signals[ out->b ].partial;
             result        = call;
             if ( !fold ) break;
         }
@@ -2122,6 +2274,7 @@ static bool tryLowerPortDriver( Lowerer *l, uint32_t unit, uint32_t component, c
     if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, at, "not implemented yet: a map as a driver's source in the IR" );
     uint32_t signal;
     if ( !tryLowerSignal( l, unit, source, &signal ) ) return false;
+    Lowerer_requireDefined( l, signal );
     engine->throttle = signal;
     return true;
 }
@@ -2156,6 +2309,7 @@ static bool tryLowerDriver( Lowerer *l, uint32_t unit, uint32_t statement )
 
     if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, Lowerer_at( l, unit, source ), "not implemented yet: a map as a driver's source in the IR" );
     if ( !tryLowerSignal( l, unit, source, &out.signal ) ) return false;
+    Lowerer_requireDefined( l, out.signal );
     l->ir->drivers[ l->ir->driverCount++ ] = out;
     return true;
 }
@@ -2320,6 +2474,7 @@ void IrModel_free( IrModel *ir )
     free( ir->ties );
     free( ir->gears );
     free( ir->differentials );
+    free( ir->converters );
     free( ir->engines );
     free( ir->inputs );
     free( ir->signals );
@@ -2521,6 +2676,10 @@ static void Ir_appendSignal( const IrModel *ir, uint32_t index, char *buffer, ui
         else             Ir_append( buffer, size, used, "%s(#%u)", s->function, s->a );
         break;
 
+    case IR_SIGNAL_DEFAULT:
+        Ir_append( buffer, size, used, "#%u default #%u", s->a, s->b );
+        break;
+
     default:
         Ir_append( buffer, size, used, "?" );
         break;
@@ -2528,7 +2687,7 @@ static void Ir_appendSignal( const IrModel *ir, uint32_t index, char *buffer, ui
 
     char dimension[ DIMENSION_TEXT_SIZE ];
     Dimension_format( &s->dimension, dimension, sizeof( dimension ) );
-    Ir_append( buffer, size, used, " : %s %s\n", ValueType_name( s->type ), dimension );
+    Ir_append( buffer, size, used, " : %s %s%s\n", ValueType_name( s->type ), dimension, s->checked ? " checked" : "" );
 }
 
 static void Ir_appendDriveline( const IrModel *ir, char *buffer, uint32_t size, uint32_t *used )
@@ -2591,6 +2750,13 @@ static void Ir_appendDriveline( const IrModel *ir, char *buffer, uint32_t size, 
         const IrBody   *b = &ir->bodies[ e->body ];
         Ir_append( buffer, size, used, "engine %.*s rotor %u case %.*s torque map %u of %s throttle #%u\n", (int)e->length, e->name, e->rotor,
                    (int)b->length, b->name, e->map, e->speedFirst ? "(spin, throttle)" : "(throttle, spin)", e->throttle );
+    }
+    for ( uint32_t i = 0 ; i < ir->converterCount ; i++ )
+    {
+        const IrConverter *c = &ir->converters[i];
+        const IrBody      *b = &ir->bodies[ c->body ];
+        Ir_append( buffer, size, used, "converter %.*s rotor %u -> %u case %.*s capacity map %u coast map %u torque ratio map %u\n", (int)c->length, c->name,
+                   c->pump, c->turbine, (int)b->length, b->name, c->capacity, c->coast, c->torqueRatio );
     }
     for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )
     {

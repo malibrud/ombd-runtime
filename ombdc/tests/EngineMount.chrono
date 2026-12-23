@@ -358,7 +358,9 @@ void start( ChSystem &system )
 #include "ombd_adapter.h"
 #include "engineMount_chrono.h"
 
+#include <exception>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "chrono/physics/ChSystemNSC.h"
@@ -389,6 +391,13 @@ const OmbdDescription description =
     0, nullptr,  // knobs (D35): none yet
     0, nullptr,  // one-DOF joints: none
 };
+
+// Say what went wrong: the interface returns only that something did.
+int fail( const std::exception &error )
+{
+    fprintf( stderr, "%s: %s\n", description.model, error.what() );
+    return OMBD_ERROR;
+}
 
 }  // namespace
 
@@ -447,6 +456,10 @@ int OMBD_NAME( ombd_start )( OmbdInstance *instance )
         engineMount::start( instance->system );
         return OMBD_OK;
     }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
     catch ( ... )
     {
         return OMBD_ERROR;
@@ -466,6 +479,10 @@ int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
         instance->system.DoStepDynamics( h );
         return OMBD_OK;
     }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
     catch ( ... )
     {
         return OMBD_ERROR;
@@ -479,8 +496,15 @@ double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
 
 int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
 {
-    engineMount::outputs( &instance->model, instance->system.GetChTime(), values );
-    return OMBD_OK;
+    try
+    {
+        engineMount::outputs( &instance->model, instance->system.GetChTime(), values );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
 }
 
 int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )

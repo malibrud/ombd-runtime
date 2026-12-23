@@ -1,0 +1,88 @@
+// m7_sweep.ombd -- a test of the torque converter's law at every sign of its
+// speeds (Unreal.md U26), not an example.
+//
+// The turbine's speed is prescribed, a sine that swings both ways, while the
+// engine pulls and then drags. Between them the two speeds visit every region
+// of D227's law: drive with the turbine turning either way, coast with the pump
+// turning either way, and no torque with neither turning forward. The engine
+// drags even at rest, so it turns the pump backwards.
+//
+// A prescribed speed hides the torque on the turbine. The housings show it: they
+// turn on a hinge along the spin axis, and take what the crank and the turbine
+// leave.
+//
+// m7_check.cpp integrates the pump's speed and the housings' separately, and
+// fails unless the run visits every region.
+
+gravity: [0, 0, 0] m/s2;
+
+system m7_sweep {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bWheel { mass: 60 kg;  cg: o;  inertia: diag(2.0, 1.2, 1.2) kg-m2; }
+  }
+
+  maps {
+    engineTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ -10, -10 ; 200, 0 ]] N-m;
+    }
+    tcCapacity    = map { in sr: [0, 0.5, 0.8, 0.9];  out k:  [12, 13, 16, 26] rad/s-N^0.5-m^0.5; }
+    tcCoast       = map { in sr: [0.2, 0.7, 0.95];    out k:  [15, 20, 40] rad/s-N^0.5-m^0.5; }
+    tcTorqueRatio = map { in sr: [0, 0.5, 0.8, 0.9];  out tr: [2.0, 1.5, 1.05, 1.0]; }
+  }
+
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 0.2 kg-m2;
+      axis:    [1, 0, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(40, 5, 5) kg-m2; }
+    }
+    converter: torque_converter {
+      capacity:       tcCapacity;
+      torque_ratio:   tcTorqueRatio;
+      coast_capacity: tcCoast;
+      axis:           [1, 0, 0];
+      case:           { mass: 25 kg;  cg: o;  inertia: diag(10, 1, 1) kg-m2; }
+    }
+  }
+
+  joints {
+    jCase:  revolute, at: o, axis: [1, 0, 0];
+    jWheel: revolute, at: o, axis: [1, 0, 0];
+  }
+
+  assembly {
+    world <jCase> engine.case <fixed> converter.case;
+    world <jWheel> bWheel;
+
+    engine.crank      <shaft> converter.pump;
+    converter.turbine <shaft> bWheel;
+  }
+
+  signals {
+    throttle: open;
+    pump_speed    = converter.pump.speed;       // relative to the housings
+    turbine_speed = converter.turbine.speed;    // likewise
+    case_speed    = jCase.angle.vel;
+  }
+
+  drivers {
+    engine.throttle  <- throttle;
+    jWheel.angle.vel <- 250 rad/s * sin(1 rad/s * time);
+  }
+}
+
+simulation {
+  horizon: 16 s;
+  outputs { update: 10 ms; pump_speed; turbine_speed; case_speed; }
+}

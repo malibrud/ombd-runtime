@@ -1,0 +1,768 @@
+//// torqueConverter_chrono.h
+// torqueConverter_chrono.h -- TorqueConverter.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone. Every number is SI, in the root system's frame
+// (U19), which is Chrono's absolute frame here: each body starts with its
+// reference frame at its cg and its axes along the root's.
+//
+//     torqueConverter::Model model;                 // must outlive the system's use of it
+//     torqueConverter::build( system, &model );     // adds the model to a ChSystem you own
+//     torqueConverter::configureSolver( system );   // optional: the reference settings (U14)
+//     torqueConverter::start( system );             // the starting state, before the first step
+//     system.DoStepDynamics( h );
+//     torqueConverter::outputs( &model, system.GetChTime(), values );
+
+#pragma once
+#include <memory>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLoad.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/physics/ChShaft.h"
+#include "chrono/physics/ChShaftBodyConstraint.h"
+#include "chrono/physics/ChSystem.h"
+
+namespace torqueConverter {
+
+// The model's parts, by their names in TorqueConverter.ombd. build() fills it.
+struct Model
+{
+    // Bodies. world is fixed.
+    std::shared_ptr<chrono::ChBody> world;
+    std::shared_ptr<chrono::ChBody> bWheel;
+    std::shared_ptr<chrono::ChBody> engine_case;
+    std::shared_ptr<chrono::ChBody> converter_case;
+
+    // Joints: kind, base -> follower.
+    std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> engine.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed;  // lock, engine.case -> converter.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> jWheel;  // revolute, converter.case -> bWheel
+
+    // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
+    std::shared_ptr<chrono::ChShaft> engine_crank;
+    std::shared_ptr<chrono::ChShaft> converter_turbine;
+    std::shared_ptr<chrono::ChShaftBodyRotation> converter_turbine_bWheel;  // converter_turbine turns with bWheel
+    std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
+    std::shared_ptr<chrono::ChLoadCustomMultiple> converter;  // the torque converter between engine_crank and converter_turbine
+
+    // What holds the generated loads.
+    std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    // Inputs, which the host writes before start() and before each step (D80, U22):
+    // the model's open signals, dimensionless, held through the step.
+    double throttle = 0;
+};
+
+// The `outputs` dataset (D82), as columns: a point or vector is three.
+const int outputCount = 3;
+extern const char *const outputNames[outputCount];
+
+// Add the model to `system`, as authored and at rest (D32): gravity, then the
+// bodies, joints, force elements and driveline. Its drivers read `model` as the system runs.
+void build( chrono::ChSystem &system, Model *model );
+
+// The reference solver settings (U14, U23): HHT with light numerical damping,
+// and a direct sparse solver. Optional, and numerics only (D35, D102).
+void configureSolver( chrono::ChSystem &system );
+
+// The starting state's accelerations. Call it once, after build() and any
+// change to the starting position, before the first step: HHT reads them,
+// and left at zero the whole run lags by half a step (U21).
+void start( chrono::ChSystem &system );
+
+// The outputs at time t, for the system's current state: outputCount values.
+void outputs( const Model *model, double t, double values[] );
+
+}  // namespace torqueConverter
+
+//// torqueConverter_chrono.cpp
+// torqueConverter_chrono.cpp -- TorqueConverter.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone; torqueConverter_chrono.h says how to use it.
+
+#include "torqueConverter_chrono.h"
+
+#include <math.h>
+
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+
+using namespace chrono;
+
+namespace torqueConverter {
+
+namespace {
+
+// The signal graph (U17): one member per node, evaluated in index order.
+struct Signals
+{
+    double     s0;  // no signal
+    double     s1;  // throttle
+    double     s2;  // pump_speed
+    double     s3;  // turbine_speed
+    double     s4;
+    double     s5;
+    double     s6;  // speed_ratio
+};
+
+void Signals_evaluate( const Model *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = model->throttle;
+    s->s2 = model->engine_crank->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s3 = model->converter_turbine->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s4 = s->s3 / s->s2;
+    s->s5 = 0;
+    s->s6 = isfinite( s->s4 ) ? s->s4 : s->s5;
+}
+
+// Where x falls in a strictly increasing grid: between entries *i and *j, a
+// fraction *f of the way along, and held at its ends (clamp).
+void Map_locate( const double *grid, int count, double x, int *i, int *j, double *f )
+{
+    *i = 0;
+    *f = 0;
+    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;
+    *j = *i < count - 1 ? *i + 1 : *i;
+    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );
+}
+
+// A map over two axes, linear between its entries: values has a row for each
+// entry of `rows` and a column for each entry of `columns`.
+double Map_lookup( const double *rows, int rowCount, const double *columns, int columnCount, const double *values, double a, double b )
+{
+    int    r0, r1, c0, c1;
+    double f, g;
+    Map_locate( rows, rowCount, a, &r0, &r1, &f );
+    Map_locate( columns, columnCount, b, &c0, &c1, &g );
+    const double *low  = values + r0 * columnCount;
+    const double *high = values + r1 * columnCount;
+    return ( 1 - f ) * ( ( 1 - g ) * low[c0] + g * low[c1] ) + f * ( ( 1 - g ) * high[c0] + g * high[c1] );
+}
+
+// An engine's torque: on its shaft, and the opposite on its case, about an
+// axis fixed in the case (D50, D57). `spin` is the shaft's, relative to the case.
+struct EngineLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *torque )( const Model *model, double t, double spin );
+    ChVector3d axis;                         // in the case's frame
+
+    EngineLoad( const Model *m, std::shared_ptr<ChShaft> shaft, std::shared_ptr<ChBody> engineCase, const ChVector3d &a,
+                double ( *law )( const Model *, double, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( shaft ), std::static_pointer_cast<ChLoadable>( engineCase ) ),
+          model( m ), torque( law ), axis( a )
+    {
+    }
+    EngineLoad *Clone() const override { return new EngineLoad( *this ); }
+    bool IsStiff() override { return true; }     // the torque's slope reaches HHT's Newton steps
+
+    // The speeds are the shaft's one, then the case's linear three and its
+    // angular three, which are in its own frame. Q is laid out the same way.
+    void ComputeQ( ChState *, ChStateDelta *w ) override
+    {
+        double     shaft = w != nullptr ? ( *w )( 0 ) : std::dynamic_pointer_cast<ChShaft>( loadables[0] )->GetPosDt();
+        ChVector3d turn  = w != nullptr ? ChVector3d( ( *w )( 4 ), ( *w )( 5 ), ( *w )( 6 ) )
+                                        : std::dynamic_pointer_cast<ChBody>( loadables[1] )->GetAngVelLocal();
+        double     value = torque( model, GetChTime(), shaft - turn.Dot( axis ) );
+        load_Q.setZero();
+        load_Q( 0 ) = value;
+        load_Q( 4 ) = -value * axis.x();
+        load_Q( 5 ) = -value * axis.y();
+        load_Q( 6 ) = -value * axis.z();
+    }
+};
+
+// engine.torque: the map engineTorque, N m, over throttle and spin (rad/s); engine.throttle <- #1
+double Engine_0( const Model *model, double t, double spin )
+{
+    static const double rows[]    = { 0, 1 };
+    static const double columns[] = { 0, 628.3185307179587 };
+    static const double values[]  = { 0, -60,  200, 0 };
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return Map_lookup( rows, 2, columns, 2, values, s.s1, spin );
+}
+
+// One of a torque converter's curves, over the speed ratio.
+struct ConverterCurve
+{
+    const double *ratios;
+    const double *values;
+    int           count;
+};
+
+double ConverterCurve_read( const ConverterCurve &curve, double ratio )
+{
+    int    i, j;
+    double f;
+    Map_locate( curve.ratios, curve.count, ratio, &i, &j, &f );
+    return ( 1 - f ) * curve.values[i] + f * curve.values[j];
+}
+
+// Torque over speed squared, 1 / K^2. From the curve's last point it falls in a
+// straight line to zero at a ratio of 1, where nothing slips (D227).
+double ConverterCurve_capacity( const ConverterCurve &curve, double ratio )
+{
+    double last = curve.ratios[curve.count - 1];
+    double fade = ratio > last ? ( 1 - ratio ) / ( 1 - last ) : 1;
+    double k    = ConverterCurve_read( curve, ratio );
+    return fade / ( k * k );
+}
+
+// A torque converter (D58, D227), between its pump's shaft, its turbine's and its
+// case, about an axis fixed in the case. The speeds in its law are relative to
+// the case, which takes what the two shafts leave.
+struct ConverterLoad : public ChLoadCustomMultiple
+{
+    ChVector3d     axis;                     // in the case's frame
+    ConverterCurve capacity, coastCapacity;  // rad/s per (N m)^(1/2)
+    ConverterCurve torqueRatio;
+
+    ConverterLoad( std::shared_ptr<ChShaft> pump, std::shared_ptr<ChShaft> turbine, std::shared_ptr<ChBody> converterCase, const ChVector3d &a,
+                   const ConverterCurve &drive, const ConverterCurve &coast, const ConverterCurve &gain )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( pump ), std::static_pointer_cast<ChLoadable>( turbine ),
+                                std::static_pointer_cast<ChLoadable>( converterCase ) ),
+          axis( a ), capacity( drive ), coastCapacity( coast ), torqueRatio( gain )
+    {
+    }
+    ConverterLoad *Clone() const override { return new ConverterLoad( *this ); }
+    bool IsStiff() override { return true; }     // the torques' slopes reach HHT's Newton steps
+
+    // The speeds are the two shafts' one each, then the case's linear three and
+    // its angular three, which are in its own frame. Q is laid out the same way.
+    void ComputeQ( ChState *, ChStateDelta *w ) override
+    {
+        double     speed[2];
+        for ( int i = 0 ; i < 2 ; i++ ) speed[i] = w != nullptr ? ( *w )( i ) : std::dynamic_pointer_cast<ChShaft>( loadables[i] )->GetPosDt();
+        ChVector3d turn  = w != nullptr ? ChVector3d( ( *w )( 5 ), ( *w )( 6 ), ( *w )( 7 ) )
+                                        : std::dynamic_pointer_cast<ChBody>( loadables[2] )->GetAngVelLocal();
+        double     pump      = speed[0] - turn.Dot( axis );
+        double     turbine   = speed[1] - turn.Dot( axis );
+        double     onPump    = 0;
+        double     onTurbine = 0;
+        if ( pump >= turbine && pump > 0 )       // drive
+        {
+            double ratio = turbine / pump;
+            onPump    = -ConverterCurve_capacity( capacity, ratio ) * pump * pump;
+            onTurbine = -ConverterCurve_read( torqueRatio, ratio ) * onPump;
+        }
+        else if ( turbine > pump && turbine > 0 )    // coast: the stator runs free, so there is no gain
+        {
+            onPump    = ConverterCurve_capacity( coastCapacity, pump / turbine ) * turbine * turbine;
+            onTurbine = -onPump;
+        }
+        double onCase = -( onPump + onTurbine );
+        load_Q.setZero();
+        load_Q( 0 ) = onPump;
+        load_Q( 1 ) = onTurbine;
+        load_Q( 5 ) = onCase * axis.x();
+        load_Q( 6 ) = onCase * axis.y();
+        load_Q( 7 ) = onCase * axis.z();
+    }
+};
+
+// converter's capacity: the map tcCapacity, rad/s per (N m)^(1/2), over the speed ratio
+const double Converter_0_capacity[2][4] = { { 0, 0.5, 0.8, 0.9 }, { 12, 13, 16, 26 } };
+
+// converter's torque_ratio: the map tcTorqueRatio, dimensionless, over the speed ratio
+const double Converter_0_torque_ratio[2][4] = { { 0, 0.5, 0.8, 0.9 }, { 2, 1.5, 1.05, 1 } };
+
+}  // namespace
+
+const char *const outputNames[outputCount] = { "pump_speed", "turbine_speed", "speed_ratio" };
+
+void outputs( const Model *model, double t, double values[] )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    values[0] = s.s2;
+    values[1] = s.s3;
+    values[2] = s.s6;
+}
+
+void build( ChSystem &system, Model *model )
+{
+    system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    // Bodies: mass, the inertia about the cg in root axes (diagonal, then
+    // xy xz yz), and the cg.
+    model->world = chrono_types::make_shared<ChBody>();
+    model->world->SetName( "world" );
+    model->world->SetFixed( true );
+    system.AddBody( model->world );
+
+    // bWheel
+    model->bWheel = chrono_types::make_shared<ChBody>();
+    model->bWheel->SetName( "bWheel" );
+    model->bWheel->SetMass( 60 );
+    model->bWheel->SetInertia( ChMatrix33d( ChVector3d( 2, 1.2, 1.2 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bWheel->SetPos( ChVector3d( 0, 0, 0 ) );
+    system.AddBody( model->bWheel );
+
+    // engine.case
+    model->engine_case = chrono_types::make_shared<ChBody>();
+    model->engine_case->SetName( "engine.case" );
+    model->engine_case->SetMass( 100 );
+    model->engine_case->SetInertia( ChMatrix33d( ChVector3d( 5, 5, 5 ), ChVector3d( 0, 0, 0 ) ) );
+    model->engine_case->SetPos( ChVector3d( 1, 0, 0 ) );
+    system.AddBody( model->engine_case );
+
+    // converter.case
+    model->converter_case = chrono_types::make_shared<ChBody>();
+    model->converter_case->SetName( "converter.case" );
+    model->converter_case->SetMass( 25 );
+    model->converter_case->SetInertia( ChMatrix33d( ChVector3d( 0.6, 0.6, 0.6 ), ChVector3d( 0, 0, 0 ) ) );
+    model->converter_case->SetPos( ChVector3d( 0.5, 0, 0 ) );
+    system.AddBody( model->converter_case );
+
+    // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
+
+    // lock: lock, world -> engine.case
+    model->lock = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->lock->Initialize( model->engine_case, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->lock->SetName( "lock" );
+    system.AddLink( model->lock );
+
+    // fixed: lock, engine.case -> converter.case
+    model->fixed = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed->Initialize( model->converter_case, model->engine_case, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed->SetName( "fixed" );
+    system.AddLink( model->fixed );
+
+    // jWheel: revolute, converter.case -> bWheel
+    model->jWheel = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->jWheel->Initialize( model->bWheel, model->converter_case, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
+    model->jWheel->SetName( "jWheel" );
+    system.AddLink( model->jWheel );
+
+    // The driveline: shafts, the bodies that turn with them, gears and engines.
+
+    // engine.crank
+    model->engine_crank = chrono_types::make_shared<ChShaft>();
+    model->engine_crank->SetName( "engine_crank" );
+    model->engine_crank->SetInertia( 0.2 );  // kg m2
+    system.AddShaft( model->engine_crank );
+
+    // converter.turbine
+    model->converter_turbine = chrono_types::make_shared<ChShaft>();
+    model->converter_turbine->SetName( "converter_turbine" );
+    model->converter_turbine->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->converter_turbine );
+
+    // converter_turbine turns with bWheel, about this axis of the body
+    model->converter_turbine_bWheel = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->converter_turbine_bWheel->Initialize( model->converter_turbine, model->bWheel, ChVector3d( 1, 0, 0 ) );
+    system.Add( model->converter_turbine_bWheel );
+
+    model->loads = chrono_types::make_shared<ChLoadContainer>();
+    system.Add( model->loads );
+
+    // engine: its torque on engine_crank, and the reaction on engine.case
+    model->engine = chrono_types::make_shared<EngineLoad>( model, model->engine_crank, model->engine_case, ChVector3d( 1, 0, 0 ), Engine_0 );
+    model->loads->Add( model->engine );
+
+    // converter: between engine_crank and converter_turbine, and the reaction on converter.case; its curves are
+    // for driving, for coasting, and the gain in torque
+    model->converter = chrono_types::make_shared<ConverterLoad>( model->engine_crank, model->converter_turbine, model->converter_case, ChVector3d( 1, 0, 0 ),
+        ConverterCurve{ Converter_0_capacity[0], Converter_0_capacity[1], 4 },
+        ConverterCurve{ Converter_0_capacity[0], Converter_0_capacity[1], 4 },
+        ConverterCurve{ Converter_0_torque_ratio[0], Converter_0_torque_ratio[1], 4 } );
+    model->loads->Add( model->converter );
+}
+
+void configureSolver( ChSystem &system )
+{
+    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
+    system.SetTimestepperType( ChTimestepper::Type::HHT );
+    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
+    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
+    hht->SetMaxIters( 20 );
+    hht->SetAbsTolerances( 1e-10 );
+    hht->SetStepControl( false );
+}
+
+void start( ChSystem &system )
+{
+    // Chrono's acceleration-level assembly finds them by finite differences,
+    // which moves the state a little: keep the accelerations, and put the
+    // positions and velocities back exactly.
+    system.Setup();
+    system.Update();
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );
+    double       t = 0;
+    system.StateGather( x, v, t );
+    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );
+    system.StateGatherAcceleration( a );
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    system.StateScatterAcceleration( a );
+}
+
+}  // namespace torqueConverter
+
+//// torqueConverter_ombd.cpp
+// torqueConverter_ombd.cpp -- the OMBD adapter over torqueConverter_chrono.h, written by
+// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.
+//
+// It implements ombd_adapter.h, the C interface every engine's adapter
+// shares, so a driver runs TorqueConverter.ombd without knowing it's Chrono underneath.
+// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it
+// statically with an OMBD_FUNCTION_PREFIX.
+
+#include "ombd_adapter.h"
+#include "torqueConverter_chrono.h"
+
+#include <exception>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "chrono/physics/ChSystemNSC.h"
+
+using namespace chrono;
+
+// One run of the model: the system it owns, and the model's parts.
+struct OmbdInstance
+{
+    ChSystemNSC system;
+    torqueConverter::Model model;
+};
+
+namespace {
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+enum Kind
+{
+    JOINT_LOCK,
+    JOINT_REVOLUTE,
+    JOINT_PRISMATIC,
+    JOINT_SPHERICAL,
+    JOINT_UNIVERSAL,
+    JOINT_DISTANCE,
+};
+
+// The angle between two directions, rad; robust near 0 and pi.
+double angleBetween( const ChVector3d &a, const ChVector3d &b )
+{
+    return atan2( a.Cross( b ).Length(), a.Dot( b ) );
+}
+
+// The angle of the rotation that takes frame 2's axes to frame 1's, rad.
+double rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )
+{
+    ChMatrix33d r   = r2.transpose() * r1;
+    double      sx  = r( 2, 1 ) - r( 1, 2 );
+    double      sy  = r( 0, 2 ) - r( 2, 0 );
+    double      sz  = r( 1, 0 ) - r( 0, 1 );
+    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );
+    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );
+    return atan2( sin, cos );
+}
+
+// How far a joint has drifted from what it constrains, measured from its
+// two frames rather than from Chrono's own residuals: `pos` in m (the gap
+// in the directions it holds) and `rot` in rad (the angle by which the
+// axes it holds have turned apart). Zero for a joint exactly closed.
+void drift( const ChLink &link, Kind kind, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+
+    if ( kind == JOINT_DISTANCE )
+    {
+        const ChLinkDistance &distance = static_cast<const ChLinkDistance &>( link );
+        *pos = fabs( distance.GetCurrentDistance() - distance.GetImposedDistance() );
+        return;
+    }
+
+    ChFramed    frame1 = link.GetFrame1Abs();
+    ChFramed    frame2 = link.GetFrame2Abs();
+    ChMatrix33d r1     = frame1.GetRotMat();
+    ChMatrix33d r2     = frame2.GetRotMat();
+    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();
+
+    switch ( kind )
+    {
+    case JOINT_LOCK:
+        *pos = gap.Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    case JOINT_REVOLUTE:
+        // The axes stay parallel; the angle about them is the free DOF.
+        *pos = gap.Length();
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_PRISMATIC:
+    {
+        // The gap off the axis, and any turn at all (rz is held too).
+        ChVector3d z = r2.GetAxisZ();
+        *pos = ( gap - z * gap.Dot( z ) ).Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    }
+    case JOINT_SPHERICAL:
+        *pos = gap.Length();
+        break;
+    case JOINT_UNIVERSAL:
+        // Frame 1 is the base: its x pin stays square to the follower's y pin.
+        *pos = gap.Length();
+        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case JOINT_DISTANCE:
+        break;
+    }
+}
+
+// Fold one joint's drift into the worst so far.
+void worstDrift( const ChLink &link, Kind kind, double *worstPos, double *worstRot )
+{
+    double pos = 0;
+    double rot = 0;
+    drift( link, kind, &pos, &rot );
+    if ( pos > *worstPos ) *worstPos = pos;
+    if ( rot > *worstRot ) *worstRot = rot;
+}
+
+// Set a revolute or prismatic joint's DOF before the run starts, by moving
+// its follower about or along the joint axis, then re-assembling. A harness
+// hook, until the language spells initial conditions (D32).
+void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool revolute, double value )
+{
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d origin = frame2.GetPos();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+
+    if ( revolute )
+    {
+        ChQuaterniond turn;
+        turn.SetFromAngleAxis( value, z );
+        follower.SetPos( origin + turn.Rotate( follower.GetPos() - origin ) );
+        follower.SetRot( turn * follower.GetRot() );
+    }
+    else
+    {
+        follower.SetPos( follower.GetPos() + z * value );
+    }
+
+    // The motor of a driven DOF would fight this, and other joints on the
+    // follower may now be violated: let Chrono close them.
+    system.DoAssembly( AssemblyAnalysis::Level::POSITION );
+}
+
+// The revolute and prismatic joints' DOFs, in IR order.
+const char *const jointNames[] = { "jWheel.angle" };
+
+const char *const inputNames[] = { "throttle" };
+
+const OmbdDescription description =
+{
+    OMBD_ADAPTER_VERSION,
+    "torqueConverter",
+    "TorqueConverter.ombd",
+    "chrono",
+    8,  // horizon, s (0: none given)
+    0.01,  // output period, s (0: none given)
+    torqueConverter::outputCount, torqueConverter::outputNames,
+    1, inputNames,
+    0, nullptr,  // knobs (D35): none yet
+    1, jointNames,
+};
+
+// Say what went wrong: the interface returns only that something did.
+int fail( const std::exception &error )
+{
+    fprintf( stderr, "%s: %s\n", description.model, error.what() );
+    return OMBD_ERROR;
+}
+
+}  // namespace
+
+int OMBD_NAME( ombd_version )( void )
+{
+    return OMBD_ADAPTER_VERSION;
+}
+
+const OmbdDescription *OMBD_NAME( ombd_describe )( void )
+{
+    return &description;
+}
+
+OmbdInstance *OMBD_NAME( ombd_instantiate )( void )
+{
+    OmbdInstance *instance = nullptr;
+    try
+    {
+        instance = new OmbdInstance();
+        torqueConverter::build( instance->system, &instance->model );
+        torqueConverter::configureSolver( instance->system );
+        return instance;
+    }
+    catch ( ... )
+    {
+        delete instance;
+        return nullptr;
+    }
+}
+
+void OMBD_NAME( ombd_free )( OmbdInstance *instance )
+{
+    delete instance;
+}
+
+int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )
+{
+    (void)instance;
+    (void)name;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )
+{
+    torqueConverter::Model &m = instance->model;
+    try
+    {
+        if ( strcmp( joint, "jWheel" ) == 0 )
+        {
+            setInitial( instance->system, *m.jWheel, *m.bWheel, true, value );
+            return OMBD_OK;
+        }
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_start )( OmbdInstance *instance )
+{
+    try
+    {
+        torqueConverter::start( instance->system );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )
+{
+    instance->model.throttle = values[0];
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
+{
+    try
+    {
+        instance->system.DoStepDynamics( h );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
+{
+    return instance->system.GetChTime();
+}
+
+int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
+{
+    try
+    {
+        torqueConverter::outputs( &instance->model, instance->system.GetChTime(), values );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+}
+
+int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )
+{
+    const torqueConverter::Model &m = instance->model;
+    values[0] = dof( *m.jWheel, *m.converter_case, *m.bWheel, true, LEVEL_POS );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+    const torqueConverter::Model &m = instance->model;
+    worstDrift( *m.lock, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed, JOINT_LOCK, pos, rot );
+    worstDrift( *m.jWheel, JOINT_REVOLUTE, pos, rot );
+    return OMBD_OK;
+}

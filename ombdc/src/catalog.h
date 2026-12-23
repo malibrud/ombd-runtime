@@ -3,8 +3,8 @@
 // The grammar is vocabulary-free, so the words `revolute` and `mass` first
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
-// §4.3, TSDA and bushing, maps, and the driveline's `engine`, `transmission`,
-// `differential`, `shaft` and `fixed` (§4.5). Only §4.1's built-in names are
+// §4.3, TSDA and bushing, maps, and the driveline's `engine`, `torque_converter`,
+// `transmission`, `differential`, `shaft` and `fixed` (§4.5). Only §4.1's built-in names are
 // complete, because the no-shadowing rule needs all of them.
 
 #pragma once
@@ -56,6 +56,7 @@ enum ExpectedDimension
     DIM_DAMPING,                 // force·time/length
     DIM_TORQUE,                  // force·length, with no angle (D215)
     DIM_ANGULAR_SPEED,           // angle/time
+    DIM_CAPACITY_FACTOR,         // angular speed per torque^½ (D58)
     DIM_RATE_OR_PERIOD,          // a frequency or a period, as `update:` takes (D77)
 
     DIM_COUNT                    // the number of entries; not an entry
@@ -156,6 +157,7 @@ extern const ElementInfo Catalog_system;
 extern const ElementInfo Catalog_body;
 extern const ElementInfo Catalog_simulation;   // §4.11
 extern const ElementInfo Catalog_outputs;      // `outputs { }` in `simulation` (D82)
+extern const PropertyInfo Catalog_valueDefault; // `name = expr, default: v;` (§3.8, D73)
 extern const ElementInfo Catalog_map;          // §4.6: its axis lines are checked apart from its properties
 
 // The built-in names (§4.1, D144) and the built-in types (§4).

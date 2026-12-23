@@ -389,6 +389,10 @@ static TypeCase typeCases[] =
     { "system s {\nunits: m, kg, s;\nopen = 3 m;\nd: " TEST_DIFF "\n}", "open=scalar L factor 1" },
     { "system s {\nunits: m, kg, s;\nb = 5 N-m;\nd: differential { ratio: 4; bias: 2 * b; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", "b=scalar L2 M T-2 factor 1" },
 
+    // a torque converter's ports and curves, and a value's `default:` in its own dimension (D73, D227)
+    { "system s {\nunits: m, kg, s;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nsr = c.turbine.speed / c.pump.speed, default: 0;\nw = c.pump.speed, default: 60 rpm;\n}",
+      "k=map L-1 M(-1/2) A ; r=map 1 ; sr=scalar 1 ; w=scalar T-1 A" },
+
     // the pound, by the property that expects it (D145)
     { "system s {\nunits: in;\nbodies { b { mass: 12 lb; cg: (0, 0, 0); inertia: diag(1, 2, 3) lb-in2; } }\n}", "" },
     { "system s {\nunits: in;\np = (0, 0, 0);\nc: TSDA, rate: 250 lb/in, damping: 15 lb-s/in, free: 8, p1: p, p2: p;\n}",
@@ -654,6 +658,16 @@ static TypeErrorCase typeErrorCases[] =
       "'ratio' takes dimension 1, and this has dimension L" },
     { "system s {\nunits: m, kg, s;\nd: differential { ratio: 4; axis: [1, 0, 0]; output_axis: 1; " TEST_CASE " }\n}", 3, 59, "'output_axis' takes a vector" },
     { "system s {\nunits: m, kg, s;\nd: " TEST_DIFF "\nx = d.output.speed;\n}", 4, 7, "the differential 'd' has no port 'output' (§4.5)" },
+    { "system s {\nunits: m, kg, s;\nk = map { in s: [0]; out f: [10] rpm; }\nr = map { in s: [0]; out g: [1]; }\nc: " TEST_TC( "" ) "\n}", 5, 33,
+      "'capacity' takes dimension L-1 M(-1/2) A, and this has dimension T-1 A" },
+    { "system s {\nunits: m, kg, s;\nk = map { in s: [0] rpm; out f: [10] rad/s-N^0.5-m^0.5; }\nr = map { in s: [0]; out g: [1]; }\nc: " TEST_TC( "" ) "\n}", 5, 33,
+      "'capacity' takes a map over one dimensionless 'in' axis, the speed ratio, and 'k' has one with a dimension (§4.5, D58)" },
+    { "system s {\nunits: m, kg, s;\nk = map { in s: [0]; out f: [10] rad/s-N^0.5-m^0.5; }\nr = map { in s: [0, 1]; in t: [0, 1]; out g: [[1, 1 ; 1, 1]]; }\nc: " TEST_TC( "" ) "\n}", 5, 50,
+      "'torque_ratio' takes a map over one dimensionless 'in' axis, the speed ratio, and 'r' has more than one" },
+    { "system s {\nunits: m, kg, s;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nx = c.output.speed;\n}", 5, 7, "the torque_converter 'c' has no port 'output' (§4.5)" },
+    { "system s {\nunits: m, kg, s;\nx = 1 m / 0, default: 1 s;\n}", 3, 23, "'default:' stands in for a value of dimension L, and this has dimension T (§3.8, D73)" },
+    { "system s {\nunits: m, kg, s;\nx = 1 / 0, default: [0, 0, 1];\n}", 3, 21, "'default:' takes a scalar, as its value is, and this is a list[3] (§3.8, D73)" },
+    { "system s {\nunits: m, kg, s;\nx = [0, 0, 1], default: [0, 0, 1];\n}", 3, 25, "not implemented yet: 'default:' for a list[3]; only a scalar takes one" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.input;\n}",  4, 5,  "the rotational port 'g.input' is read through .speed" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.input.pos;\n}", 4, 13, "the rotational port 'g.input' is read through .speed" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.case;\n}",   4, 5,  "a body is never read directly; read a port of its placed geometry, as in g.case.cg.pos" },
@@ -777,5 +791,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "SpinUp" );
     test_goldenTypes( examplesDir, goldenDir, "EngineMount" );
     test_goldenTypes( examplesDir, goldenDir, "OpenDiff" );
+    test_goldenTypes( examplesDir, goldenDir, "TorqueConverter" );
     ut_endModule();
 }

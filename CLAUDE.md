@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U25) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U26) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -88,6 +88,11 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   and `m6_free.ombd`, a test-only model whose housings turn on an oblique hinge, against its own and for
   zero angular momentum. Don't replace the generated `Differential` with Chrono's
   `ChShaftsGearboxAngled`: that one turns the case the wrong way.
+- **M7 (U26).** `backends\chrono\m7.bat` runs TorqueConverter, the first torque converter, against a separate
+  integration of D227's law. It also runs three test-only models: `m7_free.ombd`, whose housings turn, for
+  zero angular momentum; `m7_sweep.ombd`, for every sign of the two speeds; and `m7_undefined.ombd`, which
+  must fail (D73). Don't replace the generated `ConverterLoad` with Chrono's `ChShaftsTorqueConverter`: it
+  has no coast curve.
 - **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a
   plain revolute then goes unstable. Even so there's a speed limit, which is Open in `Unreal.md`.
 

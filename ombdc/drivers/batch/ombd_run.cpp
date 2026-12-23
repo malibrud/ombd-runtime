@@ -139,13 +139,14 @@ static bool Run_load( const char *path, OmbdApi *api )
 
 #endif
 
-static void Run_writeRow( FILE *out, const OmbdApi *api, const OmbdDescription *d, const OmbdInstance *instance, bool joints,
+// Returns false when an output is undefined (D73).
+static bool Run_writeRow( FILE *out, const OmbdApi *api, const OmbdDescription *d, const OmbdInstance *instance, bool joints,
                           bool drift, double *values )
 {
+    if ( d->outputCount > 0 && api->getOutputs( instance, values ) != OMBD_OK ) return false;
     fprintf( out, "%.17g", api->time( instance ) );
     if ( d->outputCount > 0 )
     {
-        api->getOutputs( instance, values );
         for ( int i = 0 ; i < d->outputCount ; i++ ) fprintf( out, ",%.17g", values[i] );
     }
     if ( joints && d->jointCount > 0 )
@@ -161,6 +162,7 @@ static void Run_writeRow( FILE *out, const OmbdApi *api, const OmbdDescription *
         fprintf( out, ",%.17g,%.17g", pos, rot );
     }
     fprintf( out, "\n" );
+    return true;
 }
 
 // One --input: the value that input `index` takes from `time` on.
@@ -370,9 +372,8 @@ int main( int argc, char *argv[] )
     long long every = llround( period / step );
     if ( every < 1 ) every = 1;
 
-    int status = 0;
-    Run_writeRow( out, &api, d, instance, joints, drift, values );
-    for ( long long n = 1 ; n <= steps ; n++ )
+    int status = Run_writeRow( out, &api, d, instance, joints, drift, values ) ? 0 : 1;
+    for ( long long n = 1 ; n <= steps && status == 0 ; n++ )
     {
         if ( !Run_setInputs( &api, d, instance, inputs, inputCount, step, n - 1, inputValues ) || api.step( instance, step ) != OMBD_OK )
         {
@@ -380,7 +381,7 @@ int main( int argc, char *argv[] )
             status = 1;
             break;
         }
-        if ( n % every == 0 ) Run_writeRow( out, &api, d, instance, joints, drift, values );
+        if ( n % every == 0 && !Run_writeRow( out, &api, d, instance, joints, drift, values ) ) status = 1;
     }
 
     if ( out != stdout ) fclose( out );

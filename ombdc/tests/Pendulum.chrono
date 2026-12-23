@@ -140,7 +140,9 @@ void start( ChSystem &system )
 #include "ombd_adapter.h"
 #include "pendulum_chrono.h"
 
+#include <exception>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "chrono/physics/ChSystemNSC.h"
@@ -341,6 +343,13 @@ const OmbdDescription description =
     1, jointNames,
 };
 
+// Say what went wrong: the interface returns only that something did.
+int fail( const std::exception &error )
+{
+    fprintf( stderr, "%s: %s\n", description.model, error.what() );
+    return OMBD_ERROR;
+}
+
 }  // namespace
 
 int OMBD_NAME( ombd_version )( void )
@@ -408,6 +417,10 @@ int OMBD_NAME( ombd_start )( OmbdInstance *instance )
         pendulum::start( instance->system );
         return OMBD_OK;
     }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
     catch ( ... )
     {
         return OMBD_ERROR;
@@ -427,6 +440,10 @@ int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
     {
         instance->system.DoStepDynamics( h );
         return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
     }
     catch ( ... )
     {

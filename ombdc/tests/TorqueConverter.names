@@ -1,0 +1,97 @@
+root torqueConverter
+scope TOP: torqueConverter
+scope SYSTEM torqueConverter: engine_at converter_at wheel_hub bWheel engineTorque tcCapacity tcTorqueRatio engine converter jWheel throttle pump_speed turbine_speed speed_ratio engine.case converter.case
+scope BODY bWheel:
+scope SIMULATION:
+scope BODY engine.case:
+scope BODY converter.case:
+unit 1
+28:1 PROPERTY gravity
+30:1 SYSTEM torqueConverter
+32:3 PROPERTY units
+33:3 PROPERTY axes
+36:3 SECTION points
+37:5 VALUE engine_at
+38:5 VALUE converter_at
+39:5 VALUE wheel_hub
+42:3 SECTION bodies
+43:5 BODY bWheel
+43:14 PROPERTY mass
+43:28 PROPERTY cg
+43:32 REFERENCE wheel_hub -> VALUE 39:5
+43:44 PROPERTY inertia
+43:53 FUNCTION diag -> BUILTIN_FUNCTION
+46:3 SECTION maps
+47:5 DEFINITION engineTorque : map
+47:20 TYPE map -> BUILTIN_TYPE
+52:7 PROPERTY interp
+54:5 DEFINITION tcCapacity : map
+54:21 TYPE map -> BUILTIN_TYPE
+55:5 DEFINITION tcTorqueRatio : map
+55:21 TYPE map -> BUILTIN_TYPE
+58:3 SECTION components
+59:5 INSTANCE engine : engine
+59:13 TYPE engine -> BUILTIN_TYPE
+60:7 PROPERTY torque
+60:16 REFERENCE engineTorque -> DEFINITION 47:5
+61:7 PROPERTY inertia
+62:7 PROPERTY axis
+63:7 PROPERTY case
+63:18 PROPERTY mass
+63:33 PROPERTY cg
+63:37 REFERENCE engine_at -> VALUE 37:5
+63:49 PROPERTY inertia
+63:58 FUNCTION diag -> BUILTIN_FUNCTION
+65:5 INSTANCE converter : torque_converter
+65:16 TYPE torque_converter -> BUILTIN_TYPE
+66:7 PROPERTY capacity
+66:21 REFERENCE tcCapacity -> DEFINITION 54:5
+67:7 PROPERTY torque_ratio
+67:21 REFERENCE tcTorqueRatio -> DEFINITION 55:5
+68:7 PROPERTY axis
+69:7 PROPERTY case
+69:23 PROPERTY mass
+69:37 PROPERTY cg
+69:41 REFERENCE converter_at -> VALUE 38:5
+69:56 PROPERTY inertia
+69:65 FUNCTION diag -> BUILTIN_FUNCTION
+73:3 SECTION joints
+74:5 INSTANCE jWheel : revolute
+74:13 TYPE revolute -> BUILTIN_TYPE
+74:23 PROPERTY at
+74:27 REFERENCE wheel_hub -> VALUE 39:5
+74:38 PROPERTY axis
+77:3 SECTION assembly
+78:5 REFERENCE world -> BUILTIN_VALUE
+78:12 CONNECTOR lock -> BUILTIN_TYPE
+78:18 REFERENCE engine -> INSTANCE 59:5
+78:31 CONNECTOR fixed -> BUILTIN_TYPE
+78:38 REFERENCE converter -> INSTANCE 65:5
+79:5 REFERENCE converter -> INSTANCE 65:5
+79:21 CONNECTOR jWheel -> INSTANCE 74:5
+79:29 REFERENCE bWheel -> BODY 43:5
+81:5 REFERENCE engine -> INSTANCE 59:5
+81:24 CONNECTOR shaft -> BUILTIN_TYPE
+81:31 REFERENCE converter -> INSTANCE 65:5
+82:5 REFERENCE converter -> INSTANCE 65:5
+82:24 CONNECTOR shaft -> BUILTIN_TYPE
+82:31 REFERENCE bWheel -> BODY 43:5
+85:3 SECTION signals
+86:5 OPEN throttle
+87:5 VALUE pump_speed
+87:21 REFERENCE converter -> INSTANCE 65:5
+88:5 VALUE turbine_speed
+88:21 REFERENCE converter -> INSTANCE 65:5
+89:5 VALUE speed_ratio
+89:21 REFERENCE turbine_speed -> VALUE 88:5
+89:37 REFERENCE pump_speed -> VALUE 87:5
+89:49 PROPERTY default
+92:3 SECTION drivers
+93:5 REFERENCE engine -> INSTANCE 59:5
+93:24 REFERENCE throttle -> OPEN 86:5
+98:3 PROPERTY horizon
+99:3 SECTION outputs
+99:13 PROPERTY update
+99:28 REFERENCE pump_speed -> VALUE 87:5
+99:40 REFERENCE turbine_speed -> VALUE 88:5
+99:55 REFERENCE speed_ratio -> VALUE 89:5

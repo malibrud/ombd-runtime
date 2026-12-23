@@ -119,7 +119,7 @@ static ChronoCase chronoCases[] =
       "    values[4] = s.s4.z();\n"
       "const int outputCount = 5;\n"
       "const char *const outputNames[outputCount] = { \"j.angle.vel\", \"a.tip.vel.x\", \"a.cg.pos.x\", \"a.cg.pos.y\", \"a.cg.pos.z\" };\n"
-      "    s::outputs( &instance->model, instance->system.GetChTime(), values );" },
+      "        s::outputs( &instance->model, instance->system.GetChTime(), values );" },
 
     // names become C++ identifiers: a keyword gets a '_', and a repeated name a "_2"
     { "system s { units: m; axes: FLU;\nbodies { new " TEST_IR_BODY " b " TEST_IR_BODY " }\nassembly { world <lock> new; new <lock> b; }\n}",
@@ -179,6 +179,30 @@ static ChronoCase chronoCases[] =
       "    // Differential: left + right = 2 input / 4, relative to Differential.case, which takes the reaction\n"
       "    Differential_build( system, &model->Differential_, \"Differential\", model->Differential_input, model->Differential_left, model->Differential_right, model->Differential_case,\n"
       "                        ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), 4 );" },
+
+    // a torque converter (U26) with no engine: its law and curves, the map's search but not its two-axis lookup
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nb = map { in s: [0.5]; out f: [30] rad/s-N^0.5-m^0.5; }\nc: " TEST_TC( "coast_capacity: b; " ) "\n"
+      "assembly { world <lock> c.case; }\n}",
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> c;  // the torque converter between c_pump and c_turbine\n"
+      "void Map_locate( const double *grid, int count, double x, int *i, int *j, double *f )\n"
+      "struct ConverterLoad : public ChLoadCustomMultiple\n"
+      "const double Converter_0_capacity[2][2] = { { 0, 0.8 }, { 10, 20 } };\n"
+      "const double Converter_0_coast_capacity[2][1] = { { 0.5 }, { 30 } };\n"
+      "const double Converter_0_torque_ratio[2][2] = { { 0, 0.8 }, { 2, 1 } };\n"
+      "    model->c = chrono_types::make_shared<ConverterLoad>( model->c_pump, model->c_turbine, model->c_case, ChVector3d( 1, 0, 0 ),\n"
+      "        ConverterCurve{ Converter_0_coast_capacity[0], Converter_0_coast_capacity[1], 1 },\n"
+      "    model->loads->Add( model->c );" },
+
+    // an undefined signal (D73): the default stands in, and with none the run stops, even through max, which drops a NaN
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
+      "w = j.angle.vel;\nx = w / w, default: 0;\nz = max(w / w, 1);\n}\nsimulation { outputs { x; z; } }",
+      "#include <stdexcept>\n"
+      "void Signal_require( double value, const char *name, double t )\n"
+      "    s->s4 = isfinite( s->s2 ) ? s->s2 : s->s3;\n"
+      "    s->s7 = s->s5 > s->s6 || isnan( s->s5 ) ? s->s5 : s->s6;\n"
+      "    Signal_require( s->s7, \"z\", t );\n"
+      "    catch ( const std::exception &error )\n"
+      "        return fail( error );" },
 
     // a bushing (U24): a generated load between its two bodies, with no signals to evaluate
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nm: bushing, frame: <[ (0, 0, 1), <1> ]>, stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |];\n"
@@ -474,5 +498,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "SpinUp" );
     test_goldenChrono( examplesDir, goldenDir, "EngineMount" );
     test_goldenChrono( examplesDir, goldenDir, "OpenDiff" );
+    test_goldenChrono( examplesDir, goldenDir, "TorqueConverter" );
     ut_endModule();
 }

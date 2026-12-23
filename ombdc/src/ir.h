@@ -179,6 +179,26 @@ struct IrDifferential
     uint32_t    body;            // the case
 };
 
+// A torque converter (D58, D227). With the spins p of the pump and t of the
+// turbine relative to its case, and C(s) = 1 / K(s)^2 from a capacity map K,
+// falling linearly to 0 from the map's last point to s = 1:
+//     drive, p > 0 and p >= t   s = t / p, T = C(s) p^2: the pump takes -T, the turbine TR(s) T
+//     coast, t > 0 and t > p    s = p / t, T = C(s) t^2 from `coast`: the pump takes T, the turbine -T
+//     otherwise                 nothing
+// The case takes the opposite of the two torques' sum. The lowering has
+// checked each curve as D227 asks: 0 <= s < 1 and K > 0 for a capacity.
+struct IrConverter
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    pump;            // rotors, not the same
+    uint32_t    turbine;
+    uint32_t    capacity;        // maps over the speed ratio: rad/s per (N·m)^½
+    uint32_t    coast;           // `capacity` again when no `coast_capacity` is given
+    uint32_t    torqueRatio;
+    uint32_t    body;            // the case
+};
+
 // A map (§4.6), linear between its entries and clamped beyond them, in SI.
 // Nothing else is lowered yet.
 struct IrMap
@@ -227,6 +247,7 @@ enum IrSignalKind
     IR_SIGNAL_NEGATE,            // -a
     IR_SIGNAL_BINARY,            // a op b
     IR_SIGNAL_CALL,              // a built-in function of a (and b, for atan2)
+    IR_SIGNAL_DEFAULT,           // a, or b when a is undefined: not a finite number (D73)
 };
 
 // One node of the signal graph. Its operands come before it in the array,
@@ -252,6 +273,8 @@ struct IrSignal
     uint32_t     component;      // COMPONENT: 0, 1 or 2
     uint32_t     input;          // INPUT
     uint32_t     rotor;          // SPIN
+    bool         partial;        // it may be undefined (D73), and nothing before its use catches that
+    bool         checked;        // being undefined is a run-time error here: it has no `default:` (D73)
 };
 
 // An open signal of the model (D80): a value the host sets, dimensionless.
@@ -290,7 +313,8 @@ struct IrModel
     IrTie    *ties;      uint32_t tieCount;
     IrGear   *gears;     uint32_t gearCount;
     IrDifferential *differentials; uint32_t differentialCount;
-    IrMap    *maps;      uint32_t mapCount;      // those an engine uses
+    IrConverter *converters; uint32_t converterCount;
+    IrMap    *maps;      uint32_t mapCount;      // those the components use
     IrEngine *engines;   uint32_t engineCount;
     IrInput  *inputs;    uint32_t inputCount;
     IrSignal *signals;   uint32_t signalCount;   // signals[0] is unused

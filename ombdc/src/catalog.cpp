@@ -86,6 +86,16 @@ static const PropertyInfo catalogEngineProperties[] =    // D57, D160, D223
     { "case",    VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
 };
 
+// `lockup:` isn't here yet: the loader refuses it with its own error (D74).
+static const PropertyInfo catalogConverterProperties[] =      // D58, D223, D227
+{
+    { "capacity",       VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_MAP,    DIM_CAPACITY_FACTOR, NULL },   // over turbine over pump speed
+    { "torque_ratio",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_MAP,    DIM_NONE,            NULL },   // over the same
+    { "coast_capacity", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_MAP,    DIM_CAPACITY_FACTOR, NULL },   // over pump over turbine speed; absent is `capacity`
+    { "axis",           VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,             NULL },
+    { "case",           VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,            NULL },
+};
+
 static const PropertyInfo catalogTransmissionProperties[] =   // D59, D223
 {
     { "ratios",  VALUE_RATIOS,     false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
@@ -107,6 +117,13 @@ static const PortInfo catalogEnginePorts[] =
     { "crank",    NULL,    PORT_ROTATIONAL, DIM_NONE, "axis" },
     { "case",     "block", PORT_BODY,       DIM_NONE, NULL },
     { "throttle", NULL,    PORT_SIGNAL,     DIM_NONE, NULL },
+};
+
+static const PortInfo catalogConverterPorts[] =
+{
+    { "pump",    NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
+    { "turbine", NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
+    { "case",    NULL, PORT_BODY,       DIM_NONE, NULL },
 };
 
 static const PortInfo catalogTransmissionPorts[] =
@@ -144,6 +161,7 @@ static_assert( CATALOG_COUNT( catalogUniversalProperties ) <= CATALOG_MAX_PROPER
 static_assert( CATALOG_COUNT( catalogTsdaProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogBushingProperties )  <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogEngineProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogConverterProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTransmissionProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogDifferentialProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
@@ -177,10 +195,15 @@ static const ElementInfo catalogShaft        = { "shaft",        NULL, 0, CATALO
 static const ElementInfo catalogFixed        = { "fixed",        NULL, 0, CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };   // D50
 static const ElementInfo catalogEngine       = { "engine",       catalogEngineProperties,       CATALOG_COUNT( catalogEngineProperties ),
                                                  0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogEnginePorts, CATALOG_COUNT( catalogEnginePorts ) };
+static const ElementInfo catalogConverter    = { "torque_converter", catalogConverterProperties, CATALOG_COUNT( catalogConverterProperties ),
+                                                 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogConverterPorts, CATALOG_COUNT( catalogConverterPorts ) };
 static const ElementInfo catalogTransmission = { "transmission", catalogTransmissionProperties, CATALOG_COUNT( catalogTransmissionProperties ),
                                                  0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogTransmissionPorts, CATALOG_COUNT( catalogTransmissionPorts ) };
 static const ElementInfo catalogDifferential = { "differential", catalogDifferentialProperties, CATALOG_COUNT( catalogDifferentialProperties ),
                                                  0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogDifferentialPorts, CATALOG_COUNT( catalogDifferentialPorts ) };
+
+// The one property of a value (§3.8, D73). It has the value's own type and dimension.
+extern const PropertyInfo Catalog_valueDefault = { "default", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_ANY, NULL };
 
 // A map is no connector. It is defined with `=`, or written inline as a property value.
 extern const ElementInfo Catalog_map = { "map", catalogMapProperties, CATALOG_COUNT( catalogMapProperties ), CATALOG_NOT_A_CONNECTOR };
@@ -199,6 +222,7 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogShaft,
     &catalogFixed,
     &catalogEngine,
+    &catalogConverter,
     &catalogTransmission,
     &catalogDifferential,
     &Catalog_map,
@@ -320,6 +344,12 @@ Dimension ExpectedDimension_value( ExpectedDimension expected )
     case DIM_DAMPING:      return Dimension_make( 0, 1, -1, 0 );
     case DIM_TORQUE:       return Dimension_make( 2, 1, -2, 0 );
     case DIM_ANGULAR_SPEED: return Dimension_make( 0, 0, -1, 1 );
+    case DIM_CAPACITY_FACTOR:                                    // time cancels: angle/time over (mass·length²/time²)^½
+    {
+        Dimension factor = Dimension_make( -1, 0, 0, 1 );
+        factor.power[ BASE_MASS ] = { -1, 2 };
+        return factor;
+    }
     default:               return Dimension_none();
     }
 }

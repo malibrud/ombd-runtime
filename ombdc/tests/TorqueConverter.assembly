@@ -1,0 +1,6 @@
+unit 1
+78:5 lock lock world -> engine.case
+78:18 fixed fixed engine.case -> converter.case
+79:5 jWheel revolute converter.case -> bWheel
+81:5 shaft shaft engine.crank -> converter.pump
+82:5 shaft shaft converter.turbine -> bWheel

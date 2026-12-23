@@ -409,6 +409,13 @@ static uint32_t Checker_valueNode( const Checker *c, const Symbol *s )
     return Checker_child( c, s->unit, items );
 }
 
+// The value after `default:` in the `=` statement that declares symbol `s`, or 0 (D73).
+static uint32_t Checker_defaultNode( const Checker *c, const Symbol *s )
+{
+    uint32_t item = Checker_next( c, s->unit, Checker_valueNode( c, s ) );
+    return item != 0 ? Checker_next( c, s->unit, Checker_child( c, s->unit, item ) ) : 0;
+}
+
 // The user value a NAME node refers to, or NULL.
 static const Symbol *Checker_valueSymbol( const Checker *c, uint32_t unit, uint32_t node )
 {
@@ -500,7 +507,9 @@ static bool Checker_staticScalar( const Checker *c, uint32_t unit, uint32_t node
             return true;
         }
         if ( s->kind != SYM_VALUE ) return false;                // `time`, a body, an element: no static value
-        return Checker_staticScalar( c, s->unit, Checker_valueNode( c, s ), value );
+        if ( !Checker_staticScalar( c, s->unit, Checker_valueNode( c, s ), value ) ) return false;
+        uint32_t fallback = Checker_defaultNode( c, s );         // for an undefined value (D73)
+        return isfinite( *value ) || fallback == 0 || Checker_staticScalar( c, s->unit, fallback, value );
     }
 
     case NODE_UNARY:
@@ -1233,6 +1242,36 @@ static bool tryInferSpatial( Checker *c, Site site, uint32_t node, const Dimensi
 // Names
 //////////////////////////////////////////////////////////////////////////////
 
+// `name = value, default: v;` (§3.8, D73): `v` stands in for the value, so it
+// has the value's type and dimension.
+static bool tryCheckDefault( Checker *c, Site site, uint32_t value, uint32_t fallback )
+{
+    const ValueInfo *v  = Checker_value( c, site.unit, value );
+    uint32_t         at = Checker_at( c, site.unit, fallback );
+    char             type[64];
+    if ( v->type != TYPE_SCALAR )
+    {
+        ValueInfo_formatType( v, type, sizeof( type ) );
+        return Checker_failAt( c, site.unit, at, "not implemented yet: 'default:' for a %s; only a scalar takes one", type );
+    }
+
+    Dimension wanted = v->dimension;
+    if ( !tryInfer( c, site, fallback, &wanted ) ) return false;
+    const ValueInfo *d = Checker_value( c, site.unit, fallback );
+    if ( d->type != TYPE_SCALAR )
+    {
+        ValueInfo_formatType( d, type, sizeof( type ) );
+        return Checker_failAt( c, site.unit, at, "'default:' takes a scalar, as its value is, and this is a %s (§3.8, D73)", type );
+    }
+    if ( Dimension_equal( &d->dimension, &wanted ) ) return true;
+
+    char want[ DIMENSION_TEXT_SIZE ];
+    char got[ DIMENSION_TEXT_SIZE ];
+    Dimension_format( &wanted, want, sizeof( want ) );
+    Dimension_format( &d->dimension, got, sizeof( got ) );
+    return Checker_failAt( c, site.unit, at, "'default:' stands in for a value of dimension %s, and this has dimension %s (§3.8, D73)", want, got );
+}
+
 // Check the `=` value of symbol `s`, unless that's already done. It keeps the
 // defaults of the scope that declares it, wherever it's first needed.
 static bool tryCheckValueSymbol( Checker *c, uint32_t s, uint32_t useUnit, uint32_t useToken )
@@ -1251,6 +1290,7 @@ static bool tryCheckValueSymbol( Checker *c, uint32_t s, uint32_t useUnit, uint3
     uint32_t items     = Checker_next( c, site.unit, key );
     uint32_t value     = Checker_child( c, site.unit, items );
     if ( !tryInfer( c, site, value, NULL ) ) return false;
+    if ( Checker_defaultNode( c, symbol ) != 0 && !tryCheckDefault( c, site, value, Checker_defaultNode( c, symbol ) ) ) return false;
 
     ValueInfo *named = Checker_value( c, site.unit, statement );
     *named           = *Checker_value( c, site.unit, value );
@@ -2123,6 +2163,24 @@ static bool tryCheckTorqueMap( Checker *c, Site site, uint32_t value )
                            "(§4.5, D160)", (int)map->length, map->name, axes, throttles, speeds );
 }
 
+// A torque converter's curves (D58, D227): each a map over one dimensionless
+// axis, the speed ratio.
+static bool tryCheckSpeedRatioMap( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
+{
+    const Symbol *map  = &c->model->symbols[ Checker_mapRoot( c, Checker_info( c, site.unit, value )->symbol ) ];
+    uint32_t      axes = 0;
+    bool          bare = true;
+    for ( uint32_t a = Checker_child( c, map->unit, Checker_mapBlock( c, map ) ) ; a != 0 ; a = Checker_next( c, map->unit, a ) )
+    {
+        if ( Checker_kind( c, map->unit, a ) != NODE_AXIS || !Checker_isIn( c, map->unit, a ) ) continue;
+        bare = bare && Dimension_isNone( &Checker_value( c, map->unit, Checker_axisGrid( c, map->unit, a ) )->dimension );
+        axes++;
+    }
+    if ( axes == 1 && bare ) return true;
+    return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "'%s' takes a map over one dimensionless 'in' axis, the speed ratio, "
+                           "and '%.*s' has %s (§4.5, D58)", property->name, (int)map->length, map->name, axes == 1 ? "one with a dimension" : "more than one" );
+}
+
 // A spatial property (§4.4): a half of each dimension, the linear one first (D64).
 static bool tryCheckSpatialProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
 {
@@ -2219,7 +2277,8 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
         Dimension_format( &v->dimension, got, sizeof( got ) );
         return Checker_failAt( c, site.unit, at, "'%s' takes dimension %s, and this has dimension %s (§3.5)", property->name, want, got );
     }
-    if ( property->type == TYPE_MAP ) return tryCheckTorqueMap( c, site, value );   // `torque` is the only such property yet
+    if ( property->type == TYPE_MAP && property->dimension == DIM_TORQUE ) return tryCheckTorqueMap( c, site, value );
+    if ( property->type == TYPE_MAP ) return tryCheckSpeedRatioMap( c, site, value, property );
     return true;
 }
 

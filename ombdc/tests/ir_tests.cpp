@@ -196,6 +196,26 @@ static IrCase irCases[] =
       "rotor 0 d.input axis (1 0 0) inertia 0\nrotor 1 d.left axis (0 -1 0) inertia 0\nrotor 2 d.right axis (0 -1 0) inertia 0\n"
       "tie rotor 1 to a\ndifferential d rotor 0 -> 1, 2 ratio -4 open case d.case\nsignal 1 w = spin of rotor 1 in d.case : scalar T-1 A" },
 
+    // a torque converter (D227): with no `coast_capacity` it coasts on `capacity`, and a turbine tied to a body
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\n"
+      "assembly { world <lock> c.case; world <j> a; c.turbine <shaft> a; }\n}",
+      "rotor 0 c.pump axis (1 0 0) inertia 0\nrotor 1 c.turbine axis (1 0 0) inertia 0\ntie rotor 1 to a\n"
+      "map 0 k linear clamp in [0 0.8] out [10 20]\nmap 1 r linear clamp in [0 0.8] out [2 1]\n"
+      "converter c rotor 0 -> 1 case c.case capacity map 0 coast map 0 torque ratio map 1" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nb = map { in s: [0.5]; out f: [30] rad/s-N^0.5-m^0.5; }\nc: " TEST_TC( "coast_capacity: b; " ) "\n}",
+      "map 1 b linear clamp in [0.5] out [30]\nconverter c rotor 0 -> 1 case c.case capacity map 0 coast map 1 torque ratio map 2" },
+
+    // an undefined value (D73): its `default:` stands in, a static one is settled here, and with none it is a run-time error where
+    // it is used. `y` is never undefined, as `x` has a default.
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
+      "w = j.angle.vel;\nx = w / w, default: 0;\ny = 2 * x;\nz = 2 * (w / w);\nv = z + 1;\n}\nsimulation { outputs { x; y; z; v; } }",
+      "signal 4 x = #2 default #3 : scalar 1\nsignal 6 y = #5 * #4 : scalar 1\nsignal 9 z = #7 * #8 : scalar 1 checked\n"
+      "signal 11 v = #9 + #10 : scalar 1" },
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: prismatic, at: (0, 0, 0), axis: [0, 0, 1];\nassembly { world <j> a; }\n"
+      "j.disp.force <- 1 N-m / j.disp.pos;\n}", "signal 3 = #1 / #2 : scalar L M T-2 checked\ndriver j.disp.force <- #3" },
+    { "system s { units: m, s; axes: FLU;\nn = 0;\nx = n / n, default: 3;\nbodies { a { mass: x * 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; } }\n}\nsimulation { outputs { x; } }",
+      "body 1 a system 0 mass 3 cg (0 0 0) inertia (1 0 0) (0 1 0) (0 0 1)\nsignal 1 x = 3 : scalar 1" },
+
     // one differential drives another's input, on axes that agree
     { "system s { units: m, kg, s; axes: FLU;\nd: " TEST_DIFF "\nf: differential { ratio: 1; bias: open; axis: [0, 1, 0]; output_axis: [0, 0, 1]; " TEST_CASE " }\n"
       "assembly { d.left <shaft> f.input; }\n}",
@@ -322,6 +342,30 @@ static IrErrorCase irErrorCases[] =
     { "system s { units: m, kg, s; axes: FLU;\nd: differential { ratio: 1; axis: [1, 0, 0]; output_axis: [0, 0, 0]; " TEST_CASE " }\n}", 2, 59, "a component's axis must not be zero (§4.5, D223)" },
     { "system s { units: m, kg, s; axes: FLU;\nd: differential { ratio: 0; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", 2, 26, "a differential's ratio must not be 0 (§4.5, D225)" },
 
+    // D227's limits on a torque converter's curves
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nb = map { in s: [0, 1]; out f: [10, 20] rad/s-N^0.5-m^0.5; }\nc: " TEST_TC( "coast_capacity: b; " ) "\n}", 4, 69,
+      "'coast_capacity' covers speed ratios from 0 to below 1, where the torque is zero, and a point of 'b' is outside (§4.5, D227)" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nb = map { in s: [-0.5, 0]; out f: [10, 20] rad/s-N^0.5-m^0.5; }\nc: " TEST_TC( "coast_capacity: b; " ) "\n}", 4, 69,
+      "'coast_capacity' covers speed ratios from 0 to below 1" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nb = map { in s: [0, 0.5]; out f: [10, 0] rad/s-N^0.5-m^0.5; }\nc: " TEST_TC( "coast_capacity: b; " ) "\n}", 4, 69,
+      "entry 2 of 'b' must be positive: it is a torque converter's 'coast_capacity' (§4.5, D227)" },
+    { "system s { units: m, kg, s; axes: FLU;\nk = map { in s: [0]; out f: [10] rad/s-N^0.5-m^0.5; }\nr = map { in s: [0, 1.5]; out g: [2, 0.5]; }\nc: " TEST_TC( "" ) "\n}", 4, 50,
+      "'torque_ratio' covers speed ratios from 0 to 1, and a point of 'r' is outside" },
+    { "system s { units: m, kg, s; axes: FLU;\nk = map { in s: [0]; out f: [10] rad/s-N^0.5-m^0.5; }\nr = map { in s: [0, 1]; out g: [2, -1]; }\nc: " TEST_TC( "" ) "\n}", 4, 50,
+      "entry 2 of 'r' must not be negative" },
+    { "system s { units: m, kg, s; axes: FLU;\nk = map { in s: [0]; out f: [10] rad/s-N^0.5-m^0.5; }\nr = map { in s: [0, 0.8]; out g: [2, 1.1]; }\nc: " TEST_TC( "" ) "\n}", 4, 50,
+      "this 'torque_ratio' creates energy: at a speed ratio of 1 its efficiency, the torque ratio times the speed ratio, is 1.1, and it must not exceed 1 (§4.5, D227)" },
+    // inside a segment, with both of its ends allowed: 5 - 5 s, times s, peaks at 1.25
+    { "system s { units: m, kg, s; axes: FLU;\nk = map { in s: [0]; out f: [10] rad/s-N^0.5-m^0.5; }\nr = map { in s: [0, 1]; out g: [5, 0]; }\nc: " TEST_TC( "" ) "\n}", 4, 50,
+      "at a speed ratio of 0.5 its efficiency, the torque ratio times the speed ratio, is 1.25" },
+    { "system s { units: m, kg, s; axes: FLU;\nk = map { in s: [0, 0.5], edges: extrapolate; out f: [10, 20] rad/s-N^0.5-m^0.5; }\nr = map { in s: [0]; out g: [1]; }\nc: " TEST_TC( "" ) "\n}", 4, 33,
+      "a torque converter's maps take 'edges: clamp', the default, and 'k' has 'extrapolate' (§4.5, D227)" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nassembly { c.pump <shaft> c.turbine; }\n}", 3, 1,
+      "not implemented yet: the torque converter 'c', whose pump and turbine a <shaft> joins" },
+
+    // a static value that is undefined, with no `default:` (D73)
+    { "system s { units: m, s; axes: FLU;\nn = 0;\nx = n / n;\n}\nsimulation { outputs { x; } }", 3, 5, "this is undefined, as 0 / 0 is, and no 'default:' says what to use instead (§3.8, D73)" },
+
     // the driveline: not implemented yet
     { "system s { units: m, kg, s; axes: FLU;\nd: differential { ratio: 1; bias: 50 N-m; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", 2, 35,
       "not implemented yet: a bias torque in the IR, for the differential 'd'; only 'open' is" },
@@ -442,5 +486,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "SpinUp" );
     test_goldenIr( examplesDir, goldenDir, "EngineMount" );
     test_goldenIr( examplesDir, goldenDir, "OpenDiff" );
+    test_goldenIr( examplesDir, goldenDir, "TorqueConverter" );
     ut_endModule();
 }

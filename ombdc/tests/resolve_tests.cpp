@@ -480,7 +480,9 @@ static LoadErrorCase loadErrorCases[] =
     { "system s {\nc = nosuch { }\n}", NULL,         0, 2, 5,  "unknown type 'nosuch'" },
     { "system s {\nTSDA: revolute, at: TSDA, axis: TSDA;\ny = TSDA, rate: 1;\n}", NULL, 0, 3, 5, "'TSDA' is both a user name and a built-in type, so this '=' could copy the value or define a 'TSDA' (D199)" },
     { "system s {\na = b: 3;\n}", NULL,              0, 2, 5,  "the value, not a property" },
-    { "system s {\nx = a, default: 0;\na = 1;\n}", NULL, 0, 2, 8, "not implemented yet: the properties of a value" },
+    { "system s {\nx = a, 0;\na = 1;\n}", NULL, 0, 2, 8, "a value takes only 'default:' after it" },
+    { "system s {\nx = a, default: 0, default: 1;\na = 1;\n}", NULL, 0, 2, 20, "is set once (§3.8, D73)" },
+    { "system s {\nx = a, default: b;\na = 1;\n}", NULL, 0, 2, 17, "'b'" },
 
     // refinement (D200)
     { "system s {\nd = TSDA, rate: 1;\nk = d;\n}", NULL, 0, 3, 1, "a refinement must set at least one law property; this would only rename 'd' (D200)" },
@@ -491,7 +493,7 @@ static LoadErrorCase loadErrorCases[] =
     { "system s {\nc = TSDA, rate: 1;\nd = c, p1: 1;\n}", NULL, 0, 3, 8, "'p1' is placement; a definition holds law properties only" },
     { "system s {\nc = TSDA, rate: 1;\nd = c, damping: 2;\nj: d, rate: 3;\n}", NULL, 0, 4, 7, "must not restate it" },
     { "system s {\nc = TSDA, rate: 1;\nd = c, damping: 2;\na = 1;\nj: d, p1: a;\n}", NULL, 0, 5, 1, "'j' is missing the required property 'p2'" },
-    { "system s {\nv = 1;\nd = v, rate: 1;\n}", NULL, 0, 3, 8, "not implemented yet: the properties of a value" },
+    { "system s {\nv = 1;\nd = v, rate: 1;\n}", NULL, 0, 3, 8, "a value takes only 'default:' after it" },
     { "system s {\nc = TSDA, rate: 1;\nbodies { b { points { c = c, rate: 2; } } }\n}", NULL, 0, 3, 27, "refine each other in a cycle: c -> c" },
 
     // a definition may not take a unit's name (D177)
@@ -648,6 +650,7 @@ static LoadErrorCase loadErrorCases[] =
     { "gravity: [0, 0, -1] m/s2;\nsystem s {\nd: differential { ratio: 1; axis: 1; case: { mass: 1; cg: 1; inertia: 1; } }\n}", NULL, 0, 3, 1,
       "'d' is missing the required property 'output_axis'" },
     { "system s {\nd: differential { bias: shut; }\n}", NULL, 0, 2, 25, "unknown name 'shut'" },       // `open` is the only label
+    { "system s {\nc: torque_converter { lockup: 1; }\n}", NULL, 0, 2, 23, "not implemented yet: a torque converter's lock-up clutch (§4.5, D74)" },
     { "system s {\nassembly { world <axle> world; }\n}", NULL, 0, 2, 19, "'axle' is neither a declared connector nor a built-in connector type" },   // retired (D226)
     { "system s {\ng: transmission { case: { mass: 1; mass: 2; } }\n}", NULL, 0, 2, 36, "property 'mass' is set twice" },
     { "system s {\ng: transmission { case: { speed: 2; } }\n}", NULL, 0, 2, 27, "'speed' is not a property of a body" },
@@ -790,5 +793,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "SpinUp" );
     test_goldenNames( examplesDir, goldenDir, "EngineMount" );
     test_goldenNames( examplesDir, goldenDir, "OpenDiff" );
+    test_goldenNames( examplesDir, goldenDir, "TorqueConverter" );
     ut_endModule();
 }

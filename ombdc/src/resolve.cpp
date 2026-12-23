@@ -16,7 +16,7 @@
 // path, as `engine.case`. No user name holds a dot, so it can't collide.
 //
 // Not implemented yet, each with its own error: comprehensions, open signals
-// with a unit basis and other unit bases, the properties of a value (`default:`), and
+// with a unit basis and other unit bases, and
 // the later segments of a path. Only a path's first name is resolved, except
 // in an assembly line, where a path goes into nested systems (D181, D182).
 
@@ -335,6 +335,10 @@ static bool tryBindProperty( Loader *l, uint32_t unit, uint32_t item, uint32_t k
     {
         return Loader_failAt( l, unit, keyToken, "'axes:' is stated only directly in a system; "
                                                  "a %s uses its system's axes (D219)", element->name );
+    }
+    if ( property == NULL && length == 6 && memcmp( key, "lockup", 6 ) == 0 && strcmp( element->name, "torque_converter" ) == 0 )
+    {
+        return Loader_failAt( l, unit, keyToken, "not implemented yet: a torque converter's lock-up clutch (§4.5, D74)" );
     }
     if ( property == NULL )
     {
@@ -1144,6 +1148,25 @@ static bool tryFindBase( Loader *l, uint32_t s, uint32_t head, bool refines, uin
     return true;
 }
 
+// What follows a value, `name = expr, default: v;`: nothing, or `default:` once (§3.8, D73).
+static bool tryBindValueDefault( Loader *l, uint32_t unit, uint32_t item )
+{
+    if ( item == 0 ) return true;
+    uint32_t key = Loader_kind( l, unit, item ) == NODE_PROPERTY ? Loader_child( l, unit, item ) : 0;
+    if ( key == 0 || !Loader_tokenIs( l, unit, Loader_node( l, unit, key )->token, "default" ) )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, item ), "a value takes only 'default:' after it, as in 'sr = a / b, default: 0;' (§3.8, D73)" );
+    }
+    if ( Loader_next( l, unit, item ) != 0 )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, Loader_next( l, unit, item ) ), "'default:' is the last item after a value, and is set once (§3.8, D73)" );
+    }
+    NodeInfo *info = Loader_info( l, unit, item );
+    info->role     = ROLE_PROPERTY;
+    info->property = &Catalog_valueDefault;
+    return true;
+}
+
 // `name = …;`: a shared definition when its head is a built-in type or a user
 // definition (D200), and otherwise a value (§3.3).
 static bool tryClassifyEquals( Loader *l, uint32_t s )
@@ -1200,12 +1223,7 @@ static bool tryClassifyEquals( Loader *l, uint32_t s )
         {
             return Loader_failAt( l, unit, Loader_at( l, unit, first ), "the first item after '=' is the value, not a property" );
         }
-        if ( Loader_next( l, unit, first ) != 0 )
-        {
-            return Loader_failAt( l, unit, Loader_at( l, unit, Loader_next( l, unit, first ) ),
-                                  "not implemented yet: the properties of a value" );
-        }
-        return true;
+        return tryBindValueDefault( l, unit, Loader_next( l, unit, first ) );
     }
 
     // A shared definition, or a refinement of one, which has its base's type (D200).
@@ -2066,7 +2084,13 @@ static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, u
         return tryResolveProvides( l, unit, statement, scope );
 
     case NODE_DEFINITION:
-        if ( info->role == ROLE_VALUE ) return tryResolveExpression( l, unit, Loader_child( l, unit, second ), scope );
+        if ( info->role == ROLE_VALUE )
+        {
+            uint32_t expression = Loader_child( l, unit, second );
+            uint32_t item       = Loader_next( l, unit, expression );   // its `default:`, or 0
+            if ( !tryResolveExpression( l, unit, expression, scope ) ) return false;
+            return item == 0 || tryResolveExpression( l, unit, Loader_next( l, unit, Loader_child( l, unit, item ) ), scope );
+        }
         return tryResolveElementValue( l, unit, second, scope );
 
     case NODE_DECLARATION:
