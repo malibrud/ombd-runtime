@@ -393,6 +393,9 @@ static TypeCase typeCases[] =
     { "system s {\nunits: m, kg, s;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nsr = c.turbine.speed / c.pump.speed, default: 0;\nw = c.pump.speed, default: 60 rpm;\n}",
       "k=map L-1 M(-1/2) A ; r=map 1 ; sr=scalar 1 ; w=scalar T-1 A" },
 
+    // a friction device's command takes a dimensionless signal or a `bool`, and `true` stays the label where a value has its name (D230)
+    { "system s {\nunits: m, kg, s;\ntrue = 3 m;\nu: open;\nb: brake, capacity: 3 N-m;\nc: clutch, capacity: 3 N-m;\nb.cmd <- 0.5 * u;\nc.cmd <- true;\n}", "true=scalar L factor 1" },
+
     // the pound, by the property that expects it (D145)
     { "system s {\nunits: in;\nbodies { b { mass: 12 lb; cg: (0, 0, 0); inertia: diag(1, 2, 3) lb-in2; } }\n}", "" },
     { "system s {\nunits: in;\np = (0, 0, 0);\nc: TSDA, rate: 250 lb/in, damping: 15 lb-s/in, free: 8, p1: p, p2: p;\n}",
@@ -665,6 +668,16 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m, kg, s;\nk = map { in s: [0]; out f: [10] rad/s-N^0.5-m^0.5; }\nr = map { in s: [0, 1]; in t: [0, 1]; out g: [[1, 1 ; 1, 1]]; }\nc: " TEST_TC( "" ) "\n}", 5, 50,
       "'torque_ratio' takes a map over one dimensionless 'in' axis, the speed ratio, and 'r' has more than one" },
     { "system s {\nunits: m, kg, s;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nx = c.output.speed;\n}", 5, 7, "the torque_converter 'c' has no port 'output' (§4.5)" },
+    // friction devices (D74, D229, D230)
+    { "system s {\nunits: m, kg, s;\nb: brake, capacity: 3 N;\n}", 3, 21, "'capacity' takes dimension L2 M T-2, and this has dimension L M T-2" },
+    { "system s {\nunits: m, kg, s;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: 3 rpm; } " ) "\n}", 4, 73, "'capacity' takes dimension L2 M T-2, and this has dimension T-1 A" },
+    { "system s {\nunits: m, kg, s;\nb: brake, capacity: 3 N-m;\nb.cmd <- 1 N-m;\n}", 4, 10, "'b.cmd' takes a scalar of dimension 1, and this is a scalar of dimension L2 M T-2 (§3.7, §4.5)" },
+    { "system s {\nunits: m, kg, s;\nc: clutch, capacity: 3 N-m;\nx = c.a.speed;\n}", 4, 5, "'c.a' has no speed to read: a port's speed is relative to its component's case, and a clutch has none; read the port of what this one joins (§4.8, D229)" },
+    { "system s {\nunits: m, kg, s;\nb: brake, capacity: 3 N-m;\nx = b.cmd;\n}", 4, 5, "not implemented yet: reading 'b.cmd', a signal input" },
+    { "system s {\nunits: m, kg, s;\nc: clutch, capacity: 3 N-m;\nc.a <- 1;\n}", 4, 1, "'c.a' is a rotational port, and '<-' binds only a signal input (§3.7)" },
+    { "system s {\nunits: m, kg, s;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nc.lockup <- 1;\n}", 5, 3, "the torque_converter 'c' has the port 'lockup' only with a 'lockup:' block, and it has none (§4.5, D74)" },
+    { "system s {\nunits: m, kg, s;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nc.lockup <- true;\n}", 5, 3, "the torque_converter 'c' has the port 'lockup' only with a 'lockup:' block" },
+
     { "system s {\nunits: m, kg, s;\nx = 1 m / 0, default: 1 s;\n}", 3, 23, "'default:' stands in for a value of dimension L, and this has dimension T (§3.8, D73)" },
     { "system s {\nunits: m, kg, s;\nx = 1 / 0, default: [0, 0, 1];\n}", 3, 21, "'default:' takes a scalar, as its value is, and this is a list[3] (§3.8, D73)" },
     { "system s {\nunits: m, kg, s;\nx = [0, 0, 1], default: [0, 0, 1];\n}", 3, 25, "not implemented yet: 'default:' for a list[3]; only a scalar takes one" },
@@ -792,5 +805,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "EngineMount" );
     test_goldenTypes( examplesDir, goldenDir, "OpenDiff" );
     test_goldenTypes( examplesDir, goldenDir, "TorqueConverter" );
+    test_goldenTypes( examplesDir, goldenDir, "ClutchBrake" );
     ut_endModule();
 }

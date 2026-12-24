@@ -163,6 +163,10 @@ void Model_free( Model *model );
 // port. Its base must be resolved already.
 const PortInfo *Model_findPort( const Model *model, uint32_t unit, uint32_t access, uint32_t *component );
 
+// Does `component` have this port of its type's? Most always do, but a torque
+// converter has `lockup` only with a `lockup:` block (§4.5, D74).
+bool Model_hasPort( const Model *model, uint32_t component, const PortInfo *port );
+
 // The `label: ratio` statement of transmission `component` whose label is the
 // token `token` of `unit`, or 0 (§4.5, D59). It stands in the component's unit.
 uint32_t Model_findRatio( const Model *model, uint32_t component, uint32_t unit, uint32_t token );

@@ -336,10 +336,6 @@ static bool tryBindProperty( Loader *l, uint32_t unit, uint32_t item, uint32_t k
         return Loader_failAt( l, unit, keyToken, "'axes:' is stated only directly in a system; "
                                                  "a %s uses its system's axes (D219)", element->name );
     }
-    if ( property == NULL && length == 6 && memcmp( key, "lockup", 6 ) == 0 && strcmp( element->name, "torque_converter" ) == 0 )
-    {
-        return Loader_failAt( l, unit, keyToken, "not implemented yet: a torque converter's lock-up clutch (§4.5, D74)" );
-    }
     if ( property == NULL )
     {
         return Loader_failAt( l, unit, keyToken, "'%.*s' is not a property of %s (§4)", (int)length, key, element->name );
@@ -380,12 +376,14 @@ static bool tryCheckPropertyShape( Loader *l, uint32_t unit, uint32_t statement,
     uint32_t key   = Loader_child( l, unit, statement );
     uint32_t value = Loader_next( l, unit, key );
 
-    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS )
+    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS || property->space == VALUE_CLUTCH )
     {
         if ( Loader_kind( l, unit, value ) == NODE_BLOCK ) return true;
         return Loader_failAt( l, unit, Loader_at( l, unit, value ), property->space == VALUE_BODY
                               ? "'%s' takes a block, as in '%s: { mass: 50 kg; cg: p; inertia: diag(2, 2, 2) kg-m2; }' (§4.5, D61)"
-                              : "'%s' takes a block, as in '%s: { 1: 3.5; 2: 2.1; R: -3.3; }' (§4.5, D59)", property->name, property->name );
+                              : property->space == VALUE_RATIOS
+                              ? "'%s' takes a block, as in '%s: { 1: 3.5; 2: 2.1; R: -3.3; }' (§4.5, D59)"
+                              : "'%s' takes a block, as in '%s: { capacity: 400 N-m; }' (§4.5, D74)", property->name, property->name );
     }
     if ( property->type == TYPE_MAP && Loader_kind( l, unit, value ) == NODE_TYPED_BLOCK )
     {
@@ -974,6 +972,25 @@ static bool tryBindRatios( Loader *l, uint32_t unit, uint32_t statement )
     return true;
 }
 
+static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const ElementInfo *type, BindMode mode,
+                          SeenProperties *seen, uint32_t *lawCount );
+
+// `lockup: { capacity: 400 N-m; }` (§4.5, D74): a clutch's own properties.
+static bool tryBindClutch( Loader *l, uint32_t unit, uint32_t statement )
+{
+    SeenProperties seen = {};
+    uint32_t       key  = Loader_child( l, unit, statement );
+    if ( !tryBindBlock( l, unit, Loader_next( l, unit, key ), &Catalog_clutch, BIND_ANY, &seen, NULL ) ) return false;
+    for ( uint32_t i = 0 ; i < Catalog_clutch.propertyCount ; i++ )
+    {
+        const PropertyInfo *property = &Catalog_clutch.properties[i];
+        if ( property->requirement != REQ_REQUIRED || seen.node[i] != 0 ) continue;
+        return Loader_failAt( l, unit, Loader_at( l, unit, key ), "'%s' is missing the required property '%s' (§4.5, D74)",
+                              Loader_info( l, unit, statement )->property->name, property->name );
+    }
+    return true;
+}
+
 // Bind the properties of a typed block: each statement is `key: value;`,
 // except a map's axis lines.
 static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const ElementInfo *type, BindMode mode,
@@ -996,6 +1013,7 @@ static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const Elemen
         if ( !tryBindProperty( l, unit, s, Loader_node( l, unit, key )->token, type, mode, seen, lawCount ) ) return false;
         if ( !tryCheckPropertyShape( l, unit, s, Loader_info( l, unit, s )->property ) ) return false;
         if ( Loader_info( l, unit, s )->property->space == VALUE_RATIOS && !tryBindRatios( l, unit, s ) ) return false;
+        if ( Loader_info( l, unit, s )->property->space == VALUE_CLUTCH && !tryBindClutch( l, unit, s ) ) return false;
     }
     return true;
 }
@@ -1594,7 +1612,7 @@ static bool tryResolvePropertyValue( Loader *l, uint32_t unit, uint32_t value, c
 {
     if ( property->space == VALUE_UNIT ) return true;            // units are checked with §3.5
     if ( property->space == VALUE_AXES ) return tryCheckAxesCode( l, unit, value );
-    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS )
+    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS || property->space == VALUE_CLUTCH )
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, value ), "'%s' takes a block, so its element is written in block form (§4.5)", property->name );
     }
@@ -2034,7 +2052,8 @@ static bool tryResolveUses( Loader *l, uint32_t unit, uint32_t block )
 
 // `target <- source;`. A label resolves only against an expected discrete
 // type (§3.8), so the name of a gear bound into a transmission's `gear` is
-// read as that label, and only another name as a signal.
+// read as that label, and only another name as a signal. A friction device's
+// command takes `true` and `false` the same way (D230).
 static bool tryResolveDrive( Loader *l, uint32_t unit, uint32_t target, uint32_t source, uint32_t scope )
 {
     if ( !tryResolveExpression( l, unit, target, scope ) ) return false;
@@ -2045,6 +2064,15 @@ static bool tryResolveDrive( Loader *l, uint32_t unit, uint32_t target, uint32_t
     {
         uint32_t token = Loader_node( l, unit, source )->token;
         if ( Loader_tokenIs( l, unit, token, "N" ) || Model_findRatio( l->model, component, unit, token ) != 0 )
+        {
+            Loader_info( l, unit, source )->role = ROLE_LABEL;
+            return true;
+        }
+    }
+    if ( port != NULL && port->kind == PORT_COMMAND && Loader_kind( l, unit, source ) == NODE_NAME )
+    {
+        uint32_t token = Loader_node( l, unit, source )->token;
+        if ( Loader_tokenIs( l, unit, token, "true" ) || Loader_tokenIs( l, unit, token, "false" ) )
         {
             Loader_info( l, unit, source )->role = ROLE_LABEL;
             return true;
@@ -2099,6 +2127,7 @@ static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, u
         {
             return tryResolveBlock( l, unit, second, l->model->symbols[ info->symbol ].ownScope );
         }
+        if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_CLUTCH ) return tryResolveBlock( l, unit, second, scope );
         if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_RATIOS )
         {
             for ( uint32_t gear = Loader_child( l, unit, second ) ; gear != 0 ; gear = Loader_next( l, unit, gear ) )
@@ -2423,6 +2452,24 @@ const PortInfo *Model_findPort( const Model *model, uint32_t unit, uint32_t acce
     const Token *name = &u->tokens.data[ u->ast.nodes[ u->ast.nodes[ base ].next ].token ];
     *component = info->symbol;
     return ElementInfo_findPort( s->type, u->source.text + name->offset, name->len );
+}
+
+bool Model_hasPort( const Model *model, uint32_t component, const PortInfo *port )
+{
+    if ( port->property == NULL ) return true;
+    const Symbol *s     = &model->symbols[ component ];
+    const Unit   *u     = &model->units[ s->unit ];
+    const Node   *nodes = u->ast.nodes;
+    uint32_t      value = nodes[ nodes[ s->node ].child ].next;
+    if ( nodes[ value ].kind != NODE_TYPED_BLOCK ) return false;
+
+    uint32_t block = nodes[ nodes[ value ].child ].next;
+    for ( uint32_t p = nodes[ block ].child ; p != 0 ; p = nodes[ p ].next )
+    {
+        const NodeInfo *info = &u->info[ p ];
+        if ( info->role == ROLE_PROPERTY && strcmp( info->property->name, port->property ) == 0 ) return true;
+    }
+    return false;
 }
 
 uint32_t Model_findRatio( const Model *model, uint32_t component, uint32_t unit, uint32_t token )

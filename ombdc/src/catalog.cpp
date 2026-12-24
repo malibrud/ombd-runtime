@@ -76,6 +76,11 @@ static const PropertyInfo catalogBushingProperties[] =
     { "frame",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_FRAME,   DIM_NONE,      NULL },
 };
 
+static const PropertyInfo catalogBrakeProperties[] =     // D60, D76, D228
+{
+    { "capacity", VALUE_EXPRESSION, true, REQ_REQUIRED, TYPE_SCALAR, DIM_TORQUE, NULL },   // positive, checked as the IR is lowered
+};
+
 // §4.5. A component's properties are none of them law or placement, so none
 // can be a shared definition (D152).
 static const PropertyInfo catalogEngineProperties[] =    // D57, D160, D223
@@ -86,12 +91,12 @@ static const PropertyInfo catalogEngineProperties[] =    // D57, D160, D223
     { "case",    VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
 };
 
-// `lockup:` isn't here yet: the loader refuses it with its own error (D74).
 static const PropertyInfo catalogConverterProperties[] =      // D58, D223, D227
 {
     { "capacity",       VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_MAP,    DIM_CAPACITY_FACTOR, NULL },   // over turbine over pump speed
     { "torque_ratio",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_MAP,    DIM_NONE,            NULL },   // over the same
     { "coast_capacity", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_MAP,    DIM_CAPACITY_FACTOR, NULL },   // over pump over turbine speed; absent is `capacity`
+    { "lockup",         VALUE_CLUTCH,     false, REQ_OPTIONAL, TYPE_NONE,   DIM_NONE,            NULL },   // a clutch between pump and turbine (D74)
     { "axis",           VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,             NULL },
     { "case",           VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,            NULL },
 };
@@ -112,34 +117,52 @@ static const PropertyInfo catalogDifferentialProperties[] =   // D51, D53, D161,
     { "case",        VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,   NULL },
 };
 
+static const PropertyInfo catalogClutchProperties[] =         // D74, D75, D229
+{
+    { "capacity", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_TORQUE, NULL },   // positive, checked as the IR is lowered
+};
+
 static const PortInfo catalogEnginePorts[] =
 {
-    { "crank",    NULL,    PORT_ROTATIONAL, DIM_NONE, "axis" },
-    { "case",     "block", PORT_BODY,       DIM_NONE, NULL },
-    { "throttle", NULL,    PORT_SIGNAL,     DIM_NONE, NULL },
+    { "crank",    NULL,    PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
+    { "case",     "block", PORT_BODY,       DIM_NONE, NULL, NULL },
+    { "throttle", NULL,    PORT_SIGNAL,     DIM_NONE, NULL, NULL },
 };
 
 static const PortInfo catalogConverterPorts[] =
 {
-    { "pump",    NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
-    { "turbine", NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
-    { "case",    NULL, PORT_BODY,       DIM_NONE, NULL },
+    { "pump",    NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
+    { "turbine", NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
+    { "case",    NULL, PORT_BODY,       DIM_NONE, NULL, NULL },
+    { "lockup",  NULL, PORT_COMMAND,    DIM_NONE, NULL, "lockup" },
 };
 
 static const PortInfo catalogTransmissionPorts[] =
 {
-    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
-    { "output", NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
-    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL },
-    { "gear",   NULL, PORT_GEAR,       DIM_NONE, NULL },
+    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
+    { "output", NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
+    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL, NULL },
+    { "gear",   NULL, PORT_GEAR,       DIM_NONE, NULL, NULL },
 };
 
 static const PortInfo catalogDifferentialPorts[] =
 {
-    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis" },
-    { "left",   NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis" },
-    { "right",  NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis" },
-    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL },
+    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
+    { "left",   NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis", NULL },
+    { "right",  NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis", NULL },
+    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL, NULL },
+};
+
+static const PortInfo catalogClutchPorts[] =            // no case, and no axis of its own (D74, D229)
+{
+    { "a",   NULL, PORT_ROTATIONAL, DIM_NONE, NULL, NULL },
+    { "b",   NULL, PORT_ROTATIONAL, DIM_NONE, NULL, NULL },
+    { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL },
+};
+
+static const PortInfo catalogBrakePorts[] =
+{
+    { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL },
 };
 
 // §4.6. A map's law is its axis lines, `in` and `out` (§2.4), which are no
@@ -164,6 +187,8 @@ static_assert( CATALOG_COUNT( catalogEngineProperties )   <= CATALOG_MAX_PROPERT
 static_assert( CATALOG_COUNT( catalogConverterProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTransmissionProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogDifferentialProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogBrakeProperties )    <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogClutchProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 
 #define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, NULL, 0
@@ -189,6 +214,7 @@ static const ElementInfo catalogUniversal = { "universal", catalogUniversalPrope
 static const ElementInfo catalogDistance  = { "distance",  NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 2, NULL, NULL, 0 };   // only positional points, p and q
 static const ElementInfo catalogTsda      = { "TSDA",      catalogTsdaProperties,      CATALOG_COUNT( catalogTsdaProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
 static const ElementInfo catalogBushing   = { "bushing",   catalogBushingProperties,   CATALOG_COUNT( catalogBushingProperties ),   CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
+static const ElementInfo catalogBrake     = { "brake",     catalogBrakeProperties,     CATALOG_COUNT( catalogBrakeProperties ),     CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, catalogBrakePorts, CATALOG_COUNT( catalogBrakePorts ) };   // wheel, then carrier
 
 // §4.5. Both connectors have no properties, so they're written directly in a slot (D170).
 static const ElementInfo catalogShaft        = { "shaft",        NULL, 0, CATALOG_SPIN_TO_SPIN, NULL, 0, 0, NULL, NULL, 0 };   // D65
@@ -201,6 +227,8 @@ static const ElementInfo catalogTransmission = { "transmission", catalogTransmis
                                                  0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogTransmissionPorts, CATALOG_COUNT( catalogTransmissionPorts ) };
 static const ElementInfo catalogDifferential = { "differential", catalogDifferentialProperties, CATALOG_COUNT( catalogDifferentialProperties ),
                                                  0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogDifferentialPorts, CATALOG_COUNT( catalogDifferentialPorts ) };
+extern const ElementInfo Catalog_clutch      = { "clutch",       catalogClutchProperties,       CATALOG_COUNT( catalogClutchProperties ),
+                                                 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, catalogClutchPorts, CATALOG_COUNT( catalogClutchPorts ) };
 
 // The one property of a value (§3.8, D73). It has the value's own type and dimension.
 extern const PropertyInfo Catalog_valueDefault = { "default", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_ANY, NULL };
@@ -219,12 +247,14 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogDistance,
     &catalogTsda,
     &catalogBushing,
+    &catalogBrake,
     &catalogShaft,
     &catalogFixed,
     &catalogEngine,
     &catalogConverter,
     &catalogTransmission,
     &catalogDifferential,
+    &Catalog_clutch,
     &Catalog_map,
 };
 extern const uint32_t Catalog_typeCount = CATALOG_COUNT( Catalog_types );

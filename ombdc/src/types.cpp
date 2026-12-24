@@ -1579,6 +1579,13 @@ static const PortInfo *Checker_port( Checker *c, uint32_t unit, const Symbol *co
     {
         Checker_failAt( c, unit, Checker_at( c, unit, name ), "the %s '%.*s' has no port '%.*s' (§4.5)",
                         component->type->name, (int)component->length, component->name, (int)length, text );
+        return NULL;
+    }
+    if ( !Model_hasPort( c->model, (uint32_t)( component - c->model->symbols ), port ) )
+    {
+        Checker_failAt( c, unit, Checker_at( c, unit, name ), "the %s '%.*s' has the port '%s' only with a '%s:' block, and it has none (§4.5, D74)",
+                        component->type->name, (int)component->length, component->name, port->name, port->property );
+        return NULL;
     }
     return port;
 }
@@ -1593,6 +1600,12 @@ static bool tryInferPortPath( Checker *c, Site site, uint32_t node, const Symbol
     {
         return Checker_failAt( c, site.unit, at, "not implemented yet: reading '%.*s.%s', a signal input",
                                (int)component->length, component->name, port->name );
+    }
+    if ( component->caseBody == 0 )
+    {
+        return Checker_failAt( c, site.unit, at, "'%.*s.%s' has no speed to read: a port's speed is relative to its component's case, and a "
+                               "%s has none; read the port of what this one joins (§4.8, D229)", (int)component->length, component->name, port->name,
+                               component->type->name );
     }
     if ( count < 2 || !Checker_isWord( c, site.unit, names[1], "speed" ) )
     {
@@ -2284,7 +2297,7 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
 
 static bool tryCheckBlock( Checker *c, uint32_t unit, uint32_t block, uint32_t scope );
 
-// `key: value;`, or a component's `case:` or `ratios:` block (§4.5).
+// `key: value;`, or a component's `case:`, `ratios:` or `lockup:` block (§4.5).
 static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement )
 {
     const NodeInfo *info  = Checker_info( c, site.unit, statement );
@@ -2294,6 +2307,7 @@ static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement
     {
         return tryCheckBlock( c, site.unit, items, c->model->symbols[ info->symbol ].ownScope );
     }
+    if ( info->property->space == VALUE_CLUTCH ) return tryCheckBlock( c, site.unit, items, site.scope );
     if ( info->property->space == VALUE_RATIOS )
     {
         static const PropertyInfo typesGearRatio = { "ratio", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE, NULL };
@@ -2383,11 +2397,14 @@ static bool tryCheckGear( Checker *c, Site site, uint32_t component, uint32_t so
 }
 
 // `component.port <- source;` (§3.7): a signal input takes a signal of its own
-// dimension, and a gear takes a label.
+// dimension, a gear takes a label, and a friction device's command a
+// dimensionless signal or the label `true` or `false` (D230), which name
+// resolution has marked.
 static bool tryCheckPortDriver( Checker *c, Site site, uint32_t target, const Symbol *s, const PortInfo *port, uint32_t source )
 {
     if ( port->kind == PORT_GEAR ) return tryCheckGear( c, site, (uint32_t)( s - c->model->symbols ), source );
-    if ( port->kind != PORT_SIGNAL )
+    if ( port->kind == PORT_COMMAND && Checker_info( c, site.unit, source )->role == ROLE_LABEL ) return true;
+    if ( port->kind != PORT_SIGNAL && port->kind != PORT_COMMAND )
     {
         return Checker_failAt( c, site.unit, Checker_at( c, site.unit, target ), "'%.*s.%s' is a %s port, and '<-' binds only a signal input (§3.7)",
                                (int)s->length, s->name, port->name, port->kind == PORT_BODY ? "body" : "rotational" );

@@ -13,7 +13,7 @@
 // `ombdc --ir` prints it for tests and review; the dump is not a contract.
 //
 // Not implemented yet, each with its own error: nested systems (their
-// placement waits on instantiation, D218), force elements other than TSDA,
+// placement waits on instantiation, D218), tires,
 // maps as a driver's source, maps that aren't linear and clamped, a gear that
 // changes and neutral, controls, frame ports (.att, .angvel), and signal
 // arithmetic on anything but scalars.
@@ -110,6 +110,7 @@ enum IrForceKind
 //          -(spring θ + damper ω), axis by axis, the linear three entries first.
 //          body1 gets the opposite, at the same point: the origin of body2's
 //          copy (D224). An absent `stiffness` or `damping` is 0 (D165).
+// (A brake is its own array, below: its law switches between slipping and locked.)
 struct IrForce
 {
     const char  *name;
@@ -128,9 +129,44 @@ struct IrForce
     double       damper[6];      // N·s/m three times, then N·m·s/rad
 };
 
+// Dry friction (D75, D76), exactly as a brake and a clutch share it. With
+// `slip` the relative spin and limit = capacity * min(max(cmd, 0), 1) (D230):
+//     slipping   the torque on the first side is -limit, by the sign of slip
+//     locked     slip stays 0, by whatever torque holds it, up to limit
+// The second side takes the opposite, so no housing does. A back end may
+// regularize the law within a tolerance, as numerics (D35, D75).
+
+// A brake (D60, D228): slip is the wheel's angular velocity less the
+// carrier's, about `axis`, the wheel's own bearing's, which stays fixed to
+// the wheel.
+struct IrBrake
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    wheel;           // bodies: the first endpoint
+    uint32_t    carrier;         // or IR_WORLD
+    double      axis[3];         // unit, root frame, at assembly
+    double      capacity;        // N·m, positive
+    uint32_t    cmd;             // a signal; a `bool` is the constant 0 or 1
+};
+
+// A clutch (D74, D229), or the one that a torque converter's `lockup:` makes
+// between its pump and turbine: slip is spin(a) - spin(b).
+struct IrClutch
+{
+    const char *name;            // the converter's, for a lock-up
+    uint32_t    length;
+    bool        isLockup;
+    uint32_t    a;               // rotors, not the same, whose axes point the same way
+    uint32_t    b;
+    double      capacity;        // N·m, positive
+    uint32_t    cmd;             // a signal; a `bool` is the constant 0 or 1
+};
+
 // A part of the driveline that spins as one: every component flange and body
 // that `<shaft>` joins, directly or through others (§4.5). Its spin is absolute,
-// about `axis`, which every member shares (D223, D225). A body among them keeps its
+// about `axis`, which every member shares (D223, D225), and which passes through a
+// clutch to what is beyond it (D229). A body among them keeps its
 // own inertia; `inertia` is what the components add.
 struct IrRotor
 {
@@ -309,11 +345,13 @@ struct IrModel
     IrBody   *bodies;    uint32_t bodyCount;     // bodies[0] is the world
     IrJoint  *joints;    uint32_t jointCount;
     IrForce  *forces;    uint32_t forceCount;
+    IrBrake  *brakes;    uint32_t brakeCount;
     IrRotor  *rotors;    uint32_t rotorCount;
     IrTie    *ties;      uint32_t tieCount;
     IrGear   *gears;     uint32_t gearCount;
     IrDifferential *differentials; uint32_t differentialCount;
     IrConverter *converters; uint32_t converterCount;
+    IrClutch *clutches;  uint32_t clutchCount;   // lock-ups too
     IrMap    *maps;      uint32_t mapCount;      // those the components use
     IrEngine *engines;   uint32_t engineCount;
     IrInput  *inputs;    uint32_t inputCount;

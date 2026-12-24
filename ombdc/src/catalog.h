@@ -3,9 +3,9 @@
 // The grammar is vocabulary-free, so the words `revolute` and `mass` first
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
-// §4.3, TSDA and bushing, maps, and the driveline's `engine`, `torque_converter`,
-// `transmission`, `differential`, `shaft` and `fixed` (§4.5). Only §4.1's built-in names are
-// complete, because the no-shadowing rule needs all of them.
+// §4.3, TSDA, bushing and brake, maps, and the driveline's `engine`, `torque_converter`,
+// `transmission`, `differential`, `clutch`, `shaft` and `fixed` (§4.5). Only §4.1's built-in names
+// are complete, because the no-shadowing rule needs all of them.
 
 #pragma once
 #include <stdint.h>
@@ -21,6 +21,7 @@ enum ValueSpace
     VALUE_AXES,                  // a right-handed axis code, read letter by letter (§3.6, D219); `axes: FLU;`
     VALUE_BODY,                  // a block of a body's properties (§4.5, D61); `case: { mass: …; cg: …; inertia: …; }`
     VALUE_RATIOS,                // a block of `label: ratio` (§4.5, D59, D134); `ratios: { 1: 3.5; R: -3.3; }`
+    VALUE_CLUTCH,                // a block of a clutch's properties (§4.5, D74); `lockup: { capacity: …; }`
 };
 
 // The value types (§3.4). The discrete types join when guards are checked.
@@ -95,6 +96,7 @@ enum PortKind
     PORT_BODY,                   // the housing, a body (D61)
     PORT_SIGNAL,                 // a signal input, bound with `<-` exactly once (§3.7)
     PORT_GEAR,                   // a discrete signal input: its labels are the component's `ratios` plus `N` (§3.8, D59)
+    PORT_COMMAND,                // a friction device's command: a dimensionless signal input, held to 0 to 1, that takes a `bool` too (D230)
 };
 
 // A component's port (§4.5), addressed as `component.port`.
@@ -104,7 +106,8 @@ struct PortInfo
     const char       *alias;     // a second name for it, or NULL
     PortKind          kind;
     ExpectedDimension dimension; // PORT_SIGNAL: the signal's
-    const char       *axis;      // PORT_ROTATIONAL: the component's property that is its spin axis (D223, D225); else NULL
+    const char       *axis;      // PORT_ROTATIONAL: the component's property that is its spin axis (D223, D225), or NULL for a clutch's (D229); else NULL
+    const char       *property;  // the optional property that adds this port, as `lockup` does its own (D74), or NULL for one that's always there
 };
 
 // A joint DOF (§4.3), addressed as `joint.dof.level` (D20). A rotational DOF
@@ -133,7 +136,8 @@ struct BuiltinValue
 // the two is used. Where it stands in for none, as for `distance`, the points
 // are required, and the type has only the line form (D152).
 //
-// A component is an element with ports (§4.5).
+// A component is an element with ports that is no connector (§4.5). A brake is
+// a connector with one port, its command (§4.4).
 struct ElementInfo
 {
     const char         *name;
@@ -145,7 +149,7 @@ struct ElementInfo
     uint32_t            dofCount;
     uint32_t            positionalPoints;   // the count of the positional form, or 0 for none
     const char         *positionalReplaces; // the property that form stands in for, or NULL
-    const PortInfo     *ports;           // a component's ports, or NULL
+    const PortInfo     *ports;           // a component's or a brake's ports, or NULL
     uint32_t            portCount;
 };
 
@@ -159,6 +163,7 @@ extern const ElementInfo Catalog_simulation;   // §4.11
 extern const ElementInfo Catalog_outputs;      // `outputs { }` in `simulation` (D82)
 extern const PropertyInfo Catalog_valueDefault; // `name = expr, default: v;` (§3.8, D73)
 extern const ElementInfo Catalog_map;          // §4.6: its axis lines are checked apart from its properties
+extern const ElementInfo Catalog_clutch;       // §4.5: a `lockup:` block has its properties (D74)
 
 // The built-in names (§4.1, D144) and the built-in types (§4).
 extern const BuiltinValue Catalog_builtinValues[];

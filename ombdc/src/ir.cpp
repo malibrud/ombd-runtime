@@ -849,16 +849,22 @@ static bool Lowerer_keyIs( const Lowerer *l, uint32_t unit, uint32_t key, const 
     return Lowerer_is( l, unit, key, name );
 }
 
-// The value of property `name` in a block of statements, or 0.
-static uint32_t Lowerer_blockProperty( const Lowerer *l, uint32_t unit, uint32_t block, const char *name )
+// The `name: …;` statement in a block of them, or 0.
+static uint32_t Lowerer_blockStatement( const Lowerer *l, uint32_t unit, uint32_t block, const char *name )
 {
     for ( uint32_t s = Lowerer_child( l, unit, block ) ; s != 0 ; s = Lowerer_next( l, unit, s ) )
     {
         if ( Lowerer_kind( l, unit, s ) != NODE_DECLARATION || Lowerer_info( l, unit, s )->role != ROLE_PROPERTY ) continue;
-        uint32_t key = Lowerer_child( l, unit, s );
-        if ( Lowerer_keyIs( l, unit, key, name ) ) return Lowerer_child( l, unit, Lowerer_next( l, unit, key ) );
+        if ( Lowerer_keyIs( l, unit, Lowerer_child( l, unit, s ), name ) ) return s;
     }
     return 0;
+}
+
+// The value of property `name` in a block of statements, or 0.
+static uint32_t Lowerer_blockProperty( const Lowerer *l, uint32_t unit, uint32_t block, const char *name )
+{
+    uint32_t s = Lowerer_blockStatement( l, unit, block, name );
+    return s != 0 ? Lowerer_child( l, unit, Lowerer_next( l, unit, Lowerer_child( l, unit, s ) ) ) : 0;
 }
 
 // The value of property `name` on an element declaration, in either shape (D152), or 0.
@@ -1250,8 +1256,40 @@ static bool tryLowerBushing( Lowerer *l, const Link *link, const Symbol *c, IrFo
 }
 
 //////////////////////////////////////////////////////////////////////////////
-// Links
+// Brakes and links
 //////////////////////////////////////////////////////////////////////////////
+
+// The axis of the revolute that locates a body. The assembly stage has made
+// sure that a body on a <shaft>, and a brake's wheel, has exactly one (D65, D228).
+static void Lowerer_bodyAxis( const Lowerer *l, uint32_t body, double axis[3] )
+{
+    for ( uint32_t j = 0 ; j < l->ir->jointCount ; j++ )
+    {
+        const IrJoint *joint = &l->ir->joints[j];
+        if ( joint->kind != IR_JOINT_REVOLUTE || ( joint->base != body && joint->follower != body ) ) continue;
+        memcpy( axis, joint->frame.axis[2], 3 * sizeof( double ) );
+    }
+}
+
+// The capacity of a brake, a clutch or a lock-up, given by `node` (D228).
+static bool tryLowerCapacity( Lowerer *l, uint32_t unit, uint32_t node, double *capacity )
+{
+    if ( !Lowerer_scalar( l, unit, node, capacity ) ) return Lowerer_failStatic( l, unit, node, "capacity" );
+    if ( isfinite( *capacity ) && *capacity > 0 ) return true;
+    return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "a friction device's 'capacity' must be positive (§4.4, §4.5, D228)" );
+}
+
+// A brake's axis waits for every joint; its command comes with its driver.
+static bool tryLowerBrake( Lowerer *l, const Link *link, const Symbol *c, IrBrake *out )
+{
+    out->name    = c->name;
+    out->length  = c->length;
+    out->wheel   = Lowerer_endpoint( l, link->from );
+    out->carrier = Lowerer_endpoint( l, link->to );
+    uint32_t unit     = 0;
+    uint32_t capacity = Lowerer_lawProperty( l, c, "capacity", &unit );
+    return tryLowerCapacity( l, unit, capacity, &out->capacity );
+}
 
 static bool tryLowerLinks( Lowerer *l )
 {
@@ -1259,6 +1297,7 @@ static bool tryLowerLinks( Lowerer *l )
     IrModel     *ir = l->ir;
     ir->joints = (IrJoint *)Lowerer_allocate( m->linkCount, sizeof( IrJoint ) );
     ir->forces = (IrForce *)Lowerer_allocate( m->linkCount, sizeof( IrForce ) );
+    ir->brakes = (IrBrake *)Lowerer_allocate( m->linkCount, sizeof( IrBrake ) );
 
     for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
     {
@@ -1277,6 +1316,12 @@ static bool tryLowerLinks( Lowerer *l )
         {
             if ( !tryLowerBushing( l, link, c, &ir->forces[ ir->forceCount ] ) ) return false;
             ir->forceCount++;
+            continue;
+        }
+        if ( c->type != NULL && strcmp( c->type->name, "brake" ) == 0 )
+        {
+            if ( !tryLowerBrake( l, link, c, &ir->brakes[ ir->brakeCount ] ) ) return false;
+            ir->brakeCount++;
             continue;
         }
         if ( c->type != NULL && c->type->endpoints[0] == ENDPOINT_ROTATIONAL ) continue;   // a <shaft>: tryLowerRotors joins its ends
@@ -1302,6 +1347,7 @@ static bool tryLowerLinks( Lowerer *l )
         }
         ir->jointCount++;
     }
+    for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ ) Lowerer_bodyAxis( l, ir->brakes[i].wheel, ir->brakes[i].axis );
     return true;
 }
 
@@ -1314,7 +1360,8 @@ static bool tryLowerLinks( Lowerer *l )
 #define IR_AXIS_TOLERANCE 1e-3
 
 // The block of a component, or of a map's `=` statement. Both are always
-// written in block form: a component needs its `case:` (§4.5, §4.6).
+// written in block form: a component needs its `case:` (§4.5, §4.6). A clutch
+// has no case, so it may be on one line; read it with Lowerer_elementProperty.
 static uint32_t Lowerer_typedBlock( const Lowerer *l, const Symbol *s )
 {
     uint32_t key   = Lowerer_child( l, s->unit, s->node );
@@ -1324,7 +1371,7 @@ static uint32_t Lowerer_typedBlock( const Lowerer *l, const Symbol *s )
 
 static bool Lowerer_isComponent( const Symbol *s )
 {
-    return s->kind == SYM_INSTANCE && s->type != NULL && s->type->portCount > 0;
+    return s->kind == SYM_INSTANCE && s->type != NULL && s->type->portCount > 0 && s->type->endpointCount == 0;   // a brake has a port too
 }
 
 // The index of a component's rotational port in l->flanges.
@@ -1351,18 +1398,6 @@ static bool tryLowerSpinAxis( Lowerer *l, const Symbol *s, const PortInfo *port,
     return Lowerer_failAt( l, s->unit, Lowerer_at( l, s->unit, node ), "a component's axis must not be zero (§4.5, D223)" );
 }
 
-// The axis of the revolute that locates a body. The assembly stage has made
-// sure that a body on a <shaft> has exactly one (D65).
-static void Lowerer_bodyAxis( const Lowerer *l, uint32_t body, double axis[3] )
-{
-    for ( uint32_t j = 0 ; j < l->ir->jointCount ; j++ )
-    {
-        const IrJoint *joint = &l->ir->joints[j];
-        if ( joint->kind != IR_JOINT_REVOLUTE || ( joint->base != body && joint->follower != body ) ) continue;
-        memcpy( axis, joint->frame.axis[2], 3 * sizeof( double ) );
-    }
-}
-
 // The root of a node's group, as `<shaft>` joins them.
 static uint32_t Group_root( uint32_t *parent, uint32_t i )
 {
@@ -1378,6 +1413,7 @@ static uint32_t Group_root( uint32_t *parent, uint32_t i )
 struct ShaftEnd
 {
     bool   isBody;
+    bool   isClutch;             // a clutch's flange: it has no axis of its own (D229)
     double axis[3];
     char   name[128];
 };
@@ -1387,25 +1423,34 @@ static bool tryLowerShaftEnd( Lowerer *l, uint32_t symbol, const PortInfo *port,
     const Symbol *s = &l->model->symbols[ symbol ];
     end->isBody = port == NULL;
     snprintf( end->name, sizeof( end->name ), "%.*s%s%s", (int)s->length, s->name, port != NULL ? "." : "", port != NULL ? port->name : "" );
+    end->isClutch = port != NULL && port->axis == NULL;
+    if ( end->isClutch ) return true;
     if ( port != NULL ) return tryLowerSpinAxis( l, s, port, end->axis );
     Lowerer_bodyAxis( l, l->bodyOf[ symbol ], end->axis );
     return true;
 }
 
-// D223: a <shaft>'s two ends spin as one, so their axes agree. Two flanges
-// point the same way; a body's spin is measured about the other end's axis,
-// so for a body either sign does.
+// Do two sides that turn together agree? Two flanges point the same way; a
+// body's spin is measured about the other side's axis, so for a body either
+// sign does (D223). *parallel says whether only the sign is wrong.
+static bool ShaftEnd_agrees( const ShaftEnd *a, const ShaftEnd *b, bool *parallel )
+{
+    double cross[3];
+    Vector_cross( a->axis, b->axis, cross );
+    *parallel = sqrt( Vector_dot( cross, cross ) ) <= IR_AXIS_TOLERANCE;
+    return *parallel && ( Vector_dot( a->axis, b->axis ) > 0 || a->isBody || b->isBody );
+}
+
+// D223: a <shaft>'s two ends spin as one, so their axes agree. A clutch's
+// flange has no axis; tryLowerGroupAxes checks through it (D229).
 static bool tryCheckShaftAxes( Lowerer *l, const Link *link )
 {
     ShaftEnd from = {};
     ShaftEnd to   = {};
     if ( !tryLowerShaftEnd( l, link->from, link->fromPort, &from ) || !tryLowerShaftEnd( l, link->to, link->toPort, &to ) ) return false;
 
-    double cross[3];
-    Vector_cross( from.axis, to.axis, cross );
-    bool parallel = sqrt( Vector_dot( cross, cross ) ) <= IR_AXIS_TOLERANCE;
-    bool same     = Vector_dot( from.axis, to.axis ) > 0;
-    if ( parallel && ( same || from.isBody || to.isBody ) ) return true;
+    bool parallel = false;
+    if ( from.isClutch || to.isClutch || ShaftEnd_agrees( &from, &to, &parallel ) ) return true;
 
     uint32_t at = Lowerer_at( l, link->unit, link->node );
     if ( parallel )
@@ -1437,6 +1482,55 @@ static void Lowerer_listFlanges( Lowerer *l )
     }
 }
 
+// Give each group its axis, in *axis by the group's root: its first flange that
+// has one, or else its first body's. Here a group is what `<shaft>` and clutches
+// join, since a clutch passes the axis through (D229), so every member that has
+// an axis must agree with the group's.
+static bool tryLowerGroupAxes( Lowerer *l, uint32_t *across, const bool *joined, uint32_t nodes, ShaftEnd *axis )
+{
+    const Model *m = l->model;
+    for ( uint32_t i = 0 ; i < nodes ; i++ )
+    {
+        if ( !joined[i] || ( i < l->flangeCount && l->flanges[i].port->axis == NULL ) ) continue;
+
+        ShaftEnd end = {};
+        if ( i < l->flangeCount )
+        {
+            if ( !tryLowerShaftEnd( l, l->flanges[i].symbol, l->flanges[i].port, &end ) ) return false;
+        }
+        else
+        {
+            const IrBody *b = &l->ir->bodies[ i - l->flangeCount ];
+            end.isBody = true;
+            snprintf( end.name, sizeof( end.name ), "%.*s", (int)b->length, b->name );
+            Lowerer_bodyAxis( l, i - l->flangeCount, end.axis );
+        }
+        ShaftEnd *group = &axis[ Group_root( across, i ) ];
+        if ( group->name[0] == '\0' )
+        {
+            *group = end;
+            continue;
+        }
+        bool parallel = false;
+        if ( ShaftEnd_agrees( group, &end, &parallel ) ) continue;
+
+        // Every <shaft> has been checked, so a clutch comes between them.
+        const Symbol *clutch = NULL;
+        for ( uint32_t f = 0 ; f < l->flangeCount && clutch == NULL ; f++ )
+        {
+            bool isIn = l->flanges[f].port->axis == NULL && Group_root( across, f ) == Group_root( across, i );
+            if ( isIn ) clutch = &m->symbols[ l->flanges[f].symbol ];
+        }
+        if ( clutch == NULL ) continue;                          // small angles that add up along a run of shafts
+        return Lowerer_failAt( l, clutch->unit, clutch->token, parallel ?
+                               "the clutch '%.*s' joins '%s' and '%s', whose axes point opposite ways, so each would read the same spin with "
+                               "its own sign; turn one 'axis:' around (§4.5, D229)" :
+                               "the clutch '%.*s' joins '%s' and '%s', which spin about different axes; a clutch passes the axis through, so "
+                               "they must agree as if a <shaft> joined them (§4.5, D229)", (int)clutch->length, clutch->name, group->name, end.name );
+    }
+    return true;
+}
+
 // Join what `<shaft>` joins. A flange that nothing joins is a rotor too: an
 // engine runs on its own.
 static bool tryLowerRotors( Lowerer *l )
@@ -1450,10 +1544,13 @@ static bool tryLowerRotors( Lowerer *l )
     uint32_t *parent = (uint32_t *)Lowerer_allocate( nodes, sizeof( uint32_t ) );
     bool     *joined = (bool *)Lowerer_allocate( nodes, sizeof( bool ) );
     uint32_t *rotor  = (uint32_t *)Lowerer_allocate( nodes, sizeof( uint32_t ) );      // of a group's root: its rotor + 1
+    uint32_t *across = (uint32_t *)Lowerer_allocate( nodes, sizeof( uint32_t ) );      // parent again, with clutches joining too
+    ShaftEnd *axis   = (ShaftEnd *)Lowerer_allocate( nodes, sizeof( ShaftEnd ) );      // of one of those groups' root
     bool      ok     = true;
     for ( uint32_t i = 0 ; i < nodes ; i++ )
     {
         parent[i] = i;
+        across[i] = i;
         joined[i] = i < l->flangeCount;
     }
     for ( uint32_t i = 0 ; i < m->linkCount && ok ; i++ )
@@ -1467,9 +1564,16 @@ static bool tryLowerRotors( Lowerer *l )
         joined[a] = true;
         joined[b] = true;
         parent[ Group_root( parent, b ) ] = Group_root( parent, a );
+        across[ Group_root( across, b ) ] = Group_root( across, a );
     }
+    for ( uint32_t f = 0 ; f + 1 < l->flangeCount ; f++ )        // a clutch's a and b are listed together
+    {
+        bool isClutch = l->flanges[f].port->axis == NULL && l->flanges[f].symbol == l->flanges[ f + 1 ].symbol;
+        if ( isClutch ) across[ Group_root( across, f + 1 ) ] = Group_root( across, f );
+    }
+    ok = ok && tryLowerGroupAxes( l, across, joined, nodes, axis );
 
-    // A group's first node names its rotor and gives its axis.
+    // A group's first node names its rotor.
     ir->rotors = (IrRotor *)Lowerer_allocate( nodes, sizeof( IrRotor ) );
     ir->ties   = (IrTie *)Lowerer_allocate( ir->bodyCount, sizeof( IrTie ) );
     for ( uint32_t i = 0 ; i < nodes && ok ; i++ )
@@ -1480,21 +1584,26 @@ static bool tryLowerRotors( Lowerer *l )
         uint32_t group    = Group_root( parent, i );
         if ( rotor[ group ] == 0 )
         {
-            IrRotor *out = &ir->rotors[ ir->rotorCount++ ];
+            IrRotor        *out  = &ir->rotors[ ir->rotorCount++ ];
+            const ShaftEnd *spin = &axis[ Group_root( across, i ) ];
             rotor[ group ] = ir->rotorCount;
+            memcpy( out->axis, spin->axis, sizeof( out->axis ) );
             if ( isFlange )
             {
                 const Symbol *s = &m->symbols[ l->flanges[i].symbol ];
                 out->name   = s->name;
                 out->length = s->length;
                 out->port   = l->flanges[i].port;
-                ok = tryLowerSpinAxis( l, s, l->flanges[i].port, out->axis );
+                if ( spin->name[0] == '\0' )
+                {
+                    ok = Lowerer_failAt( l, s->unit, s->token, "nothing gives the clutch '%.*s' an axis: it takes the axis of what its flanges "
+                                         "join, and they join only clutches, or nothing (§4.5, D229)", (int)s->length, s->name );
+                }
             }
             else
             {
                 out->name   = ir->bodies[ body ].name;
                 out->length = ir->bodies[ body ].length;
-                Lowerer_bodyAxis( l, body, out->axis );
             }
         }
         if ( isFlange )
@@ -1511,6 +1620,8 @@ static bool tryLowerRotors( Lowerer *l )
     free( parent );
     free( joined );
     free( rotor );
+    free( across );
+    free( axis );
     return ok;
 }
 
@@ -1750,6 +1861,22 @@ static double IrMap_peakEfficiency( const IrMap *ratio, double *at )
     return peak;
 }
 
+// A clutch, or the one that a torque converter's `lockup:` block makes (D74).
+// Its command comes with its driver.
+static bool tryLowerClutch( Lowerer *l, uint32_t symbol, const char *a, const char *b, uint32_t capacity, bool isLockup )
+{
+    const Symbol *s = &l->model->symbols[ symbol ];
+    IrClutch     *c = &l->ir->clutches[ l->ir->clutchCount++ ];
+    c->name     = s->name;
+    c->length   = s->length;
+    c->isLockup = isLockup;
+    c->a        = Lowerer_portRotor( l, symbol, a );
+    c->b        = Lowerer_portRotor( l, symbol, b );
+    if ( !tryLowerCapacity( l, s->unit, capacity, &c->capacity ) ) return false;
+    if ( c->a != c->b ) return true;
+    return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: the clutch '%.*s', whose two flanges a <shaft> joins", (int)s->length, s->name );
+}
+
 static bool tryLowerConverter( Lowerer *l, uint32_t symbol )
 {
     const Symbol *s     = &l->model->symbols[ symbol ];
@@ -1775,9 +1902,15 @@ static bool tryLowerConverter( Lowerer *l, uint32_t symbol )
         return Lowerer_failAt( l, s->unit, Lowerer_at( l, s->unit, use ), "this 'torque_ratio' creates energy: at a speed ratio of %.3g its "
                                "efficiency, the torque ratio times the speed ratio, is %.3g, and it must not exceed 1 (§4.5, D227)", at, peak );
     }
-    if ( c->pump != c->turbine ) return true;
-    return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: the torque converter '%.*s', whose pump and turbine a <shaft> joins",
-                           (int)s->length, s->name );
+    if ( c->pump == c->turbine )
+    {
+        return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: the torque converter '%.*s', whose pump and turbine a <shaft> joins",
+                               (int)s->length, s->name );
+    }
+    uint32_t lockup = Lowerer_blockStatement( l, s->unit, block, "lockup" );
+    if ( lockup == 0 ) return true;
+    uint32_t inside = Lowerer_next( l, s->unit, Lowerer_child( l, s->unit, lockup ) );
+    return tryLowerClutch( l, symbol, "pump", "turbine", Lowerer_blockProperty( l, s->unit, inside, "capacity" ), true );
 }
 
 static bool tryLowerTransmission( Lowerer *l, uint32_t symbol )
@@ -1835,6 +1968,7 @@ static bool tryLowerDriveline( Lowerer *l )
     ir->differentials = (IrDifferential *)Lowerer_allocate( components, sizeof( IrDifferential ) );
     ir->engines = (IrEngine *)Lowerer_allocate( components, sizeof( IrEngine ) );
     ir->converters = (IrConverter *)Lowerer_allocate( components, sizeof( IrConverter ) );
+    ir->clutches   = (IrClutch *)Lowerer_allocate( components, sizeof( IrClutch ) );   // a component makes at most one
     ir->maps    = (IrMap *)Lowerer_allocate( 3 * components, sizeof( IrMap ) );   // a torque converter has up to three
     if ( !tryLowerRotors( l ) ) return false;
 
@@ -1847,6 +1981,7 @@ static bool tryLowerDriveline( Lowerer *l )
         else if ( strcmp( s->type->name, "torque_converter" ) == 0 ) ok = tryLowerConverter( l, i );
         else if ( strcmp( s->type->name, "transmission" ) == 0 ) ok = tryLowerTransmission( l, i );
         else if ( strcmp( s->type->name, "differential" ) == 0 ) ok = tryLowerDifferential( l, i );
+        else if ( s->type == &Catalog_clutch )                   ok = tryLowerClutch( l, i, "a", "b", Lowerer_elementProperty( l, s->unit, s->node, "capacity" ), false );
         else return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: a %s in the IR", s->type->name );
         if ( !ok ) return false;
     }
@@ -2246,8 +2381,32 @@ static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *
 // Drivers and the simulation
 //////////////////////////////////////////////////////////////////////////////
 
-// `component.port <- source;`: an engine's throttle, or the gear that a
-// transmission is held in (D59). The types stage has checked the gear's label.
+// `device.cmd <- source;` (D230): the label `true` or `false`, which is the
+// constant 1 or 0, or a dimensionless signal.
+static bool tryLowerCommand( Lowerer *l, uint32_t unit, const Symbol *s, const PortInfo *port, uint32_t source, uint32_t *signal )
+{
+    uint32_t at = Lowerer_at( l, unit, source );
+    if ( Lowerer_info( l, unit, source )->role == ROLE_LABEL )
+    {
+        *signal = Lowerer_addSignal( l, IR_SIGNAL_CONSTANT, TYPE_SCALAR, Dimension_none() );
+        l->ir->signals[ *signal ].value[0] = Lowerer_is( l, unit, source, "true" ) ? 1 : 0;
+        return true;
+    }
+    if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, at, "not implemented yet: a map as a driver's source in the IR" );
+    double value;
+    if ( Lowerer_scalar( l, unit, source, &value ) && !( value >= 0 && value <= 1 ) )
+    {
+        return Lowerer_failAt( l, unit, at, "'%.*s.%s' takes a command from 0 to 1, and this is always %.6g (§3.8, D230)", (int)s->length, s->name,
+                               port->name, value );
+    }
+    if ( !tryLowerSignal( l, unit, source, signal ) ) return false;
+    Lowerer_requireDefined( l, *signal );
+    return true;
+}
+
+// `component.port <- source;`: an engine's throttle, a friction device's
+// command, or the gear that a transmission is held in (D59). The types stage
+// has checked the gear's label.
 static bool tryLowerPortDriver( Lowerer *l, uint32_t unit, uint32_t component, const PortInfo *port, uint32_t source )
 {
     const Symbol *s  = &l->model->symbols[ component ];
@@ -2269,7 +2428,22 @@ static bool tryLowerPortDriver( Lowerer *l, uint32_t unit, uint32_t component, c
                                "disconnects input and output (§4.5, D59)" );
     }
 
-    IrEngine *engine = l->ir->engines;                           // the only signal input yet is an engine's throttle
+    if ( port->kind == PORT_COMMAND )
+    {
+        uint32_t signal;
+        if ( !tryLowerCommand( l, unit, s, port, source, &signal ) ) return false;
+        for ( uint32_t i = 0 ; i < l->ir->brakeCount ; i++ )     // names are views here too
+        {
+            if ( l->ir->brakes[i].name == s->name ) l->ir->brakes[i].cmd = signal;
+        }
+        for ( uint32_t i = 0 ; i < l->ir->clutchCount ; i++ )
+        {
+            if ( l->ir->clutches[i].name == s->name ) l->ir->clutches[i].cmd = signal;
+        }
+        return true;
+    }
+
+    IrEngine *engine = l->ir->engines;                           // the only other signal input yet is an engine's throttle
     while ( engine->name != s->name ) engine++;
     if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, at, "not implemented yet: a map as a driver's source in the IR" );
     uint32_t signal;
@@ -2463,6 +2637,8 @@ void IrModel_free( IrModel *ir )
     free( ir->bodies );
     free( ir->joints );
     free( ir->forces );
+    free( ir->brakes );
+    free( ir->clutches );
     for ( uint32_t i = 0 ; i < ir->mapCount ; i++ )
     {
         free( ir->maps[i].grids[0] );
@@ -2758,6 +2934,13 @@ static void Ir_appendDriveline( const IrModel *ir, char *buffer, uint32_t size, 
         Ir_append( buffer, size, used, "converter %.*s rotor %u -> %u case %.*s capacity map %u coast map %u torque ratio map %u\n", (int)c->length, c->name,
                    c->pump, c->turbine, (int)b->length, b->name, c->capacity, c->coast, c->torqueRatio );
     }
+    for ( uint32_t i = 0 ; i < ir->clutchCount ; i++ )
+    {
+        const IrClutch *c = &ir->clutches[i];
+        Ir_append( buffer, size, used, "clutch %.*s%s rotor %u -> %u capacity ", (int)c->length, c->name, c->isLockup ? ".lockup" : "", c->a, c->b );
+        Ir_appendNumber( buffer, size, used, c->capacity );
+        Ir_append( buffer, size, used, " cmd #%u\n", c->cmd );
+    }
     for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )
     {
         const IrInput *input = &ir->inputs[i];
@@ -2847,6 +3030,19 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
         Ir_append( buffer, size, &used, " free " );
         Ir_appendNumber( buffer, size, &used, f->free );
         Ir_append( buffer, size, &used, "\n" );
+    }
+
+    for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
+    {
+        const IrBrake *b       = &ir->brakes[i];
+        const IrBody  *wheel   = &ir->bodies[ b->wheel ];
+        const IrBody  *carrier = &ir->bodies[ b->carrier ];
+        Ir_append( buffer, size, &used, "brake %.*s %.*s -> %.*s axis ", (int)b->length, b->name, (int)wheel->length, wheel->name,
+                   (int)carrier->length, carrier->name );
+        Ir_appendTriple( buffer, size, &used, b->axis );
+        Ir_append( buffer, size, &used, " capacity " );
+        Ir_appendNumber( buffer, size, &used, b->capacity );
+        Ir_append( buffer, size, &used, " cmd #%u\n", b->cmd );
     }
 
     Ir_appendDriveline( ir, buffer, size, &used );

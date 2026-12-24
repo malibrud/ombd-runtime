@@ -650,7 +650,22 @@ static LoadErrorCase loadErrorCases[] =
     { "gravity: [0, 0, -1] m/s2;\nsystem s {\nd: differential { ratio: 1; axis: 1; case: { mass: 1; cg: 1; inertia: 1; } }\n}", NULL, 0, 3, 1,
       "'d' is missing the required property 'output_axis'" },
     { "system s {\nd: differential { bias: shut; }\n}", NULL, 0, 2, 25, "unknown name 'shut'" },       // `open` is the only label
-    { "system s {\nc: torque_converter { lockup: 1; }\n}", NULL, 0, 2, 23, "not implemented yet: a torque converter's lock-up clutch (§4.5, D74)" },
+    { "system s {\nc: torque_converter { lockup: 1; }\n}", NULL, 0, 2, 31, "'lockup' takes a block, as in 'lockup: { capacity: 400 N-m; }' (§4.5, D74)" },
+    // a lock-up is a clutch's own block (D74), and `true` and `false` are labels only of a friction device's command (D230)
+    { "system s {\nc: torque_converter { lockup: { } }\n}", NULL, 0, 2, 23, "'lockup' is missing the required property 'capacity' (§4.5, D74)" },
+    { "system s {\nc: torque_converter { lockup: { capacity: 1; axis: 2; } }\n}", NULL, 0, 2, 46, "'axis' is not a property of clutch (§4)" },
+    { "system s {\nc: torque_converter { lockup: { capacity: 1; capacity: 2; } }\n}", NULL, 0, 2, 46, "property 'capacity' is set twice" },
+    { "system s {\nc: torque_converter { lockup: { capacity: nosuch; } }\n}", NULL, 0, 2, 43, "unknown name 'nosuch'" },
+    { "system s {\nc: torque_converter, lockup: 1;\n}", NULL, 0, 2, 30, "'lockup' takes a block, so its element is written in block form (§4.5)" },
+    { "gravity: [0, 0, -1] m/s2;\nsystem s {\nc: clutch { }\n}", NULL, 0, 3, 1, "'c' is missing the required property 'capacity'" },
+    { "system s {\nc: clutch, capacity: 1, axis: 2;\n}", NULL, 0, 2, 25, "'axis' is not a property of clutch (§4)" },
+    { "system s {\nx = clutch, capacity: 1;\n}", NULL, 0, 2, 5, "'clutch' has no law to share" },
+    { "system s {\nbodies { a { b: brake, capacity: 1; } }\n}", NULL, 0, 2, 14, "'b' is a brake, a connector; a connector is declared in the system, not in a body (D183)" },
+    { "system s {\nb: brake, capacity: 1;\nx = 2 * true;\n}", NULL, 0, 3, 9, "unknown name 'true'" },
+    { "system s {\nb: brake, capacity: 1;\nb.cmd <- maybe;\n}", NULL, 0, 3, 10, "unknown name 'maybe'" },
+    { "system s {\nb: brake, capacity: 1;\nb.cmd <- 2 * true;\n}", NULL, 0, 3, 14, "unknown name 'true'" },
+    { "system s {\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- true;\n}", NULL, 0, 4, 15, "unknown name 'true'" },
+
     { "system s {\nassembly { world <axle> world; }\n}", NULL, 0, 2, 19, "'axle' is neither a declared connector nor a built-in connector type" },   // retired (D226)
     { "system s {\ng: transmission { case: { mass: 1; mass: 2; } }\n}", NULL, 0, 2, 36, "property 'mass' is set twice" },
     { "system s {\ng: transmission { case: { speed: 2; } }\n}", NULL, 0, 2, 27, "'speed' is not a property of a body" },
@@ -794,5 +809,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "EngineMount" );
     test_goldenNames( examplesDir, goldenDir, "OpenDiff" );
     test_goldenNames( examplesDir, goldenDir, "TorqueConverter" );
+    test_goldenNames( examplesDir, goldenDir, "ClutchBrake" );
     ut_endModule();
 }

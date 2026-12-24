@@ -1,0 +1,80 @@
+// m8_lockup.ombd -- a test of the torque converter's lock-up clutch (Unreal.md U27), not an example.
+//
+// Examples/TorqueConverter.ombd's engine, converter and flywheel, with a
+// `lockup:` (D74). The housings are held. Driven as m8.bat does, the clutch
+// engages while the converter slips, so both carry torque at once; it locks,
+// releases, locks again to brake with the engine, and at a light command breaks
+// away while coasting.
+//
+// m8_check.cpp integrates the same laws separately.
+
+gravity: [0, 0, 0] m/s2;
+
+system m8_lockup {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bWheel { mass: 60 kg;  cg: o;  inertia: diag(2.0, 1.2, 1.2) kg-m2; }
+  }
+
+  maps {
+    engineTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ 0, -60 ; 200, 0 ]] N-m;
+    }
+    tcCapacity    = map { in sr: [0, 0.5, 0.8, 0.9];  out k:  [12, 13, 16, 26] rad/s-N^0.5-m^0.5; }
+    tcTorqueRatio = map { in sr: [0, 0.5, 0.8, 0.9];  out tr: [2.0, 1.5, 1.05, 1.0]; }
+  }
+
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 0.2 kg-m2;
+      axis:    [1, 0, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(5, 5, 5) kg-m2; }
+    }
+    converter: torque_converter {
+      capacity:     tcCapacity;
+      torque_ratio: tcTorqueRatio;
+      lockup:       { capacity: 250 N-m; }
+      axis:         [1, 0, 0];
+      case:         { mass: 25 kg;  cg: o;  inertia: diag(0.6, 0.6, 0.6) kg-m2; }
+    }
+  }
+
+  joints {
+    jWheel: revolute, at: o, axis: [1, 0, 0];
+  }
+
+  assembly {
+    world <lock> engine.case <fixed> converter.case;
+    converter.case <jWheel> bWheel;
+
+    engine.crank      <shaft> converter.pump;
+    converter.turbine <shaft> bWheel;
+  }
+
+  signals {
+    throttle: open;
+    engage:   open;                       // the lock-up's command, 0 to 1
+    pump_speed    = converter.pump.speed;
+    turbine_speed = converter.turbine.speed;
+  }
+
+  drivers {
+    engine.throttle  <- throttle;
+    converter.lockup <- engage;
+  }
+}
+
+simulation {
+  horizon: 8 s;
+  outputs { update: 10 ms; pump_speed; turbine_speed; }
+}

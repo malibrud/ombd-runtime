@@ -1,0 +1,32 @@
+system 0 clutchBrake axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bDrive system 0 mass 30 cg (0.5 0 0) inertia (1 0 0) (0 0.6 0) (0 0 0.6)
+body 2 bDriven system 0 mass 60 cg (0 0 0) inertia (2 0 0) (0 1.2 0) (0 0 1.2)
+joint 0 jDrive revolute world -> bDrive origin (0.5 0 0) x (0 1 0) y (0 0 1) z (1 0 0)
+joint 1 jDriven revolute world -> bDriven origin (0 0 0) x (0 1 0) y (0 0 1) z (1 0 0)
+brake disc bDriven -> world axis (1 0 0) capacity 80 cmd #3
+rotor 0 plate.a axis (1 0 0) inertia 0
+rotor 1 plate.b axis (1 0 0) inertia 0
+tie rotor 0 to bDrive
+tie rotor 1 to bDriven
+clutch plate rotor 0 -> 1 capacity 100 cmd #2
+input pull #1
+input grip #2
+input pedal #3
+signal 1 pull = input : scalar 1
+signal 2 grip = input : scalar 1
+signal 3 pedal = input : scalar 1
+signal 4 = 50 : scalar L2 M T-2
+signal 5 = #4 * #1 : scalar L2 M T-2
+signal 6 drive_speed = jDrive.angle.vel : scalar T-1 A
+signal 7 driven_speed = jDriven.angle.vel : scalar T-1 A
+signal 8 drive_angle = jDrive.angle.pos : scalar A
+signal 9 driven_angle = jDriven.angle.pos : scalar A
+driver jDrive.angle.torque <- #5
+output drive_speed <- #6
+output driven_speed <- #7
+output drive_angle <- #8
+output driven_angle <- #9
+horizon 5
+output period 0.01

@@ -1,0 +1,95 @@
+// m8_free.ombd -- a test of the friction devices' reactions (Unreal.md U27), not an example.
+//
+// An engine drives a wheel through a clutch, and a brake acts between the wheel
+// and a floating caliper bracket, which a second brake straps to the housing.
+// It has what Examples/ClutchBrake.ombd's fixed bearings would hide:
+//   - the housing turns freely on a hinge oblique to the spin axis, so nothing
+//     outside turns the model about it: the total angular momentum about the
+//     hinge stays zero, and a reaction that is missing, reversed or on the wrong
+//     axis shows;
+//   - neither brake joins its wheel to the body that the wheel's bearing does, or
+//     to the world (D228);
+//   - the engine spins about -x and the wheel's bearing is along +x, so the axis
+//     that the clutch passes through has a sign to get right (D229);
+//   - three devices act at once, each slipping or holding by what the others do;
+//   - the strap's command is a `bool` (D230).
+//
+// Every cg is on the hinge, and every part is round about the spin axis, so the
+// spins alone move the housing. m8_check.cpp integrates the same laws separately.
+
+gravity: [0, 0, 0] m/s2;
+
+system m8_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bWheel   { mass: 20 kg;  cg: o;  inertia: diag(1.0, 0.6, 0.6) kg-m2; }
+    bBracket { mass:  8 kg;  cg: o;  inertia: diag(0.5, 0.4, 0.4) kg-m2; }
+  }
+
+  maps {
+    engineTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ 0, 0 ; 60, 60 ]] N-m;
+    }
+  }
+
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 1.0 kg-m2;
+      axis:    [-1, 0, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(4, 5, 4.5) kg-m2; }
+    }
+    plate: clutch { capacity: 50 N-m; }
+  }
+
+  joints {
+    jCase:    revolute, at: o, axis: [3, 4, 0];
+    jWheel:   revolute, at: o, axis: [1, 0, 0];
+    jBracket: revolute, at: o, axis: [1, 0, 0];
+    disc:     brake, capacity: 100 N-m;
+    strap:    brake, capacity: 30 N-m;
+  }
+
+  assembly {
+    world       <jCase>    engine.case;
+    engine.case <jWheel>   bWheel;
+    engine.case <jBracket> bBracket;
+
+    engine.crank <shaft> plate.a;
+    plate.b      <shaft> bWheel;
+
+    bWheel   <disc>  bBracket;             // the wheel, then its carrier
+    bBracket <strap> engine.case;
+  }
+
+  signals {
+    throttle: open;
+    grip:     open;                        // the clutch, 0 to 1
+    pedal:    open;                        // the disc, 0 to 1
+    crank_speed   = engine.crank.speed;    // about -x, relative to the housing
+    wheel_speed   = jWheel.angle.vel;      // about +x, likewise
+    bracket_speed = jBracket.angle.vel;
+    case_speed    = jCase.angle.vel;       // about the hinge
+  }
+
+  drivers {
+    engine.throttle <- throttle;
+    plate.cmd       <- grip;
+    disc.cmd        <- pedal;
+    strap.cmd       <- true;
+  }
+}
+
+simulation {
+  horizon: 6 s;
+  outputs { update: 10 ms; crank_speed; wheel_speed; bracket_speed; case_speed; }
+}

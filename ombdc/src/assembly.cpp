@@ -436,7 +436,8 @@ static bool tryCheckAllBound( Assembler *a )
         for ( uint32_t p = 0 ; p < symbol->type->portCount ; p++ )
         {
             const PortInfo *port = &symbol->type->ports[p];
-            if ( port->kind != PORT_SIGNAL && port->kind != PORT_GEAR ) continue;
+            if ( port->kind != PORT_SIGNAL && port->kind != PORT_GEAR && port->kind != PORT_COMMAND ) continue;
+            if ( !Model_hasPort( m, s, port ) ) continue;
             bool bound = false;
             for ( uint32_t i = 0 ; i < a->driveCount && !bound ; i++ ) bound = a->drives[i].joint == s && a->drives[i].port == port;
             if ( bound ) continue;
@@ -445,6 +446,45 @@ static bool tryCheckAllBound( Assembler *a )
                                     "'%.*s.%s <- s;' (§3.7, D80)", (int)symbol->length, symbol->name, port->name,
                                     (int)symbol->length, symbol->name, port->name );
         }
+    }
+    return true;
+}
+
+// How many revolutes join `body` to another. What spins has one, its bearing.
+static uint32_t Assembly_revolutes( const Model *m, uint32_t body )
+{
+    uint32_t count = 0;
+    for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
+    {
+        const Link *link = &m->links[i];
+        if ( strcmp( m->symbols[ link->connector ].type->name, "revolute" ) != 0 ) continue;
+        if ( link->from == body || link->to == body ) count++;
+    }
+    return count;
+}
+
+// A brake acts about the axis of its wheel's one revolute, whichever body
+// that joins the wheel to (§4.4, D228). The wheel is its first endpoint.
+static bool tryCheckBrakeWheels( Assembler *a )
+{
+    const Model *m = a->model;
+    for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
+    {
+        const Link   *link  = &m->links[i];
+        const Symbol *brake = &m->symbols[ link->connector ];
+        if ( strcmp( brake->type->name, "brake" ) != 0 ) continue;
+
+        const Symbol *wheel = &m->symbols[ link->from ];
+        uint32_t      at    = Assembly_node( a, link->unit, link->node )->firstToken;
+        if ( Assembly_isWorld( wheel ) )
+        {
+            return Assembly_failAt( a, link->unit, at, "the brake '%.*s' has 'world' as its wheel; the wheel is the first endpoint, and the "
+                                    "body it's braked against the second (§4.4, D228)", (int)brake->length, brake->name );
+        }
+        uint32_t revolutes = Assembly_revolutes( m, link->from );
+        if ( revolutes == 1 ) continue;
+        return Assembly_failAt( a, link->unit, at, "the brake '%.*s' acts about the axis of its wheel's one revolute, and '%.*s' has %u; "
+                                "the wheel is the first endpoint (§4.4, D228)", (int)brake->length, brake->name, (int)wheel->length, wheel->name, revolutes );
     }
     return true;
 }
@@ -463,13 +503,7 @@ static bool tryCheckShaftBodies( Assembler *a )
             uint32_t body = e == 0 ? link->from : link->to;
             if ( ( e == 0 ? link->fromPort : link->toPort ) != NULL ) continue;
 
-            uint32_t revolutes = 0;
-            for ( uint32_t j = 0 ; j < m->linkCount ; j++ )
-            {
-                const Link *other = &m->links[j];
-                if ( strcmp( m->symbols[ other->connector ].type->name, "revolute" ) != 0 ) continue;
-                if ( other->from == body || other->to == body ) revolutes++;
-            }
+            uint32_t revolutes = Assembly_revolutes( m, body );
             if ( revolutes == 1 ) continue;
 
             const Symbol *s  = &m->symbols[ body ];
@@ -558,6 +592,7 @@ bool tryCheckAssembly( Model *model, LoadError *error )
     for ( uint32_t u = 0 ; ok && u < model->unitCount ; u++ ) ok = tryCheckNode( &assembler, u, 0 );
     if ( ok ) ok = tryCheckAllWired( &assembler );
     if ( ok ) ok = tryCheckShaftBodies( &assembler );
+    if ( ok ) ok = tryCheckBrakeWheels( &assembler );
     if ( ok ) ok = tryCheckAllBound( &assembler );
     if ( ok ) ok = tryRequireAxes( &assembler );
 

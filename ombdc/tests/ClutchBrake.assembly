@@ -1,0 +1,6 @@
+unit 1
+61:5 jDrive revolute world -> bDrive
+62:5 jDriven revolute world -> bDriven
+64:5 shaft shaft bDrive -> plate.a
+65:5 shaft shaft plate.b -> bDriven
+66:5 disc brake bDriven -> world

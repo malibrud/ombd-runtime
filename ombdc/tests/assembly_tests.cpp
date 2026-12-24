@@ -73,6 +73,10 @@ static AssemblyCase assemblyCases[] =
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nm: bushing, frame: <[ (0, 0, 0) m, <1> ]>, stiffness: [| 1 1 1 N/m ; 1 1 1 N-m/rad |];\n"
       "assembly { a <m> b; }\n}", "m a->b" },
 
+    // so does a brake, whose wheel's bearing may join it to another body than the carrier (D228)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nd: brake, capacity: 1 N-m;\n"
+      "assembly { a <d> b; b <lock> world <j> a; }\nd.cmd <- true;\n}", "d a->b ; lock b->world ; j world->a" },
+
     // an instance of a shared definition is a connector too (D152)
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\ncoil = TSDA, rate: 1 N/m, free: 1 m;\n"
       "c: coil, p1: (0, 0, 0) m, p2: (0, 0, 0) m;\nassembly { world <c> a; }\n}", "c world->a" },
@@ -229,6 +233,17 @@ static AssemblyErrorCase assemblyErrorCases[] =
       "j.angle.pos <- 1 rad;\n}\nsimulation {\nj.angle.torque <- 1 N-m;\n}", 9, 1, "'j.angle' has a motion driver at 6:1" },
 
     // the driveline (§4.5): signatures, a body in the power path, and signal inputs
+    // a brake's wheel has one revolute of its own (D228), and a command is bound once, as any signal input is
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\nd: brake, capacity: 1 N-m;\nd.cmd <- 1;\nassembly { world <j> b; world <lock> a; a <d> b; b <k> world; }\n}", 7, 41, "the brake 'd' acts about the axis of its wheel's one revolute, and 'a' has 0; the wheel is the first endpoint (§4.4, D228)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\nd: brake, capacity: 1 N-m;\nd.cmd <- 1;\nassembly { world <j> a <k> b; a <d> world; }\n}", 7, 31, "the brake 'd' acts about the axis of its wheel's one revolute, and 'a' has 2" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\nd: brake, capacity: 1 N-m;\nd.cmd <- 1;\nassembly { world <j> a; world <k> b; world <d> a; }\n}", 7, 38, "the brake 'd' has 'world' as its wheel; the wheel is the first endpoint, and the body it's braked against the second (§4.4, D228)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\nd: brake, capacity: 1 N-m;\nassembly { world <j> a; world <k> b; a <d> b; }\n}", 5, 1, "'d.cmd' is never bound; a signal input is bound exactly once, as in 'd.cmd <- s;' (§3.7, D80)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " b " TEST_BODY " }\nj: " TEST_JOINT ";\nk: " TEST_JOINT ";\nd: brake, capacity: 1 N-m;\nd.cmd <- 1;\nd.cmd <- true;\nassembly { world <j> a; world <k> b; a <d> b; }\n}", 7, 1, "'d.cmd' is already bound at 6:1" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\nassembly { world <brake> a; }\n}", 3, 19, "a 'brake' written in a slot is a fresh instance with no properties, and it requires 'capacity'" },
+    { "system s { units: m; axes: FLU;\nc: clutch, capacity: 1 N-m;\n}", 2, 1, "'c.cmd' is never bound" },
+    { "system s { units: m; axes: FLU;\nc: clutch, capacity: 1 N-m;\nassembly { c.cmd <shaft> c.a; }\n}", 3, 12, "'c.cmd' is a signal input, but" },
+    { "system s { units: m, s, kg; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: 1 N-m; } " ) "\n}", 3, 1, "'c.lockup' is never bound" },
+
     { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { g.foo <shaft> g.input; }\n}", 3, 12, "the transmission 'g' has no port 'foo' (§4.5)" },
     { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { g.case <shaft> world; }\n}", 3, 27, "'world' is the ground, but the second endpoint of the shaft 'shaft' must be a rotational port or a body" },
     { "system s { units: m; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { world <fixed> g.input; }\n}", 3, 26, "'g.input' is a rotational port, but the second endpoint of the fixed 'fixed' must be a body or 'world'" },
@@ -355,5 +370,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "EngineMount" );
     test_goldenAssembly( examplesDir, goldenDir, "OpenDiff" );
     test_goldenAssembly( examplesDir, goldenDir, "TorqueConverter" );
+    test_goldenAssembly( examplesDir, goldenDir, "ClutchBrake" );
     ut_endModule();
 }

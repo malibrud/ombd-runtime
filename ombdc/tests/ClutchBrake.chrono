@@ -1,0 +1,853 @@
+//// clutchBrake_chrono.h
+// clutchBrake_chrono.h -- ClutchBrake.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone. Every number is SI, in the root system's frame
+// (U19), which is Chrono's absolute frame here: each body starts with its
+// reference frame at its cg and its axes along the root's.
+//
+//     clutchBrake::Model model;                 // must outlive the system's use of it
+//     clutchBrake::build( system, &model );     // adds the model to a ChSystem you own
+//     clutchBrake::configureSolver( system );   // optional: the reference settings (U14)
+//     clutchBrake::start( system );             // the starting state, before the first step
+//     system.DoStepDynamics( h );
+//     clutchBrake::outputs( &model, system.GetChTime(), values );
+
+#pragma once
+#include <memory>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkMotorRotationTorque.h"
+#include "chrono/physics/ChLoad.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/physics/ChShaft.h"
+#include "chrono/physics/ChShaftBodyConstraint.h"
+#include "chrono/physics/ChSystem.h"
+
+namespace clutchBrake {
+
+// The model's parts, by their names in ClutchBrake.ombd. build() fills it.
+struct Model
+{
+    // Bodies. world is fixed.
+    std::shared_ptr<chrono::ChBody> world;
+    std::shared_ptr<chrono::ChBody> bDrive;
+    std::shared_ptr<chrono::ChBody> bDriven;
+
+    // Joints: kind, base -> follower.
+    std::shared_ptr<chrono::ChLinkMotorRotationTorque> jDrive;  // revolute, world -> bDrive; driven at .torque
+    std::shared_ptr<chrono::ChLinkMateGeneric> jDriven;  // revolute, world -> bDriven
+
+    // Brakes: wheel -> carrier.
+    std::shared_ptr<chrono::ChLoadCustomMultiple> disc;  // bDriven -> world
+
+    // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
+    std::shared_ptr<chrono::ChShaft> plate_a;
+    std::shared_ptr<chrono::ChShaft> plate_b;
+    std::shared_ptr<chrono::ChShaftBodyRotation> plate_a_bDrive;  // plate_a turns with bDrive
+    std::shared_ptr<chrono::ChShaftBodyRotation> plate_b_bDriven;  // plate_b turns with bDriven
+    std::shared_ptr<chrono::ChLoadCustomMultiple> plate;  // the clutch between plate_a and plate_b
+
+    // What holds the generated loads.
+    std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    // Inputs, which the host writes before start() and before each step (D80, U22):
+    // the model's open signals, dimensionless, held through the step.
+    double pull = 0;
+    double grip = 0;
+    double pedal = 0;
+};
+
+// The `outputs` dataset (D82), as columns: a point or vector is three.
+const int outputCount = 4;
+extern const char *const outputNames[outputCount];
+
+// Add the model to `system`, as authored and at rest (D32): gravity, then the
+// bodies, joints, force elements, driveline and brakes. Its drivers read `model` as the system runs.
+void build( chrono::ChSystem &system, Model *model );
+
+// The reference solver settings (U14, U23): HHT with light numerical damping,
+// and a direct sparse solver. Optional, and numerics only (D35, D102).
+// Settings of your own must refresh the Jacobian at every iteration, as these do,
+// or a brake or clutch may fail to converge as it starts to slip (U27).
+void configureSolver( chrono::ChSystem &system );
+
+// The starting state's accelerations. Call it once, after build() and any
+// change to the starting position, before the first step: HHT reads them,
+// and left at zero the whole run lags by half a step (U21).
+void start( chrono::ChSystem &system );
+
+// The outputs at time t, for the system's current state: outputCount values.
+void outputs( const Model *model, double t, double values[] );
+
+}  // namespace clutchBrake
+
+//// clutchBrake_chrono.cpp
+// clutchBrake_chrono.cpp -- ClutchBrake.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone; clutchBrake_chrono.h says how to use it.
+
+#include "clutchBrake_chrono.h"
+
+#include <math.h>
+
+#include "chrono/functions/ChFunctionLambda.h"
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+
+using namespace chrono;
+
+namespace clutchBrake {
+
+namespace {
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+// The signal graph (U17): one member per node, evaluated in index order.
+struct Signals
+{
+    double     s0;  // no signal
+    double     s1;  // pull
+    double     s2;  // grip
+    double     s3;  // pedal
+    double     s4;
+    double     s5;
+    double     s6;  // drive_speed
+    double     s7;  // driven_speed
+    double     s8;  // drive_angle
+    double     s9;  // driven_angle
+};
+
+void Signals_evaluate( const Model *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = model->pull;
+    s->s2 = model->grip;
+    s->s3 = model->pedal;
+    s->s4 = 50;
+    s->s5 = s->s4 * s->s1;
+    s->s6 = dof( *model->jDrive, *model->world, *model->bDrive, true, LEVEL_VEL );
+    s->s7 = dof( *model->jDriven, *model->world, *model->bDriven, true, LEVEL_VEL );
+    s->s8 = dof( *model->jDrive, *model->world, *model->bDrive, true, LEVEL_POS );
+    s->s9 = dof( *model->jDriven, *model->world, *model->bDriven, true, LEVEL_POS );
+}
+
+// jDrive.angle.torque <- #5
+double Driver_0( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s5;
+}
+
+// Dry friction, sticking or slipping (D75, D76). While it sticks, a stiff spring
+// and damper hold the two sides together; while it slips, it pulls with its whole
+// limit. It twists 1e-4 rad at full capacity, and doesn't creep. Chrono's own
+// ChShaftsClutch needs an iterative solver: under a direct one it never slips.
+struct StickSlip
+{
+    double capacity;                         // N m
+    double stiffness, damping;               // N m/rad, N m s/rad
+    int    mode   = 0;                       // 0 sticks; +1 and -1 slip, by the slip speed's sign
+    int    flips  = 0;                       // the mode's changes in this step
+    double limit  = 0;                       // N m: the capacity times the command
+    double anchor = 0;                       // where the spring is at rest, rad
+    double angle  = 0;                       // the relative angle last seen
+    double time   = 0;
+
+    explicit StickSlip( double c ) : capacity( c ), stiffness( c / 1e-4 ), damping( 0.01 * stiffness ) {}
+
+    double spring( double x, double v ) const { return stiffness * remainder( x - anchor, 2 * CH_PI ) + damping * v; }
+
+    // The torque that the first side puts on the second.
+    double torque( double x, double v ) const { return limit == 0 ? 0 : mode != 0 ? mode * limit : spring( x, v ); }
+
+    // Each of HHT's iterations gives a new relative angle and speed. Choose the
+    // mode there, once, so that its Jacobian and its forces agree on it.
+    void choose( double t, double x, double v, double command )
+    {
+        double newLimit = capacity * fmin( fmax( command, 0 ), 1 );    // held to 0 to 1 (D230)
+        if ( t < time )                      // back to the start, from finding its accelerations
+        {
+            mode   = 0;
+            flips  = 0;
+            anchor = x;
+            time   = t;
+        }
+        else if ( t > time + 1e-9 )          // a new step: the last one is done
+        {
+            if ( mode != 0 ) anchor = angle - mode * limit / stiffness;
+            flips = 0;
+            time  = t;
+        }
+        else if ( flips < 8 )                // enough to settle, and it can't cycle for ever
+        {
+            if ( t == 0 || limit == 0 ) anchor = x;    // nothing is wound up at the start, nor while it's open
+            int    was  = mode;
+            double hold = spring( x, v );
+            if ( mode != 0 )                                 mode = mode * v < 0 ? 0 : mode;
+            else if ( fabs( hold ) > newLimit * ( 1 + 1e-9 ) ) mode = hold > 0 ? 1 : -1;
+            if ( mode != was ) flips++;
+        }
+        angle = x;
+        limit = newLimit;
+    }
+};
+
+// A brake (D76, D228): friction between a wheel and its carrier, about an axis
+// fixed in the wheel. The torques on the two bodies are equal and opposite.
+struct BrakeLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *command )( const Model *model, double t );
+    ChVector3d axis;                         // in the wheel's frame
+    StickSlip  friction;
+
+    BrakeLoad( const Model *m, std::shared_ptr<ChBody> wheel, std::shared_ptr<ChBody> carrier, const ChVector3d &a, double capacity,
+               double ( *cmd )( const Model *, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( wheel ), std::static_pointer_cast<ChLoadable>( carrier ) ),
+          model( m ), command( cmd ), axis( a ), friction( capacity )
+    {
+    }
+    BrakeLoad *Clone() const override { return new BrakeLoad( *this ); }
+    bool IsStiff() override { return true; }     // the spring and damper reach HHT's Newton steps
+
+    // How far the wheel has turned about the axis, as the carrier sees it, and how
+    // fast. The angular velocities are each in its own body's frame.
+    void slip( const ChQuaterniond rotation[2], const ChVector3d spin[2], double *angle, double *speed ) const
+    {
+        ChQuaterniond turn = rotation[1].GetConjugate() * rotation[0];
+        *angle = 2 * atan2( turn.GetVector().Dot( axis ), turn.e0() );
+        *speed = spin[0].Dot( axis ) - rotation[1].Rotate( spin[1] ).Dot( rotation[0].Rotate( axis ) );
+    }
+
+    void Update( double t, UpdateFlags flags ) override
+    {
+        auto          wheel       = std::dynamic_pointer_cast<ChBody>( loadables[0] );
+        auto          carrier     = std::dynamic_pointer_cast<ChBody>( loadables[1] );
+        ChQuaterniond rotation[2] = { wheel->GetRot(), carrier->GetRot() };
+        ChVector3d    spin[2]     = { wheel->GetAngVelLocal(), carrier->GetAngVelLocal() };
+        double        angle, speed;
+        slip( rotation, spin, &angle, &speed );
+        friction.choose( t, angle, speed, command( model, t ) );
+        ChLoadCustomMultiple::Update( t, flags );
+    }
+
+    // A body's state is its position and rotation, then its linear velocity and
+    // its angular one, which is in its own frame. Q is laid out as the velocities.
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        ChQuaterniond rotation[2];
+        ChVector3d    spin[2];
+        for ( int i = 0 ; i < 2 ; i++ )
+        {
+            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );
+            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();
+            spin[i]     = w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal();
+        }
+        double angle, speed;
+        slip( rotation, spin, &angle, &speed );
+        ChVector3d torque = axis * friction.torque( angle, speed );    // on the carrier, in the wheel's frame
+        load_Q.setZero();
+        load_Q.segment( 3, 3 ) = ( -torque ).eigen();
+        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( rotation[0].Rotate( torque ) ).eigen();
+    }
+};
+
+// A clutch (D74): friction between two shafts, whose axes point the same way.
+struct ClutchLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *command )( const Model *model, double t );
+    StickSlip friction;
+
+    ClutchLoad( const Model *m, std::shared_ptr<ChShaft> a, std::shared_ptr<ChShaft> b, double capacity, double ( *cmd )( const Model *, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( a ), std::static_pointer_cast<ChLoadable>( b ) ),
+          model( m ), command( cmd ), friction( capacity )
+    {
+    }
+    ClutchLoad *Clone() const override { return new ClutchLoad( *this ); }
+    bool IsStiff() override { return true; }     // the spring and damper reach HHT's Newton steps
+
+    void Update( double t, UpdateFlags flags ) override
+    {
+        auto a = std::dynamic_pointer_cast<ChShaft>( loadables[0] );
+        auto b = std::dynamic_pointer_cast<ChShaft>( loadables[1] );
+        friction.choose( t, a->GetPos() - b->GetPos(), a->GetPosDt() - b->GetPosDt(), command( model, t ) );
+        ChLoadCustomMultiple::Update( t, flags );
+    }
+
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        auto   a     = std::dynamic_pointer_cast<ChShaft>( loadables[0] );
+        auto   b     = std::dynamic_pointer_cast<ChShaft>( loadables[1] );
+        double angle = x != nullptr ? ( *x )( 0 ) - ( *x )( 1 ) : a->GetPos() - b->GetPos();
+        double speed = w != nullptr ? ( *w )( 0 ) - ( *w )( 1 ) : a->GetPosDt() - b->GetPosDt();
+        load_Q( 1 ) = friction.torque( angle, speed );
+        load_Q( 0 ) = -load_Q( 1 );
+    }
+};
+
+// disc.cmd <- #3
+double Brake_0( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s3;
+}
+
+// plate.cmd <- #2
+double Clutch_0( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s2;
+}
+
+}  // namespace
+
+const char *const outputNames[outputCount] = { "drive_speed", "driven_speed", "drive_angle", "driven_angle" };
+
+void outputs( const Model *model, double t, double values[] )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    values[0] = s.s6;
+    values[1] = s.s7;
+    values[2] = s.s8;
+    values[3] = s.s9;
+}
+
+void build( ChSystem &system, Model *model )
+{
+    system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    // Bodies: mass, the inertia about the cg in root axes (diagonal, then
+    // xy xz yz), and the cg.
+    model->world = chrono_types::make_shared<ChBody>();
+    model->world->SetName( "world" );
+    model->world->SetFixed( true );
+    system.AddBody( model->world );
+
+    // bDrive
+    model->bDrive = chrono_types::make_shared<ChBody>();
+    model->bDrive->SetName( "bDrive" );
+    model->bDrive->SetMass( 30 );
+    model->bDrive->SetInertia( ChMatrix33d( ChVector3d( 1, 0.6, 0.6 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bDrive->SetPos( ChVector3d( 0.5, 0, 0 ) );
+    system.AddBody( model->bDrive );
+
+    // bDriven
+    model->bDriven = chrono_types::make_shared<ChBody>();
+    model->bDriven->SetName( "bDriven" );
+    model->bDriven->SetMass( 60 );
+    model->bDriven->SetInertia( ChMatrix33d( ChVector3d( 2, 1.2, 1.2 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bDriven->SetPos( ChVector3d( 0, 0, 0 ) );
+    system.AddBody( model->bDriven );
+
+    // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
+
+    // jDrive: revolute, world -> bDrive; jDrive.angle.torque <- #5
+    model->jDrive = chrono_types::make_shared<ChLinkMotorRotationTorque>();
+    auto driver0 = chrono_types::make_shared<ChFunctionLambda>();
+    driver0->SetFunction( [model]( double t ) { return Driver_0( model, t ); } );
+    model->jDrive->SetMotorFunction( driver0 );
+    model->jDrive->Initialize( model->bDrive, model->world, ChFramed( ChVector3d( 0.5, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
+    model->jDrive->SetName( "jDrive" );
+    system.AddLink( model->jDrive );
+
+    // jDriven: revolute, world -> bDriven
+    model->jDriven = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->jDriven->Initialize( model->bDriven, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
+    model->jDriven->SetName( "jDriven" );
+    system.AddLink( model->jDriven );
+
+    // The driveline: shafts, the bodies that turn with them, gears and engines.
+
+    // plate.a
+    model->plate_a = chrono_types::make_shared<ChShaft>();
+    model->plate_a->SetName( "plate_a" );
+    model->plate_a->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->plate_a );
+
+    // plate.b
+    model->plate_b = chrono_types::make_shared<ChShaft>();
+    model->plate_b->SetName( "plate_b" );
+    model->plate_b->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->plate_b );
+
+    // plate_a turns with bDrive, about this axis of the body
+    model->plate_a_bDrive = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->plate_a_bDrive->Initialize( model->plate_a, model->bDrive, ChVector3d( 1, 0, 0 ) );
+    system.Add( model->plate_a_bDrive );
+
+    // plate_b turns with bDriven, about this axis of the body
+    model->plate_b_bDriven = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->plate_b_bDriven->Initialize( model->plate_b, model->bDriven, ChVector3d( 1, 0, 0 ) );
+    system.Add( model->plate_b_bDriven );
+
+    model->loads = chrono_types::make_shared<ChLoadContainer>();
+    system.Add( model->loads );
+
+    // plate: plate_a to plate_b, up to its capacity
+    model->plate = chrono_types::make_shared<ClutchLoad>( model, model->plate_a, model->plate_b, 100 /* N m */, Clutch_0 );
+    model->loads->Add( model->plate );
+
+    // disc: brake, bDriven -> world, about this axis of the wheel, up to its capacity
+    model->disc = chrono_types::make_shared<BrakeLoad>( model, model->bDriven, model->world, ChVector3d( 1, 0, 0 ), 80 /* N m */, Brake_0 );
+    model->loads->Add( model->disc );
+}
+
+void configureSolver( ChSystem &system )
+{
+    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
+    system.SetTimestepperType( ChTimestepper::Type::HHT );
+    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
+    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
+    hht->SetMaxIters( 20 );
+    hht->SetAbsTolerances( 1e-10 );
+    hht->SetStepControl( false );
+
+    // A brake or clutch may turn from sticking to slipping between two iterations,
+    // and its slope with it, so each iteration needs a fresh Jacobian (U27).
+    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
+}
+
+void start( ChSystem &system )
+{
+    // Chrono's acceleration-level assembly finds them by finite differences,
+    // which moves the state a little: keep the accelerations, and put the
+    // positions and velocities back exactly.
+    system.Setup();
+    system.Update();
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );
+    double       t = 0;
+    system.StateGather( x, v, t );
+    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );
+    system.StateGatherAcceleration( a );
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    system.StateScatterAcceleration( a );
+}
+
+}  // namespace clutchBrake
+
+//// clutchBrake_ombd.cpp
+// clutchBrake_ombd.cpp -- the OMBD adapter over clutchBrake_chrono.h, written by
+// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.
+//
+// It implements ombd_adapter.h, the C interface every engine's adapter
+// shares, so a driver runs ClutchBrake.ombd without knowing it's Chrono underneath.
+// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it
+// statically with an OMBD_FUNCTION_PREFIX.
+
+#include "ombd_adapter.h"
+#include "clutchBrake_chrono.h"
+
+#include <exception>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "chrono/physics/ChSystemNSC.h"
+
+using namespace chrono;
+
+// One run of the model: the system it owns, and the model's parts.
+struct OmbdInstance
+{
+    ChSystemNSC system;
+    clutchBrake::Model model;
+};
+
+namespace {
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+enum Kind
+{
+    JOINT_LOCK,
+    JOINT_REVOLUTE,
+    JOINT_PRISMATIC,
+    JOINT_SPHERICAL,
+    JOINT_UNIVERSAL,
+    JOINT_DISTANCE,
+};
+
+// The angle between two directions, rad; robust near 0 and pi.
+double angleBetween( const ChVector3d &a, const ChVector3d &b )
+{
+    return atan2( a.Cross( b ).Length(), a.Dot( b ) );
+}
+
+// The angle of the rotation that takes frame 2's axes to frame 1's, rad.
+double rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )
+{
+    ChMatrix33d r   = r2.transpose() * r1;
+    double      sx  = r( 2, 1 ) - r( 1, 2 );
+    double      sy  = r( 0, 2 ) - r( 2, 0 );
+    double      sz  = r( 1, 0 ) - r( 0, 1 );
+    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );
+    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );
+    return atan2( sin, cos );
+}
+
+// How far a joint has drifted from what it constrains, measured from its
+// two frames rather than from Chrono's own residuals: `pos` in m (the gap
+// in the directions it holds) and `rot` in rad (the angle by which the
+// axes it holds have turned apart). Zero for a joint exactly closed.
+void drift( const ChLink &link, Kind kind, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+
+    if ( kind == JOINT_DISTANCE )
+    {
+        const ChLinkDistance &distance = static_cast<const ChLinkDistance &>( link );
+        *pos = fabs( distance.GetCurrentDistance() - distance.GetImposedDistance() );
+        return;
+    }
+
+    ChFramed    frame1 = link.GetFrame1Abs();
+    ChFramed    frame2 = link.GetFrame2Abs();
+    ChMatrix33d r1     = frame1.GetRotMat();
+    ChMatrix33d r2     = frame2.GetRotMat();
+    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();
+
+    switch ( kind )
+    {
+    case JOINT_LOCK:
+        *pos = gap.Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    case JOINT_REVOLUTE:
+        // The axes stay parallel; the angle about them is the free DOF.
+        *pos = gap.Length();
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_PRISMATIC:
+    {
+        // The gap off the axis, and any turn at all (rz is held too).
+        ChVector3d z = r2.GetAxisZ();
+        *pos = ( gap - z * gap.Dot( z ) ).Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    }
+    case JOINT_SPHERICAL:
+        *pos = gap.Length();
+        break;
+    case JOINT_UNIVERSAL:
+        // Frame 1 is the base: its x pin stays square to the follower's y pin.
+        *pos = gap.Length();
+        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case JOINT_DISTANCE:
+        break;
+    }
+}
+
+// Fold one joint's drift into the worst so far.
+void worstDrift( const ChLink &link, Kind kind, double *worstPos, double *worstRot )
+{
+    double pos = 0;
+    double rot = 0;
+    drift( link, kind, &pos, &rot );
+    if ( pos > *worstPos ) *worstPos = pos;
+    if ( rot > *worstRot ) *worstRot = rot;
+}
+
+// Set a revolute or prismatic joint's DOF before the run starts, by moving
+// its follower about or along the joint axis, then re-assembling. A harness
+// hook, until the language spells initial conditions (D32).
+void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool revolute, double value )
+{
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d origin = frame2.GetPos();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+
+    if ( revolute )
+    {
+        ChQuaterniond turn;
+        turn.SetFromAngleAxis( value, z );
+        follower.SetPos( origin + turn.Rotate( follower.GetPos() - origin ) );
+        follower.SetRot( turn * follower.GetRot() );
+    }
+    else
+    {
+        follower.SetPos( follower.GetPos() + z * value );
+    }
+
+    // The motor of a driven DOF would fight this, and other joints on the
+    // follower may now be violated: let Chrono close them.
+    system.DoAssembly( AssemblyAnalysis::Level::POSITION );
+}
+
+// The revolute and prismatic joints' DOFs, in IR order.
+const char *const jointNames[] = { "jDrive.angle", "jDriven.angle" };
+
+const char *const inputNames[] = { "pull", "grip", "pedal" };
+
+const OmbdDescription description =
+{
+    OMBD_ADAPTER_VERSION,
+    "clutchBrake",
+    "ClutchBrake.ombd",
+    "chrono",
+    5,  // horizon, s (0: none given)
+    0.01,  // output period, s (0: none given)
+    clutchBrake::outputCount, clutchBrake::outputNames,
+    3, inputNames,
+    0, nullptr,  // knobs (D35): none yet
+    2, jointNames,
+};
+
+// Say what went wrong: the interface returns only that something did.
+int fail( const std::exception &error )
+{
+    fprintf( stderr, "%s: %s\n", description.model, error.what() );
+    return OMBD_ERROR;
+}
+
+}  // namespace
+
+int OMBD_NAME( ombd_version )( void )
+{
+    return OMBD_ADAPTER_VERSION;
+}
+
+const OmbdDescription *OMBD_NAME( ombd_describe )( void )
+{
+    return &description;
+}
+
+OmbdInstance *OMBD_NAME( ombd_instantiate )( void )
+{
+    OmbdInstance *instance = nullptr;
+    try
+    {
+        instance = new OmbdInstance();
+        clutchBrake::build( instance->system, &instance->model );
+        clutchBrake::configureSolver( instance->system );
+        return instance;
+    }
+    catch ( ... )
+    {
+        delete instance;
+        return nullptr;
+    }
+}
+
+void OMBD_NAME( ombd_free )( OmbdInstance *instance )
+{
+    delete instance;
+}
+
+int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )
+{
+    (void)instance;
+    (void)name;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )
+{
+    clutchBrake::Model &m = instance->model;
+    try
+    {
+        if ( strcmp( joint, "jDrive" ) == 0 )
+        {
+            setInitial( instance->system, *m.jDrive, *m.bDrive, true, value );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "jDriven" ) == 0 )
+        {
+            setInitial( instance->system, *m.jDriven, *m.bDriven, true, value );
+            return OMBD_OK;
+        }
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_start )( OmbdInstance *instance )
+{
+    try
+    {
+        clutchBrake::start( instance->system );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )
+{
+    instance->model.pull = values[0];
+    instance->model.grip = values[1];
+    instance->model.pedal = values[2];
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
+{
+    try
+    {
+        instance->system.DoStepDynamics( h );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
+{
+    return instance->system.GetChTime();
+}
+
+int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
+{
+    try
+    {
+        clutchBrake::outputs( &instance->model, instance->system.GetChTime(), values );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+}
+
+int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )
+{
+    const clutchBrake::Model &m = instance->model;
+    values[0] = dof( *m.jDrive, *m.world, *m.bDrive, true, LEVEL_POS );
+    values[1] = dof( *m.jDriven, *m.world, *m.bDriven, true, LEVEL_POS );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+    const clutchBrake::Model &m = instance->model;
+    worstDrift( *m.jDrive, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.jDriven, JOINT_REVOLUTE, pos, rot );
+    return OMBD_OK;
+}

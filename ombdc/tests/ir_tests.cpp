@@ -205,6 +205,38 @@ static IrCase irCases[] =
     { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nb = map { in s: [0.5]; out f: [30] rad/s-N^0.5-m^0.5; }\nc: " TEST_TC( "coast_capacity: b; " ) "\n}",
       "map 1 b linear clamp in [0.5] out [30]\nconverter c rotor 0 -> 1 case c.case capacity map 0 coast map 1 torque ratio map 2" },
 
+    // a brake (D228): the wheel's own bearing gives the axis, whichever body that joins it to; its law may be shared (D152), and a `bool` is 0 or 1 (D230)
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 0, -2];\nk: revolute, at: (0, 0, 0), axis: [1, 0, 0];\ndisc = brake, capacity: 2 kN-m;\n"
+      "d: disc;\nh: brake, capacity: 3 N-m;\nu: open;\nassembly { world <j> a <d> b; world <k> b <h> world; }\nd.cmd <- u;\nh.cmd <- false;\n}",
+      "brake d a -> b axis (0 0 -1) capacity 2000 cmd #1\n"
+      "brake h b -> world axis (1 0 0) capacity 3 cmd #2\n"
+      "signal 2 = 0 : scalar 1" },
+
+    // clutches (D229): they pass the engine's axis on to a body whose bearing points the other way, and their flanges spin apart
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TORQUE_MAP "\ne: engine { torque: q; inertia: 2 kg-m2; axis: [-1, 0, 0]; " TEST_CASE " }\ne.throttle <- 1;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nc: clutch, capacity: 5 N-m;\n"
+      "d: clutch { capacity: 6 N-m; }\nassembly { world <lock> e.case; world <j> a; a <shaft> d.b; d.a <shaft> c.b; c.a <shaft> e.crank; }\nc.cmd <- true;\nd.cmd <- 0.5;\n}",
+      "rotor 0 e.crank axis (-1 0 0) inertia 2\n"
+      "rotor 1 c.b axis (-1 0 0) inertia 0\n"
+      "rotor 2 d.b axis (-1 0 0) inertia 0\n"
+      "tie rotor 2 to a\n"
+      "clutch c rotor 0 -> 1 capacity 5 cmd #2\n"
+      "clutch d rotor 1 -> 2 capacity 6 cmd #3\n"
+      "signal 2 = 1 : scalar 1\n"
+      "signal 3 = 0.5 : scalar 1" },
+
+    // a clutch between two bodies, with no flange but its own: the first body gives the axis
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nk: revolute, at: (0, 0, 0), axis: [0, -1, 0];\nc: clutch, capacity: 5 N-m;\n"
+      "assembly { world <j> a; world <k> b; a <shaft> c.a; b <shaft> c.b; }\nc.cmd <- 1;\n}",
+      "rotor 0 c.a axis (0 1 0) inertia 0\n"
+      "rotor 1 c.b axis (0 1 0) inertia 0\n"
+      "clutch c rotor 0 -> 1 capacity 5 cmd #1" },
+
+    // a torque converter's `lockup:` is a clutch between its pump and turbine (D74)
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: 400 N-m; } " ) "\nc.lockup <- true;\n}",
+      "converter c rotor 0 -> 1 case c.case capacity map 0 coast map 0 torque ratio map 1\n"
+      "clutch c.lockup rotor 0 -> 1 capacity 400 cmd #1\n"
+      "signal 1 = 1 : scalar 1" },
+
     // an undefined value (D73): its `default:` stands in, a static one is settled here, and with none it is a run-time error where
     // it is used. `y` is never undefined, as `x` has a default.
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
@@ -363,6 +395,20 @@ static IrErrorCase irErrorCases[] =
     { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "" ) "\nassembly { c.pump <shaft> c.turbine; }\n}", 3, 1,
       "not implemented yet: the torque converter 'c', whose pump and turbine a <shaft> joins" },
 
+    // friction devices (D228-D230)
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nd: brake, capacity: 0 N-m;\nassembly { world <j> a <d> world; }\nd.cmd <- 1;\n}", 4, 21, "a friction device's 'capacity' must be positive (§4.4, §4.5, D228)" },
+    { "system s { units: m, kg, s; axes: FLU;\nn = 0;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1;\nc: clutch, capacity: (n - 1) * 1 N-m;\nc.cmd <- 1;\nassembly { c.a <shaft> e.crank; }\n}", 6, 23, "a friction device's 'capacity' must be positive" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: -5 N-m; } " ) "\nc.lockup <- 1;\n}", 3, 73, "a friction device's 'capacity' must be positive" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: 5 N-m; } " ) "\nc.lockup <- 1.5;\n}", 4, 13, "'c.lockup' takes a command from 0 to 1, and this is always 1.5 (§3.8, D230)" },
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nd: brake, capacity: 1 N-m;\nassembly { world <j> a <d> world; }\nx = -0.25;\nd.cmd <- x;\n}", 7, 10, "'d.cmd' takes a command from 0 to 1, and this is always -0.25" },
+    { "system s { units: m, kg, s; axes: FLU;\nc: clutch, capacity: 1 N-m;\nc.cmd <- 1;\n}", 2, 1, "nothing gives the clutch 'c' an axis: it takes the axis of what its flanges join, and they join only clutches, or nothing (§4.5, D229)" },
+    { "system s { units: m, kg, s; axes: FLU;\nc: clutch, capacity: 1 N-m;\nd: clutch, capacity: 1 N-m;\nc.cmd <- 1;\nd.cmd <- 1;\nassembly { c.b <shaft> d.a; }\n}", 2, 1, "nothing gives the clutch 'c' an axis" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1;\nd: " TEST_DIFF "\nc: clutch, capacity: 1 N-m;\nc.cmd <- 1;\nassembly { e.crank <shaft> c.a; c.b <shaft> d.left; }\n}", 6, 1, "the clutch 'c' joins 'e.crank' and 'd.left', which spin about different axes; a clutch passes the axis through, so they must agree as if a <shaft> joined them (§4.5, D229)" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1;\nf: engine { torque: q; inertia: 1 kg-m2; axis: [-1, 0, 0]; " TEST_CASE " }\nf.throttle <- 1;\nc: clutch, capacity: 1 N-m;\nc.cmd <- 1;\nassembly { e.crank <shaft> c.a; c.b <shaft> f.crank; }\n}", 7, 1, "the clutch 'c' joins 'e.crank' and 'f.crank', whose axes point opposite ways, so each would read the same spin with its own sign; turn one 'axis:' around (§4.5, D229)" },
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 0, 1];\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1;\nc: clutch, capacity: 1 N-m;\nd: clutch, capacity: 1 N-m;\nc.cmd <- 1;\nd.cmd <- 1;\n"
+      "assembly { world <j> a; e.crank <shaft> c.a; c.b <shaft> d.a; d.b <shaft> a; }\n}", 7, 1, "the clutch 'c' joins 'e.crank' and 'a', which spin about different axes" },
+    { "system s { units: m, kg, s; axes: FLU;\nc: clutch, capacity: 1 N-m;\nc.cmd <- 1;\nd: " TEST_DIFF "\nassembly { c.a <shaft> c.b; c.b <shaft> d.left; }\n}", 2, 1, "not implemented yet: the clutch 'c', whose two flanges a <shaft> joins" },
+
     // a static value that is undefined, with no `default:` (D73)
     { "system s { units: m, s; axes: FLU;\nn = 0;\nx = n / n;\n}\nsimulation { outputs { x; } }", 3, 5, "this is undefined, as 0 / 0 is, and no 'default:' says what to use instead (§3.8, D73)" },
 
@@ -487,5 +533,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "EngineMount" );
     test_goldenIr( examplesDir, goldenDir, "OpenDiff" );
     test_goldenIr( examplesDir, goldenDir, "TorqueConverter" );
+    test_goldenIr( examplesDir, goldenDir, "ClutchBrake" );
     ut_endModule();
 }

@@ -193,6 +193,33 @@ static ChronoCase chronoCases[] =
       "        ConverterCurve{ Converter_0_coast_capacity[0], Converter_0_coast_capacity[1], 1 },\n"
       "    model->loads->Add( model->c );" },
 
+    // a brake with no driveline (U27): the friction core and its load, with a fresh Jacobian at every iteration
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nd: brake, capacity: 5 N-m;\nu: open;\n"
+      "assembly { world <j> a <d> world; }\nd.cmd <- u;\n}",
+      "#include \"chrono/physics/ChLoadContainer.h\"\n"
+      "    // Brakes: wheel -> carrier.\n"
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> d;  // a -> world\n"
+      "// bodies, joints, force elements and brakes. Its drivers read `model` as the system runs.\n"
+      "// or a brake or clutch may fail to converge as it starts to slip (U27).\n"
+      "struct StickSlip\n"
+      "struct BrakeLoad : public ChLoadCustomMultiple\n"
+      "double Brake_0( const Model *model, double t )\n"
+      "    return s.s1;\n"
+      "    system.Add( model->loads );\n"
+      "    model->d = chrono_types::make_shared<BrakeLoad>( model, model->a, model->world, ChVector3d( 0, 1, 0 ), 5 /* N m */, Brake_0 );\n"
+      "    model->loads->Add( model->d );\n"
+      "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );" },
+
+    // a lock-up clutch (U27) is named after its converter, and its law follows the converter's
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: 400 N-m; } " ) "\nc.lockup <- true;\nassembly { world <lock> c.case; }\n}",
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> c_lockup;  // the lock-up clutch between c_pump and c_turbine\n"
+      "struct ClutchLoad : public ChLoadCustomMultiple\n"
+      "// c.lockup <- #1\n"
+      "double Clutch_0( const Model *model, double t )\n"
+      "    // c's lock-up: c_pump to c_turbine, up to its capacity\n"
+      "    model->c_lockup = chrono_types::make_shared<ClutchLoad>( model, model->c_pump, model->c_turbine, 400 /* N m */, Clutch_0 );\n"
+      "    model->loads->Add( model->c_lockup );" },
+
     // an undefined signal (D73): the default stands in, and with none the run stops, even through max, which drops a NaN
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
       "w = j.angle.vel;\nx = w / w, default: 0;\nz = max(w / w, 1);\n}\nsimulation { outputs { x; z; } }",
@@ -499,5 +526,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "EngineMount" );
     test_goldenChrono( examplesDir, goldenDir, "OpenDiff" );
     test_goldenChrono( examplesDir, goldenDir, "TorqueConverter" );
+    test_goldenChrono( examplesDir, goldenDir, "ClutchBrake" );
     ut_endModule();
 }

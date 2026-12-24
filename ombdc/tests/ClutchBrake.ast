@@ -1,0 +1,267 @@
+31:1 SOURCE
+  31:1 DECLARATION
+    31:1 NAME 'gravity'
+    31:10 ITEMS
+      31:10 QUANTITY
+        31:10 LIST
+          31:11 NUMBER '0'
+          31:14 NUMBER '0'
+          31:17 UNARY '-'
+            31:18 NUMBER '9.81'
+        31:24 UNIT 'm/s2'
+  33:1 SYSTEM
+    33:8 NAME 'clutchBrake'
+    33:20 BLOCK
+      35:3 DECLARATION
+        35:3 NAME 'units'
+        35:10 ITEMS
+          35:10 NAME 'm'
+          35:13 NAME 'kg'
+      36:3 DECLARATION
+        36:3 NAME 'axes'
+        36:9 ITEMS
+          36:9 NAME 'FLU'
+      39:3 SCOPE
+        39:3 NAME 'points'
+        39:10 BLOCK
+          40:5 DEFINITION
+            40:5 NAME 'drive_hub'
+            40:18 ITEMS
+              40:18 POINT
+                40:19 NUMBER '0.5'
+                40:24 NUMBER '0'
+                40:27 NUMBER '0'
+          41:5 DEFINITION
+            41:5 NAME 'driven_hub'
+            41:18 ITEMS
+              41:18 POINT
+                41:19 NUMBER '0'
+                41:24 NUMBER '0'
+                41:27 NUMBER '0'
+      45:3 SCOPE
+        45:3 NAME 'bodies'
+        45:10 BLOCK
+          46:5 SCOPE
+            46:5 NAME 'bDrive'
+            46:13 BLOCK
+              46:15 DECLARATION
+                46:15 NAME 'mass'
+                46:21 ITEMS
+                  46:21 QUANTITY
+                    46:21 NUMBER '30'
+                    46:24 UNIT 'kg'
+              46:29 DECLARATION
+                46:29 NAME 'cg'
+                46:33 ITEMS
+                  46:33 NAME 'drive_hub'
+              46:46 DECLARATION
+                46:46 NAME 'inertia'
+                46:55 ITEMS
+                  46:55 QUANTITY
+                    46:55 CALL
+                      46:55 NAME 'diag'
+                      46:60 NUMBER '1.0'
+                      46:65 NUMBER '0.6'
+                      46:70 NUMBER '0.6'
+                    46:75 UNIT 'kg-m2'
+          47:5 SCOPE
+            47:5 NAME 'bDriven'
+            47:13 BLOCK
+              47:15 DECLARATION
+                47:15 NAME 'mass'
+                47:21 ITEMS
+                  47:21 QUANTITY
+                    47:21 NUMBER '60'
+                    47:24 UNIT 'kg'
+              47:29 DECLARATION
+                47:29 NAME 'cg'
+                47:33 ITEMS
+                  47:33 NAME 'driven_hub'
+              47:46 DECLARATION
+                47:46 NAME 'inertia'
+                47:55 ITEMS
+                  47:55 QUANTITY
+                    47:55 CALL
+                      47:55 NAME 'diag'
+                      47:60 NUMBER '2.0'
+                      47:65 NUMBER '1.2'
+                      47:70 NUMBER '1.2'
+                    47:75 UNIT 'kg-m2'
+      50:3 SCOPE
+        50:3 NAME 'components'
+        50:14 BLOCK
+          51:5 DECLARATION
+            51:5 NAME 'plate'
+            51:12 ITEMS
+              51:12 NAME 'clutch'
+              51:20 PROPERTY
+                51:20 NAME 'capacity'
+                51:30 QUANTITY
+                  51:30 NUMBER '100'
+                  51:34 UNIT 'N-m'
+      54:3 SCOPE
+        54:3 NAME 'joints'
+        54:10 BLOCK
+          55:5 DECLARATION
+            55:5 NAME 'jDrive'
+            55:14 ITEMS
+              55:14 NAME 'revolute'
+              55:24 PROPERTY
+                55:24 NAME 'at'
+                55:28 NAME 'drive_hub'
+              55:40 PROPERTY
+                55:40 NAME 'axis'
+                55:46 LIST
+                  55:47 NUMBER '1'
+                  55:50 NUMBER '0'
+                  55:53 NUMBER '0'
+          56:5 DECLARATION
+            56:5 NAME 'jDriven'
+            56:14 ITEMS
+              56:14 NAME 'revolute'
+              56:24 PROPERTY
+                56:24 NAME 'at'
+                56:28 NAME 'driven_hub'
+              56:40 PROPERTY
+                56:40 NAME 'axis'
+                56:46 LIST
+                  56:47 NUMBER '1'
+                  56:50 NUMBER '0'
+                  56:53 NUMBER '0'
+          57:5 DECLARATION
+            57:5 NAME 'disc'
+            57:14 ITEMS
+              57:14 NAME 'brake'
+              57:21 PROPERTY
+                57:21 NAME 'capacity'
+                57:31 QUANTITY
+                  57:31 NUMBER '80'
+                  57:34 UNIT 'N-m'
+      60:3 SCOPE
+        60:3 NAME 'assembly'
+        60:12 BLOCK
+          61:5 CHAIN
+            61:5 NAME 'world'
+            61:11 SLOT
+              61:12 NAME 'jDrive'
+            61:21 NAME 'bDrive'
+          62:5 CHAIN
+            62:5 NAME 'world'
+            62:11 SLOT
+              62:12 NAME 'jDriven'
+            62:21 NAME 'bDriven'
+          64:5 CHAIN
+            64:5 NAME 'bDrive'
+            64:13 SLOT
+              64:14 NAME 'shaft'
+            64:21 ACCESS
+              64:21 NAME 'plate'
+              64:27 NAME 'a'
+          65:5 CHAIN
+            65:5 ACCESS
+              65:5 NAME 'plate'
+              65:11 NAME 'b'
+            65:13 SLOT
+              65:14 NAME 'shaft'
+            65:21 NAME 'bDriven'
+          66:5 CHAIN
+            66:5 NAME 'bDriven'
+            66:13 SLOT
+              66:14 NAME 'disc'
+            66:21 NAME 'world'
+      69:3 SCOPE
+        69:3 NAME 'signals'
+        69:11 BLOCK
+          70:5 DECLARATION
+            70:5 NAME 'pull'
+            70:12 ITEMS
+              70:12 NAME 'open'
+          71:5 DECLARATION
+            71:5 NAME 'grip'
+            71:12 ITEMS
+              71:12 NAME 'open'
+          72:5 DECLARATION
+            72:5 NAME 'pedal'
+            72:12 ITEMS
+              72:12 NAME 'open'
+          73:5 DEFINITION
+            73:5 NAME 'drive_speed'
+            73:20 ITEMS
+              73:20 ACCESS
+                73:20 ACCESS
+                  73:20 NAME 'jDrive'
+                  73:27 NAME 'angle'
+                73:33 NAME 'vel'
+          74:5 DEFINITION
+            74:5 NAME 'driven_speed'
+            74:20 ITEMS
+              74:20 ACCESS
+                74:20 ACCESS
+                  74:20 NAME 'jDriven'
+                  74:28 NAME 'angle'
+                74:34 NAME 'vel'
+          75:5 DEFINITION
+            75:5 NAME 'drive_angle'
+            75:20 ITEMS
+              75:20 ACCESS
+                75:20 ACCESS
+                  75:20 NAME 'jDrive'
+                  75:27 NAME 'angle'
+                75:33 NAME 'pos'
+          76:5 DEFINITION
+            76:5 NAME 'driven_angle'
+            76:20 ITEMS
+              76:20 ACCESS
+                76:20 ACCESS
+                  76:20 NAME 'jDriven'
+                  76:28 NAME 'angle'
+                76:34 NAME 'pos'
+      79:3 SCOPE
+        79:3 NAME 'drivers'
+        79:11 BLOCK
+          80:5 DRIVE
+            80:5 ACCESS
+              80:5 ACCESS
+                80:5 NAME 'jDrive'
+                80:12 NAME 'angle'
+              80:18 NAME 'torque'
+            80:28 BINARY '*'
+              80:28 QUANTITY
+                80:28 NUMBER '50'
+                80:31 UNIT 'N-m'
+              80:37 NAME 'pull'
+          81:5 DRIVE
+            81:5 ACCESS
+              81:5 NAME 'plate'
+              81:11 NAME 'cmd'
+            81:28 NAME 'grip'
+          82:5 DRIVE
+            82:5 ACCESS
+              82:5 NAME 'disc'
+              82:10 NAME 'cmd'
+            82:28 NAME 'pedal'
+  86:1 SIMULATION
+    86:12 BLOCK
+      87:3 DECLARATION
+        87:3 NAME 'horizon'
+        87:12 ITEMS
+          87:12 QUANTITY
+            87:12 NUMBER '5'
+            87:14 UNIT 's'
+      88:3 SCOPE
+        88:3 NAME 'outputs'
+        88:11 BLOCK
+          88:13 DECLARATION
+            88:13 NAME 'update'
+            88:21 ITEMS
+              88:21 QUANTITY
+                88:21 NUMBER '10'
+                88:24 UNIT 'ms'
+          88:28 REFERENCE
+            88:28 NAME 'drive_speed'
+          88:41 REFERENCE
+            88:41 NAME 'driven_speed'
+          88:55 REFERENCE
+            88:55 NAME 'drive_angle'
+          88:68 REFERENCE
+            88:68 NAME 'driven_angle'

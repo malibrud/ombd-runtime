@@ -29,6 +29,9 @@
 //   - a torque converter is a generated ChLoad on its two shafts and its case
 //     (U26). Chrono's own ChShaftsTorqueConverter takes no coast curve and
 //     stops at a backwards pump, and D227 covers both.
+//   - a clutch, or a converter's lock-up, is a generated ChLoad on two shafts, and
+//     a brake one on two bodies (U27). Chrono's own ChShaftsClutch works only with
+//     an iterative solver: under the reference one it never slips.
 //   - each body starts with its axes along the root's, so an axis at assembly
 //     is also that axis in a body's own frame.
 
@@ -212,8 +215,10 @@ struct ChronoNames
     uint32_t  differentials;
     uint32_t  engines;
     uint32_t  converters;
+    uint32_t  brakes;
+    uint32_t  clutches;
     uint32_t  inputs;
-    uint32_t  loads;                         // the one ChLoadContainer, when there is an engine, a torque converter or a bushing
+    uint32_t  loads;                         // the one ChLoadContainer, when ChronoEmit_hasLoads
 };
 
 // C++'s keywords, and the names the generated code already uses where a
@@ -295,7 +300,9 @@ static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
     names->differentials = names->gears + ir->gearCount;
     names->engines = names->differentials + ir->differentialCount;
     names->converters = names->engines + ir->engineCount;
-    names->inputs  = names->converters + ir->converterCount;
+    names->brakes  = names->converters + ir->converterCount;
+    names->clutches = names->brakes + ir->brakeCount;
+    names->inputs  = names->clutches + ir->clutchCount;
     names->loads   = names->inputs + ir->inputCount;
     uint32_t count = names->loads + 1;
     names->members = (char ( * )[CHRONO_NAME_SIZE])malloc( (size_t)count * CHRONO_NAME_SIZE );
@@ -328,6 +335,14 @@ static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
     {
         ChronoNames_add( names, names->converters + i, ir->converters[i].name, ir->converters[i].length );
     }
+    for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )  ChronoNames_add( names, names->brakes + i, ir->brakes[i].name, ir->brakes[i].length );
+    for ( uint32_t i = 0 ; i < ir->clutchCount ; i++ )          // a converter's lock-up is converter_lockup
+    {
+        const IrClutch *c = &ir->clutches[i];
+        char            text[CHRONO_NAME_SIZE];
+        snprintf( text, sizeof( text ), "%.*s%s", (int)c->length, c->name, c->isLockup ? "_lockup" : "" );
+        ChronoNames_add( names, names->clutches + i, text, (uint32_t)strlen( text ) );
+    }
     for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )  ChronoNames_add( names, names->inputs + i, ir->inputs[i].name, ir->inputs[i].length );
     ChronoNames_add( names, names->loads, "loads", 5 );
     return true;
@@ -348,6 +363,8 @@ static const char *ChronoNames_gear( const ChronoNames *names, uint32_t i )  { r
 static const char *ChronoNames_differential( const ChronoNames *names, uint32_t i ) { return names->members[ names->differentials + i ]; }
 static const char *ChronoNames_engine( const ChronoNames *names, uint32_t i ) { return names->members[ names->engines + i ]; }
 static const char *ChronoNames_converter( const ChronoNames *names, uint32_t i ) { return names->members[ names->converters + i ]; }
+static const char *ChronoNames_brake( const ChronoNames *names, uint32_t i ) { return names->members[ names->brakes + i ]; }
+static const char *ChronoNames_clutch( const ChronoNames *names, uint32_t i ) { return names->members[ names->clutches + i ]; }
 static const char *ChronoNames_input( const ChronoNames *names, uint32_t i ) { return names->members[ names->inputs + i ]; }
 
 void IrModel_chronoFileName( const IrModel *ir, ChronoFile file, char *buffer, uint32_t size )
@@ -642,8 +659,14 @@ static const char chronoTextConfigureSolver[] =
     "    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)\n"
     "    hht->SetMaxIters( 20 );\n"
     "    hht->SetAbsTolerances( 1e-10 );\n"
-    "    hht->SetStepControl( false );\n"
-    "}\n";
+    "    hht->SetStepControl( false );\n";
+
+// The rest of configureSolver(), for a model with a brake, a clutch or a lock-up.
+static const char chronoTextConfigureFriction[] =
+    "\n"
+    "    // A brake or clutch may turn from sticking to slipping between two iterations,\n"
+    "    // and its slope with it, so each iteration needs a fresh Jacobian (U27).\n"
+    "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n";
 
 static const char chronoTextMap[] =
     "// Where x falls in a strictly increasing grid: between entries *i and *j, a\n"
@@ -916,6 +939,157 @@ static const char chronoTextConverter[] =
     "    }\n"
     "};\n";
 
+static const char chronoTextStickSlip[] =
+    "// Dry friction, sticking or slipping (D75, D76). While it sticks, a stiff spring\n"
+    "// and damper hold the two sides together; while it slips, it pulls with its whole\n"
+    "// limit. It twists 1e-4 rad at full capacity, and doesn't creep. Chrono's own\n"
+    "// ChShaftsClutch needs an iterative solver: under a direct one it never slips.\n"
+    "struct StickSlip\n"
+    "{\n"
+    "    double capacity;                         // N m\n"
+    "    double stiffness, damping;               // N m/rad, N m s/rad\n"
+    "    int    mode   = 0;                       // 0 sticks; +1 and -1 slip, by the slip speed's sign\n"
+    "    int    flips  = 0;                       // the mode's changes in this step\n"
+    "    double limit  = 0;                       // N m: the capacity times the command\n"
+    "    double anchor = 0;                       // where the spring is at rest, rad\n"
+    "    double angle  = 0;                       // the relative angle last seen\n"
+    "    double time   = 0;\n"
+    "\n"
+    "    explicit StickSlip( double c ) : capacity( c ), stiffness( c / 1e-4 ), damping( 0.01 * stiffness ) {}\n"
+    "\n"
+    "    double spring( double x, double v ) const { return stiffness * remainder( x - anchor, 2 * CH_PI ) + damping * v; }\n"
+    "\n"
+    "    // The torque that the first side puts on the second.\n"
+    "    double torque( double x, double v ) const { return limit == 0 ? 0 : mode != 0 ? mode * limit : spring( x, v ); }\n"
+    "\n"
+    "    // Each of HHT's iterations gives a new relative angle and speed. Choose the\n"
+    "    // mode there, once, so that its Jacobian and its forces agree on it.\n"
+    "    void choose( double t, double x, double v, double command )\n"
+    "    {\n"
+    "        double newLimit = capacity * fmin( fmax( command, 0 ), 1 );    // held to 0 to 1 (D230)\n"
+    "        if ( t < time )                      // back to the start, from finding its accelerations\n"
+    "        {\n"
+    "            mode   = 0;\n"
+    "            flips  = 0;\n"
+    "            anchor = x;\n"
+    "            time   = t;\n"
+    "        }\n"
+    "        else if ( t > time + 1e-9 )          // a new step: the last one is done\n"
+    "        {\n"
+    "            if ( mode != 0 ) anchor = angle - mode * limit / stiffness;\n"
+    "            flips = 0;\n"
+    "            time  = t;\n"
+    "        }\n"
+    "        else if ( flips < 8 )                // enough to settle, and it can't cycle for ever\n"
+    "        {\n"
+    "            if ( t == 0 || limit == 0 ) anchor = x;    // nothing is wound up at the start, nor while it's open\n"
+    "            int    was  = mode;\n"
+    "            double hold = spring( x, v );\n"
+    "            if ( mode != 0 )                                 mode = mode * v < 0 ? 0 : mode;\n"
+    "            else if ( fabs( hold ) > newLimit * ( 1 + 1e-9 ) ) mode = hold > 0 ? 1 : -1;\n"
+    "            if ( mode != was ) flips++;\n"
+    "        }\n"
+    "        angle = x;\n"
+    "        limit = newLimit;\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextClutch[] =
+    "// A clutch (D74): friction between two shafts, whose axes point the same way.\n"
+    "struct ClutchLoad : public ChLoadCustomMultiple\n"
+    "{\n"
+    "    const Model *model;\n"
+    "    double ( *command )( const Model *model, double t );\n"
+    "    StickSlip friction;\n"
+    "\n"
+    "    ClutchLoad( const Model *m, std::shared_ptr<ChShaft> a, std::shared_ptr<ChShaft> b, double capacity, double ( *cmd )( const Model *, double ) )\n"
+    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( a ), std::static_pointer_cast<ChLoadable>( b ) ),\n"
+    "          model( m ), command( cmd ), friction( capacity )\n"
+    "    {\n"
+    "    }\n"
+    "    ClutchLoad *Clone() const override { return new ClutchLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }     // the spring and damper reach HHT's Newton steps\n"
+    "\n"
+    "    void Update( double t, UpdateFlags flags ) override\n"
+    "    {\n"
+    "        auto a = std::dynamic_pointer_cast<ChShaft>( loadables[0] );\n"
+    "        auto b = std::dynamic_pointer_cast<ChShaft>( loadables[1] );\n"
+    "        friction.choose( t, a->GetPos() - b->GetPos(), a->GetPosDt() - b->GetPosDt(), command( model, t ) );\n"
+    "        ChLoadCustomMultiple::Update( t, flags );\n"
+    "    }\n"
+    "\n"
+    "    void ComputeQ( ChState *x, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        auto   a     = std::dynamic_pointer_cast<ChShaft>( loadables[0] );\n"
+    "        auto   b     = std::dynamic_pointer_cast<ChShaft>( loadables[1] );\n"
+    "        double angle = x != nullptr ? ( *x )( 0 ) - ( *x )( 1 ) : a->GetPos() - b->GetPos();\n"
+    "        double speed = w != nullptr ? ( *w )( 0 ) - ( *w )( 1 ) : a->GetPosDt() - b->GetPosDt();\n"
+    "        load_Q( 1 ) = friction.torque( angle, speed );\n"
+    "        load_Q( 0 ) = -load_Q( 1 );\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextBrake[] =
+    "// A brake (D76, D228): friction between a wheel and its carrier, about an axis\n"
+    "// fixed in the wheel. The torques on the two bodies are equal and opposite.\n"
+    "struct BrakeLoad : public ChLoadCustomMultiple\n"
+    "{\n"
+    "    const Model *model;\n"
+    "    double ( *command )( const Model *model, double t );\n"
+    "    ChVector3d axis;                         // in the wheel's frame\n"
+    "    StickSlip  friction;\n"
+    "\n"
+    "    BrakeLoad( const Model *m, std::shared_ptr<ChBody> wheel, std::shared_ptr<ChBody> carrier, const ChVector3d &a, double capacity,\n"
+    "               double ( *cmd )( const Model *, double ) )\n"
+    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( wheel ), std::static_pointer_cast<ChLoadable>( carrier ) ),\n"
+    "          model( m ), command( cmd ), axis( a ), friction( capacity )\n"
+    "    {\n"
+    "    }\n"
+    "    BrakeLoad *Clone() const override { return new BrakeLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }     // the spring and damper reach HHT's Newton steps\n"
+    "\n"
+    "    // How far the wheel has turned about the axis, as the carrier sees it, and how\n"
+    "    // fast. The angular velocities are each in its own body's frame.\n"
+    "    void slip( const ChQuaterniond rotation[2], const ChVector3d spin[2], double *angle, double *speed ) const\n"
+    "    {\n"
+    "        ChQuaterniond turn = rotation[1].GetConjugate() * rotation[0];\n"
+    "        *angle = 2 * atan2( turn.GetVector().Dot( axis ), turn.e0() );\n"
+    "        *speed = spin[0].Dot( axis ) - rotation[1].Rotate( spin[1] ).Dot( rotation[0].Rotate( axis ) );\n"
+    "    }\n"
+    "\n"
+    "    void Update( double t, UpdateFlags flags ) override\n"
+    "    {\n"
+    "        auto          wheel       = std::dynamic_pointer_cast<ChBody>( loadables[0] );\n"
+    "        auto          carrier     = std::dynamic_pointer_cast<ChBody>( loadables[1] );\n"
+    "        ChQuaterniond rotation[2] = { wheel->GetRot(), carrier->GetRot() };\n"
+    "        ChVector3d    spin[2]     = { wheel->GetAngVelLocal(), carrier->GetAngVelLocal() };\n"
+    "        double        angle, speed;\n"
+    "        slip( rotation, spin, &angle, &speed );\n"
+    "        friction.choose( t, angle, speed, command( model, t ) );\n"
+    "        ChLoadCustomMultiple::Update( t, flags );\n"
+    "    }\n"
+    "\n"
+    "    // A body's state is its position and rotation, then its linear velocity and\n"
+    "    // its angular one, which is in its own frame. Q is laid out as the velocities.\n"
+    "    void ComputeQ( ChState *x, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        ChQuaterniond rotation[2];\n"
+    "        ChVector3d    spin[2];\n"
+    "        for ( int i = 0 ; i < 2 ; i++ )\n"
+    "        {\n"
+    "            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );\n"
+    "            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();\n"
+    "            spin[i]     = w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal();\n"
+    "        }\n"
+    "        double angle, speed;\n"
+    "        slip( rotation, spin, &angle, &speed );\n"
+    "        ChVector3d torque = axis * friction.torque( angle, speed );    // on the carrier, in the wheel's frame\n"
+    "        load_Q.setZero();\n"
+    "        load_Q.segment( 3, 3 ) = ( -torque ).eigen();\n"
+    "        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( rotation[0].Rotate( torque ) ).eigen();\n"
+    "    }\n"
+    "};\n";
+
 static const char chronoTextRequire[] =
     "// A signal with no `default:` must have a finite value (D73).\n"
     "void Signal_require( double value, const char *name, double t )\n"
@@ -1174,6 +1348,35 @@ static void ChronoEmit_converterLaws( ChronoWriter *w, const IrModel *ir )
     }
 }
 
+// One friction device's command (D230), as a function of its own.
+static void ChronoEmit_command( ChronoWriter *w, const char *kind, uint32_t i, const char *name, uint32_t length, const char *port, uint32_t signal )
+{
+    ChronoEmit_append( w, "\n// %.*s.%s <- #%u\n"
+                          "double %s_%u( const Model *model, double t )\n"
+                          "{\n"
+                          "    Signals s;\n"
+                          "    Signals_evaluate( model, t, &s );\n"
+                          "    return s.s%u;\n"
+                          "}\n", (int)length, name, port, signal, kind, i, signal );
+}
+
+// The brakes' and clutches' law and commands, inside the source's anonymous namespace.
+static void ChronoEmit_frictionLaws( ChronoWriter *w, const IrModel *ir )
+{
+    ChronoEmit_append( w, "\n%s", chronoTextStickSlip );
+    if ( ir->brakeCount > 0 )  ChronoEmit_append( w, "\n%s", chronoTextBrake );
+    if ( ir->clutchCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextClutch );
+    for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
+    {
+        ChronoEmit_command( w, "Brake", i, ir->brakes[i].name, ir->brakes[i].length, "cmd", ir->brakes[i].cmd );
+    }
+    for ( uint32_t i = 0 ; i < ir->clutchCount ; i++ )
+    {
+        const IrClutch *c = &ir->clutches[i];
+        ChronoEmit_command( w, "Clutch", i, c->name, c->length, c->isLockup ? "lockup" : "cmd", c->cmd );
+    }
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // <model>_chrono.h
 //////////////////////////////////////////////////////////////////////////////
@@ -1187,9 +1390,20 @@ static bool ChronoEmit_hasForce( const IrModel *ir, IrForceKind kind )
     return false;
 }
 
+static bool ChronoEmit_hasFriction( const IrModel *ir )
+{
+    return ir->brakeCount > 0 || ir->clutchCount > 0;
+}
+
+// Does the model need the ChLoadContainer?
+static bool ChronoEmit_hasLoads( const IrModel *ir )
+{
+    return ir->engineCount > 0 || ir->converterCount > 0 || ChronoEmit_hasFriction( ir ) || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
+}
+
 static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
 {
-    bool loads = ir->engineCount > 0 || ir->converterCount > 0 || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
+    bool        loads   = ChronoEmit_hasLoads( ir );
     const char *ns      = names->space;
     uint32_t    columns = ChronoEmit_outputColumns( ir );
 
@@ -1263,6 +1477,15 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
                            (int)ir->bodies[ f->body2 ].length, ir->bodies[ f->body2 ].name );
     }
 
+    if ( ir->brakeCount > 0 ) ChronoEmit_append( w, "\n    // Brakes: wheel -> carrier.\n" );
+    for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
+    {
+        const IrBrake *b = &ir->brakes[i];
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // %.*s -> %.*s\n", ChronoNames_brake( names, i ),
+                           (int)ir->bodies[ b->wheel ].length, ir->bodies[ b->wheel ].name,
+                           (int)ir->bodies[ b->carrier ].length, ir->bodies[ b->carrier ].name );
+    }
+
     if ( ir->rotorCount > 0 ) ChronoEmit_append( w, "\n    // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.\n" );
     for ( uint32_t i = 0 ; i < ir->rotorCount ; i++ )
     {
@@ -1296,6 +1519,12 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
         const IrConverter *c = &ir->converters[i];
         ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // the torque converter between %s and %s\n",
                            ChronoNames_converter( names, i ), ChronoNames_rotor( names, c->pump ), ChronoNames_rotor( names, c->turbine ) );
+    }
+    for ( uint32_t i = 0 ; i < ir->clutchCount ; i++ )
+    {
+        const IrClutch *c = &ir->clutches[i];
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // the %s between %s and %s\n", ChronoNames_clutch( names, i ),
+                           c->isLockup ? "lock-up clutch" : "clutch", ChronoNames_rotor( names, c->a ), ChronoNames_rotor( names, c->b ) );
     }
     if ( loads ) ChronoEmit_append( w, "\n    // What holds the generated loads.\n    std::shared_ptr<chrono::ChLoadContainer> %s;\n", names->members[ names->loads ] );
 
@@ -1331,12 +1560,16 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "\n"
                           "// The reference solver settings (U14, U23): HHT with light numerical damping,\n"
                           "// and a direct sparse solver. Optional, and numerics only (D35, D102).\n"
+                          "%s"
                           "void configureSolver( chrono::ChSystem &system );\n"
                           "\n"
                           "// The starting state's accelerations. Call it once, after build() and any\n"
                           "// change to the starting position, before the first step: HHT reads them,\n"
                           "// and left at zero the whole run lags by half a step (U21).\n"
-                          "void start( chrono::ChSystem &system );\n", ir->rotorCount > 0 ? ", force elements and driveline" : " and force elements" );
+                          "void start( chrono::ChSystem &system );\n", ir->brakeCount > 0 && ir->rotorCount > 0 ? ", force elements, driveline and brakes" : ir->rotorCount > 0 ? ", force elements and driveline"
+                       : ir->brakeCount > 0 ? ", force elements and brakes" : " and force elements",
+                       ChronoEmit_hasFriction( ir ) ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
+                                                      "// or a brake or clutch may fail to converge as it starts to slip (U27).\n" : "" );
     if ( columns > 0 )
     {
         ChronoEmit_append( w, "\n"
@@ -1575,8 +1808,8 @@ static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const Chro
         ChronoEmit_append( w, " );\n" );
     }
 
-    if ( ir->engineCount == 0 && ir->converterCount == 0 ) return;
     const char *loads = names->members[ names->loads ];
+    if ( ir->engineCount == 0 && ir->converterCount == 0 && ir->clutchCount == 0 ) return;
     if ( !ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) ) ChronoEmit_loads( w, names );   // else the first bushing has made it
     for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
     {
@@ -1608,12 +1841,44 @@ static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const Chro
         }
         ChronoEmit_append( w, " );\n    model->%s->Add( model->%s );\n", loads, member );
     }
+    for ( uint32_t i = 0 ; i < ir->clutchCount ; i++ )
+    {
+        const IrClutch *c      = &ir->clutches[i];
+        const char     *member = ChronoNames_clutch( names, i );
+        ChronoEmit_append( w, "\n    // %.*s%s: %s to %s, up to its capacity\n"
+                              "    model->%s = chrono_types::make_shared<ClutchLoad>( model, model->%s, model->%s, ", (int)c->length, c->name,
+                           c->isLockup ? "'s lock-up" : "", ChronoNames_rotor( names, c->a ), ChronoNames_rotor( names, c->b ), member,
+                           ChronoNames_rotor( names, c->a ), ChronoNames_rotor( names, c->b ) );
+        ChronoEmit_number( w, c->capacity );
+        ChronoEmit_append( w, " /* N m */, Clutch_%u );\n    model->%s->Add( model->%s );\n", i, loads, member );
+    }
+}
+
+static void ChronoEmit_brakes( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
+{
+    bool made = ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ir->engineCount > 0 || ir->converterCount > 0 || ir->clutchCount > 0;
+    if ( !made ) ChronoEmit_loads( w, names );
+    for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
+    {
+        const IrBrake *b       = &ir->brakes[i];
+        const IrBody  *wheel   = &ir->bodies[ b->wheel ];
+        const IrBody  *carrier = &ir->bodies[ b->carrier ];
+        const char    *member  = ChronoNames_brake( names, i );
+        ChronoEmit_append( w, "\n    // %.*s: brake, %.*s -> %.*s, about this axis of the wheel, up to its capacity\n"
+                              "    model->%s = chrono_types::make_shared<BrakeLoad>( model, model->%s, model->%s, ", (int)b->length, b->name,
+                           (int)wheel->length, wheel->name, (int)carrier->length, carrier->name, member, ChronoNames_body( names, b->wheel ),
+                           ChronoNames_body( names, b->carrier ) );
+        ChronoEmit_vector( w, b->axis );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_number( w, b->capacity );
+        ChronoEmit_append( w, " /* N m */, Brake_%u );\n    model->%s->Add( model->%s );\n", i, names->members[ names->loads ], member );
+    }
 }
 
 static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
 {
     const char *ns      = names->space;
-    bool        graph   = ir->driverCount > 0 || ir->outputCount > 0 || ir->engineCount > 0;
+    bool        graph   = ir->driverCount > 0 || ir->outputCount > 0 || ir->engineCount > 0 || ChronoEmit_hasFriction( ir );
     bool        dofs    = ChronoEmit_hasDofSignal( ir );
     bool        mounts  = ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
     uint32_t    columns = ChronoEmit_outputColumns( ir );
@@ -1648,6 +1913,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
         if ( ir->engineCount > 0 || ir->converterCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextMap );
         if ( ir->engineCount > 0 ) ChronoEmit_engineLaws( w, ir );
         if ( ir->converterCount > 0 ) ChronoEmit_converterLaws( w, ir );
+        if ( ChronoEmit_hasFriction( ir ) ) ChronoEmit_frictionLaws( w, ir );
         ChronoEmit_append( w, "\n}  // namespace\n" );
     }
 
@@ -1715,7 +1981,8 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
     if ( mounts ) ChronoEmit_loads( w, names );
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoEmit_force( w, ir, names, i );
     if ( ir->rotorCount > 0 ) ChronoEmit_driveline( w, ir, names );
-    ChronoEmit_append( w, "}\n\n%s\n", chronoTextConfigureSolver );
+    if ( ir->brakeCount > 0 ) ChronoEmit_brakes( w, ir, names );
+    ChronoEmit_append( w, "}\n\n%s%s}\n\n", chronoTextConfigureSolver, ChronoEmit_hasFriction( ir ) ? chronoTextConfigureFriction : "" );
 
     const IrDriver *motion = ChronoEmit_motionDriver( ir );
     if ( motion == NULL )

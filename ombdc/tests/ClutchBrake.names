@@ -1,0 +1,87 @@
+root clutchBrake
+scope TOP: clutchBrake
+scope SYSTEM clutchBrake: drive_hub driven_hub bDrive bDriven plate jDrive jDriven disc pull grip pedal drive_speed driven_speed drive_angle driven_angle
+scope BODY bDrive:
+scope BODY bDriven:
+scope SIMULATION:
+unit 1
+31:1 PROPERTY gravity
+33:1 SYSTEM clutchBrake
+35:3 PROPERTY units
+36:3 PROPERTY axes
+39:3 SECTION points
+40:5 VALUE drive_hub
+41:5 VALUE driven_hub
+45:3 SECTION bodies
+46:5 BODY bDrive
+46:15 PROPERTY mass
+46:29 PROPERTY cg
+46:33 REFERENCE drive_hub -> VALUE 40:5
+46:46 PROPERTY inertia
+46:55 FUNCTION diag -> BUILTIN_FUNCTION
+47:5 BODY bDriven
+47:15 PROPERTY mass
+47:29 PROPERTY cg
+47:33 REFERENCE driven_hub -> VALUE 41:5
+47:46 PROPERTY inertia
+47:55 FUNCTION diag -> BUILTIN_FUNCTION
+50:3 SECTION components
+51:5 INSTANCE plate : clutch
+51:12 TYPE clutch -> BUILTIN_TYPE
+51:20 PROPERTY capacity
+54:3 SECTION joints
+55:5 INSTANCE jDrive : revolute
+55:14 TYPE revolute -> BUILTIN_TYPE
+55:24 PROPERTY at
+55:28 REFERENCE drive_hub -> VALUE 40:5
+55:40 PROPERTY axis
+56:5 INSTANCE jDriven : revolute
+56:14 TYPE revolute -> BUILTIN_TYPE
+56:24 PROPERTY at
+56:28 REFERENCE driven_hub -> VALUE 41:5
+56:40 PROPERTY axis
+57:5 INSTANCE disc : brake
+57:14 TYPE brake -> BUILTIN_TYPE
+57:21 PROPERTY capacity
+60:3 SECTION assembly
+61:5 REFERENCE world -> BUILTIN_VALUE
+61:12 CONNECTOR jDrive -> INSTANCE 55:5
+61:21 REFERENCE bDrive -> BODY 46:5
+62:5 REFERENCE world -> BUILTIN_VALUE
+62:12 CONNECTOR jDriven -> INSTANCE 56:5
+62:21 REFERENCE bDriven -> BODY 47:5
+64:5 REFERENCE bDrive -> BODY 46:5
+64:14 CONNECTOR shaft -> BUILTIN_TYPE
+64:21 REFERENCE plate -> INSTANCE 51:5
+65:5 REFERENCE plate -> INSTANCE 51:5
+65:14 CONNECTOR shaft -> BUILTIN_TYPE
+65:21 REFERENCE bDriven -> BODY 47:5
+66:5 REFERENCE bDriven -> BODY 47:5
+66:14 CONNECTOR disc -> INSTANCE 57:5
+66:21 REFERENCE world -> BUILTIN_VALUE
+69:3 SECTION signals
+70:5 OPEN pull
+71:5 OPEN grip
+72:5 OPEN pedal
+73:5 VALUE drive_speed
+73:20 REFERENCE jDrive -> INSTANCE 55:5
+74:5 VALUE driven_speed
+74:20 REFERENCE jDriven -> INSTANCE 56:5
+75:5 VALUE drive_angle
+75:20 REFERENCE jDrive -> INSTANCE 55:5
+76:5 VALUE driven_angle
+76:20 REFERENCE jDriven -> INSTANCE 56:5
+79:3 SECTION drivers
+80:5 REFERENCE jDrive -> INSTANCE 55:5
+80:37 REFERENCE pull -> OPEN 70:5
+81:5 REFERENCE plate -> INSTANCE 51:5
+81:28 REFERENCE grip -> OPEN 71:5
+82:5 REFERENCE disc -> INSTANCE 57:5
+82:28 REFERENCE pedal -> OPEN 72:5
+87:3 PROPERTY horizon
+88:3 SECTION outputs
+88:13 PROPERTY update
+88:28 REFERENCE drive_speed -> VALUE 73:5
+88:41 REFERENCE driven_speed -> VALUE 74:5
+88:55 REFERENCE drive_angle -> VALUE 75:5
+88:68 REFERENCE driven_angle -> VALUE 76:5
