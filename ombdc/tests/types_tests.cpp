@@ -405,6 +405,13 @@ static TypeCase typeCases[] =
     { "system s {\nunits: m, kg, s;\n" TEST_TORQUE_MAP "\nengine: " TEST_ENGINE "\ng: " TEST_GEARBOX "\nu: open;\n"
       "engine.throttle <- 0.5 * u;\ng.gear <- R;\nw = engine.crank.speed;\nh = engine.block.cg.pos.z;\n}", "q=map L2 M T-2 ; w=scalar T-1 A ; h=scalar L" },
     { "system s {\nunits: m, kg, s;\nq = map { in w: [0, 100] rpm; in t: [0, 1]; out T: [[0, 1 ; 2, 0]] N-m; }\nengine: " TEST_ENGINE "\n}", "q=map L2 M T-2" },   // either order (D160)
+
+    // a controller's outputs: a number in its basis's dimension, a bool and a gear (§4.7)
+    { "system s {\nunits: m, kg;\nq = f.z;\nr = f.y;\nn = c.gear;\n"
+      "f: fsm { inputs { on: bool; d: mm; e: in; } outputs { y: bool; z: mm; } update: 20 ms; initial: a;\n"
+      "states { a { y: true; z: 1; when on and ( d >= 3 or 2 cm < d ) -> b; when d != e -> a; } b { y: false; z: -2 cm; when not on -> a; when true != on -> b; } } }\n"
+      "c: shift_logic, speed: rad/s, up: [1, 2, 3] rpm, down: [0, 0, 0], update: 5 Hz;\nf.on <- f.y;\nf.d <- f.z;\nf.e <- 3 ft;\n}",
+      "q=scalar L ; r=bool 1 ; n=gear 1" },
 };
 
 static void test_typeCases( void )
@@ -686,7 +693,7 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.case;\n}",   4, 5,  "a body is never read directly; read a port of its placed geometry, as in g.case.cg.pos" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\nx = g.gear;\n}",   4, 5,  "not implemented yet: reading 'g.gear', a signal input" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\ng.gear <- 5;\n}",  4, 11, "'5' is not a gear of 'g', whose 'ratios' has no such label (§3.8, D59)" },
-    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\na = 1;\ng.gear <- a;\n}", 5, 11, "not implemented yet: a gear that isn't one of the labels of 'g'" },
+    { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\na = 1;\ng.gear <- a;\n}", 5, 11, "not implemented yet: a gear that is neither one of the labels of 'g', written out, nor a shift_logic's" },
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\ng.input <- 1;\n}", 4, 1,  "'g.input' is a rotational port, and '<-' binds only a signal input (§3.7)" },
     { "system s {\nunits: m, kg, s;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1 m;\n}", 5, 15, "'e.throttle' takes a scalar of dimension 1, and this is a scalar of dimension L" },
     { "system s {\nu: open;\nu <- 1;\n}",                      3, 1,  "'u' is marked 'open' and also bound in the same scope (§3.8, D80)" },
@@ -698,6 +705,48 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nx = world;\n}",                                 2, 5,  "not implemented yet: 'world' used as a value" },
     { "system s {\nbodies { b { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nx = b.cg;\n}",                3, 5,  "a placed point is read through its ports, as in .pos (§4.8)" },
     { "system s {\na = 1;\nsignals { a; }\n}",                     3, 11, "not implemented yet: the type of a bare reference" },
+
+    // controllers: bases, guards, states and thresholds (§3.9, §4.7)
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when x -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 130, "a guard is true or false, and this is a number; compare it, as in 'speed > 1200' (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when 1 > 2 -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 130, "a comparison in a guard reads at least one input, and this has two constants (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when 1 -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 130, "a guard is true or false, and this is a number; compare it, as in 'speed > 1200' (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when x + 1 -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 130, "a guard is a comparison, as 'speed > 1200', or a 'bool' input (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when x + 1 > 2 -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 130, "not implemented yet: arithmetic in a guard; each side of a comparison is an input or a number, so compute it in 'signals' and bind it to an input (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when x > w -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 134, "the input 'x' has dimension 1, and this has dimension T-1 A (§4.7, D79)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when w > 3 m -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 134, "the input 'w' has dimension T-1 A, and this has dimension L (§4.7, D79)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when on > true -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 133, "'bool's are compared only with '==' and '!=' (§3.4)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when on == 1 -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 133, "this compares a 'bool' with a number (§3.4, §4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when x == true -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 132, "this compares a 'bool' with a number (§3.4, §4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when not x -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 134, "a guard is true or false, and this is a number; compare it, as in 'speed > 1200' (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when x > 1 and w -> b; } b { y: false; z: 2 cm; } } }\n}", 3, 140, "a guard is true or false, and this is a number; compare it, as in 'speed > 1200' (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y: mph; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", 3, 23, "unknown unit 'mph' (D146)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y: rpm; } update: 10 Hz; initial: a; states { a { y: 1 m; } } }\n}", 3, 73, "the output 'y' has dimension T-1 A, and this has dimension L (§4.7, D79)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; initial: a; states { a { y: [1, 2]; } } }\n}", 3, 68, "the output 'y' takes a number, and this is a list[2] (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y: s; } update: 10 Hz; initial: a; states { a { y: time; } } }\n}", 3, 71, "a state gives 'y' a constant, and this isn't known before the run (§4.7, D78)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10; initial: a; states { a { y: 1; } } }\n}", 3, 33, "'update' takes a frequency or a period, as in '50 Hz' or '20 ms', and this has dimension 1 (D77)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: continuous; initial: a; states { a { y: 1; } } }\n}", 3, 33, "this controller is sampled, so its 'update:' takes a frequency or a period, as in '50 Hz' or '20 ms', and not 'continuous' (§4.7, D77)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; initial: a; states { a { y: f.y; } } }\n}", 3, 68, "'f' is defined in terms of itself" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nf.x <- 1 m;\n}", 4, 8, "'f.x' takes a scalar of dimension 1, and this is a scalar of dimension L (§3.7, §4.5)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nf.w <- 1;\n}", 4, 8, "this value must carry a unit: a value of dimension T-1 A takes no default (D147)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nf.on <- f.z;\n}", 4, 9, "'f.on' takes a 'bool', and this is a scalar (§4.7, D234)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nf.x <- f.y;\n}", 4, 8, "'f.x' takes a scalar of dimension 1, and this is a bool of dimension 1 (§3.7, §4.5)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nf.z <- 1 m;\n}", 4, 1, "'f.z' is an output, and '<-' binds only a signal input (§3.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nq = f.x;\n}", 4, 5, "not implemented yet: reading 'f.x', a signal input" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nq = f.y + 1;\n}", 4, 9, "there is no operation '+' between bool and scalar (§3.4)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nq = f.z.x;\n}", 4, 5, "'f.z' is a signal, which has no members (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\nq = f.k;\n}", 4, 7, "the fsm 'f' has no port 'k' (§4.5)" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { speed: rpm; up: [1, 2]; down: [1]; update: 10 Hz; }\n}", 3, 48, "'up:' has 2 and 'down:' has 1; each takes one threshold between each pair of gears, so G-1 for G gears (§4.7, D68)" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { speed: rpm; up: []; down: []; update: 10 Hz; }\n}", 3, 44, "'up:' has 0 and 'down:' has 0; each takes one threshold between each pair of gears, so G-1 for G gears (§4.7, D68)" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { speed: rpm; up: [10, 20]; down: [20, 15]; update: 10 Hz; }\n}", 3, 50, "in gear 2, the downshift is at 20 and the upshift at 20, so both could be due at one speed; the downshift must be the slower (§4.7, D233)" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { speed: rpm; up: [10, 20] m; down: [5, 15]; update: 10 Hz; }\n}", 3, 34, "'up:' takes speeds in the 'speed:' basis, which has dimension T-1 A, and this has dimension L (§4.7, D79)" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { speed: rpm; up: 10; down: 5; update: 10 Hz; }\n}", 3, 34, "'up' takes a list, and this is a scalar (§4)" },
+    { "system s {\nunits: m, kg;\nlim = map { in throttle: [0, 1]; out w: [1, 2] rpm; }\nc: shift_logic { speed: rpm; up: lim; down: [5]; update: 10 Hz; }\n}", 4, 34, "not implemented yet: thresholds that vary, as with the throttle; 'up:' takes a list of speeds (§4.7, D81)" },
+    { "system s {\nunits: m, kg;\nq: open;\nc: shift_logic { speed: rpm; up: [q]; down: [5]; update: 10 Hz; }\n}", 4, 34, "'up:' takes constants, known before the run (§4.7)" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { speed: rpm; up: [10]; down: [5]; update: continuous; }\n}", 3, 59, "this controller is sampled, so its 'update:' takes a frequency or a period, as in '50 Hz' or '20 ms', and not 'continuous' (§4.7, D77)" },
+    { "system s {\nunits: m, kg;\ng: transmission { ratios: { 1: 4; 2: 2; R: -3; } capacity: 10 N-m; axis: [1, 0, 0]; case: { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nc: shift_logic { speed: rpm; up: [10, 20]; down: [5, 15]; update: 10 Hz; }\ng.gear <- c.gear;\n}", 5, 11, "this picks among gears 1 to 3, and the 'ratios' of 'g' has no gear 3 (§4.7, D81)" },
+    { "system s {\nunits: m, kg;\ng: transmission { ratios: { 1: 4; 2: 2; R: -3; } axis: [1, 0, 0]; case: { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nc: shift_logic { speed: rpm; up: [10]; down: [5]; update: 10 Hz; }\ng.gear <- c.gear;\n}", 5, 11, "'g' changes gear during the run, so it needs a 'capacity:', the most torque it passes at its input: a new gear slips at that until the speeds fit it (§4.5, D232)" },
+    { "system s {\nunits: m, kg;\ng: transmission { ratios: { 1: 4; 2: 2; R: -3; } axis: [1, 0, 0]; case: { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nc: shift_logic { speed: rpm; up: [10]; down: [5]; update: 10 Hz; }\ng.gear <- c.speed;\n}", 5, 11, "not implemented yet: reading 'c.speed', a signal input" },
+    { "system s {\nunits: m, kg;\ng: transmission { ratios: { 1: 4; 2: 2; R: -3; } axis: [1, 0, 0]; case: { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\ng.gear <- f.y;\n}", 5, 11, "not implemented yet: a gear that is neither one of the labels of 'g', written out, nor a shift_logic's" },
 };
 
 static void test_typeErrorCases( void )
@@ -806,5 +855,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "OpenDiff" );
     test_goldenTypes( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenTypes( examplesDir, goldenDir, "ClutchBrake" );
+    test_goldenTypes( examplesDir, goldenDir, "AutoShift" );
     ut_endModule();
 }

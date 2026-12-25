@@ -1,0 +1,97 @@
+// m9_lockup.ombd -- a test of a controller on a friction device (Unreal.md U28), not an example.
+//
+// m8_lockup.ombd's engine, converter and flywheel, with the lock-up's command
+// from an fsm like the one of Examples/wheeled/rear_driveline.ombd. Driven as
+// m9.bat does, at a throttle that changes, the fsm closes the lock-up as the
+// speeds come together, and opens it again when the throttle is floored. Its
+// guards have `and`, `or`, `not` and parentheses, and it reads a signal that is
+// undefined at rest, 0/0 (D73).
+//
+// m9_check.cpp integrates the same laws separately.
+
+gravity: [0, 0, 0] m/s2;
+
+system m9_lockup {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bWheel { mass: 60 kg;  cg: o;  inertia: diag(2.0, 1.2, 1.2) kg-m2; }
+  }
+
+  maps {
+    engineTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ 0, -60 ; 200, 0 ]] N-m;
+    }
+    tcCapacity    = map { in sr: [0, 0.5, 0.8, 0.9];  out k:  [12, 13, 16, 26] rad/s-N^0.5-m^0.5; }
+    tcTorqueRatio = map { in sr: [0, 0.5, 0.8, 0.9];  out tr: [2.0, 1.5, 1.05, 1.0]; }
+  }
+
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 0.2 kg-m2;
+      axis:    [1, 0, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(5, 5, 5) kg-m2; }
+    }
+    converter: torque_converter {
+      capacity:     tcCapacity;
+      torque_ratio: tcTorqueRatio;
+      lockup:       { capacity: 250 N-m; }
+      axis:         [1, 0, 0];
+      case:         { mass: 25 kg;  cg: o;  inertia: diag(0.6, 0.6, 0.6) kg-m2; }
+    }
+  }
+
+  joints {
+    jWheel: revolute, at: o, axis: [1, 0, 0];
+  }
+
+  assembly {
+    world <lock> engine.case <fixed> converter.case;
+    converter.case <jWheel> bWheel;
+
+    engine.crank      <shaft> converter.pump;
+    converter.turbine <shaft> bWheel;
+  }
+
+  signals {
+    throttle: open;
+    pump_speed    = converter.pump.speed;
+    turbine_speed = converter.turbine.speed;
+    sr            = turbine_speed / pump_speed, default: 0;      // 0/0 at rest
+  }
+
+  controls {
+    lockupCtl: fsm {
+      inputs  { sr; throttle; }
+      outputs { locked: bool; }
+      update:  50 Hz;
+      initial: open;
+      states {
+        open   { locked: false;  when sr > 0.85 and not (throttle >= 0.8 or throttle < 0.1) -> locked; }
+        locked { locked: true;   when sr < 0.7 or throttle > 0.9 -> open; }
+      }
+    }
+  }
+
+  drivers {
+    engine.throttle  <- throttle;
+    converter.lockup <- lockupCtl.locked;
+
+    lockupCtl.sr       <- sr;
+    lockupCtl.throttle <- throttle;
+  }
+}
+
+simulation {
+  horizon: 8 s;
+  outputs { update: 10 ms; pump_speed; turbine_speed; lockupCtl.locked; }
+}

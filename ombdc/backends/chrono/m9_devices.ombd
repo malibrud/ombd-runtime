@@ -1,0 +1,101 @@
+// m9_devices.ombd -- a test of a sample that changes several friction devices
+// (Unreal.md U28), not an example.
+//
+// m8_free.ombd's engine, clutch, brakes and turning housing, with the inputs that
+// m8.bat gives it played by an fsm instead, at the same times. When a sample
+// changes something, the generated code finds the torque that each device needs to
+// hold, and here up to three may hold at once, and hang on each other.
+//
+// m8_check.cpp checks it as it does m8_free.ombd, at the reference 1 ms step.
+
+gravity: [0, 0, 0] m/s2;
+
+system m9_devices {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bWheel   { mass: 20 kg;  cg: o;  inertia: diag(1.0, 0.6, 0.6) kg-m2; }
+    bBracket { mass:  8 kg;  cg: o;  inertia: diag(0.5, 0.4, 0.4) kg-m2; }
+  }
+
+  maps {
+    engineTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ 0, 0 ; 60, 60 ]] N-m;
+    }
+  }
+
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 1.0 kg-m2;
+      axis:    [-1, 0, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(4, 5, 4.5) kg-m2; }
+    }
+    plate: clutch { capacity: 50 N-m; }
+  }
+
+  joints {
+    jCase:    revolute, at: o, axis: [3, 4, 0];
+    jWheel:   revolute, at: o, axis: [1, 0, 0];
+    jBracket: revolute, at: o, axis: [1, 0, 0];
+    disc:     brake, capacity: 100 N-m;
+    strap:    brake, capacity: 30 N-m;
+  }
+
+  assembly {
+    world       <jCase>    engine.case;
+    engine.case <jWheel>   bWheel;
+    engine.case <jBracket> bBracket;
+
+    engine.crank <shaft> plate.a;
+    plate.b      <shaft> bWheel;
+
+    bWheel   <disc>  bBracket;             // the wheel, then its carrier
+    bBracket <strap> engine.case;
+  }
+
+  signals {
+    crank_speed   = engine.crank.speed;    // about -x, relative to the housing
+    wheel_speed   = jWheel.angle.vel;      // about +x, likewise
+    bracket_speed = jBracket.angle.vel;
+    case_speed    = jCase.angle.vel;       // about the hinge
+  }
+
+  controls {
+    play: fsm {
+      inputs  { t: s; }
+      outputs { throttle; grip; pedal; }
+      update:  100 Hz;
+      initial: start;
+      states {
+        start   { throttle: 1;    grip: 0;  pedal: 0;    when t > 0.995 -> grips; }
+        grips   { throttle: 1;    grip: 1;  pedal: 0;    when t > 1.995 -> brakes; }
+        brakes  { throttle: 1;    grip: 1;  pedal: 1;    when t > 2.995 -> closes; }
+        closes  { throttle: 0;    grip: 1;  pedal: 1;    when t > 3.995 -> eases; }
+        eases   { throttle: 0.3;  grip: 1;  pedal: 1;    when t > 4.995 -> pulls; }
+        pulls   { throttle: 1;    grip: 1;  pedal: 0.2; }
+      }
+    }
+  }
+
+  drivers {
+    play.t <- time;
+    engine.throttle <- play.throttle;
+    plate.cmd       <- play.grip;
+    disc.cmd        <- play.pedal;
+    strap.cmd       <- true;
+  }
+}
+
+simulation {
+  horizon: 6 s;
+  outputs { update: 10 ms; crank_speed; wheel_speed; bracket_speed; case_speed; }
+}

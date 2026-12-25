@@ -25,9 +25,14 @@
 // evaluator computes static values in SI: a singular `^M` (D204), an inverse
 // trig argument out of domain (D205) and a universal's collinear points (D209).
 //
-// Not implemented yet, each with its own error: the vector diad, reading a component's signal inputs, indexing, guards and discrete
-// types beyond a constant gear, drivers that bind an open signal, bare
-// references outside `simulation`, and dimensioned entries inside brackets.
+// A controller's ports have the dimensions of their bases, and its law's bare
+// numbers are in them (§3.9, D79). A guard is checked apart from other
+// expressions, as only it has comparisons (§4.7).
+//
+// Not implemented yet, each with its own error: the vector diad, reading a
+// component's signal inputs, indexing, arithmetic in guards, drivers that bind
+// an open signal, bare references outside `simulation`, and dimensioned
+// entries inside brackets.
 
 #include "types.h"
 #include <math.h>
@@ -1568,6 +1573,339 @@ static bool tryInferDofPath( Checker *c, Site site, uint32_t node, const Symbol 
     return true;
 }
 
+//////////////////////////////////////////////////////////////////////////////
+// Controllers (§3.9, §4.7)
+//////////////////////////////////////////////////////////////////////////////
+
+// The most thresholds a shift_logic may have.
+#define TYPES_MAX_THRESHOLDS 32
+
+static bool tryCheckElementValue( Checker *c, Site site, uint32_t value );
+
+// What a controller's port takes or gives: its basis's dimension, and the
+// factor that takes a number in that basis to SI. Its basis must be read.
+static Dimension Checker_portBasis( const Checker *c, const Symbol *s, const PortInfo *port, double *factor )
+{
+    if ( port->node == 0 )
+    {
+        *factor = 1.0;
+        return ExpectedDimension_value( port->dimension );
+    }
+    const ValueInfo *v = Checker_value( c, s->unit, port->node );
+    *factor = v->factor;
+    return v->dimension;
+}
+
+// A value in a law, where a bare number is in its port's basis (D79, D234):
+// a number, a list, or a sum of them. Anything else is inferred as usual, and
+// carries its own unit.
+static bool tryInferInBasis( Checker *c, Site site, uint32_t node, const Dimension *dimension, double factor )
+{
+    if ( !Checker_takesDimension( c, site.unit, node ) ) return tryInfer( c, site, node, dimension );
+
+    NodeKind kind = Checker_kind( c, site.unit, node );
+    if ( kind == NODE_UNARY || kind == NODE_BINARY )
+    {
+        for ( uint32_t n = Checker_child( c, site.unit, node ) ; n != 0 ; n = Checker_next( c, site.unit, n ) )
+        {
+            if ( !tryInferInBasis( c, site, n, dimension, factor ) ) return false;
+        }
+        Checker_setValue( c, site.unit, node, Checker_value( c, site.unit, Checker_child( c, site.unit, node ) )->type, *dimension );
+        return true;
+    }
+    if ( !tryInfer( c, site, node, NULL ) ) return false;
+    ValueInfo *v = Checker_value( c, site.unit, node );
+    if ( Dimension_isNone( dimension ) ) return true;
+    v->dimension = *dimension;
+    v->factor    = factor;
+    return true;
+}
+
+static bool Checker_failDimension( Checker *c, uint32_t unit, uint32_t node, const char *what, const Dimension *wanted )
+{
+    char want[ DIMENSION_TEXT_SIZE ];
+    char got[ DIMENSION_TEXT_SIZE ];
+    Dimension_format( wanted, want, sizeof( want ) );
+    Dimension_format( &Checker_value( c, unit, node )->dimension, got, sizeof( got ) );
+    return Checker_failAt( c, unit, Checker_at( c, unit, node ), "%s has dimension %s, and this has dimension %s (§4.7, D79)", what, want, got );
+}
+
+static const PortInfo *Checker_guardPort( const Checker *c, const Symbol *s, uint32_t node )
+{
+    if ( Checker_info( c, s->unit, node )->role != ROLE_PORT ) return NULL;
+    uint32_t    length;
+    const char *text = Checker_text( c, s->unit, Checker_node( c, s->unit, node )->token, &length );
+    return ElementInfo_findPort( s->type, text, length );
+}
+
+// One side of a comparison in a guard: an input, a label of `bool` or a number.
+static bool tryCheckGuardSide( Checker *c, const Symbol *s, uint32_t node )
+{
+    uint32_t        unit = s->unit;
+    const PortInfo *port = Checker_guardPort( c, s, node );
+    if ( port != NULL )
+    {
+        double    factor;
+        Dimension dimension = Checker_portBasis( c, s, port, &factor );
+        Checker_setValue( c, unit, node, port->kind == PORT_BOOL ? TYPE_BOOL : TYPE_SCALAR, dimension );
+        return true;
+    }
+    if ( Checker_info( c, unit, node )->role == ROLE_LABEL )
+    {
+        Checker_setValue( c, unit, node, TYPE_BOOL, Dimension_none() );
+        return true;
+    }
+    uint32_t number = node;
+    if ( Checker_kind( c, unit, node ) == NODE_UNARY && !Checker_tokenIs( c, unit, Checker_node( c, unit, node )->token, "not" ) )
+    {
+        number = Checker_child( c, unit, node );
+    }
+    NodeKind kind = Checker_kind( c, unit, number );
+    if ( kind == NODE_NUMBER || ( kind == NODE_QUANTITY && Checker_kind( c, unit, Checker_child( c, unit, number ) ) == NODE_NUMBER ) ) return true;
+    return Checker_failAt( c, unit, Checker_at( c, unit, node ), "not implemented yet: arithmetic in a guard; each side of a comparison is "
+                           "an input or a number, so compute it in 'signals' and bind it to an input (§4.7)" );
+}
+
+// `sr > 0.92`, `on == true`: a bare number is in the unit of the input beside it (D234).
+static bool tryCheckComparison( Checker *c, const Symbol *s, uint32_t node )
+{
+    uint32_t unit    = s->unit;
+    uint32_t side[2] = { Checker_child( c, unit, node ), 0 };
+    side[1] = Checker_next( c, unit, side[0] );
+    const PortInfo *port[2];
+    for ( uint32_t i = 0 ; i < 2 ; i++ )
+    {
+        port[i] = Checker_guardPort( c, s, side[i] );
+        if ( !tryCheckGuardSide( c, s, side[i] ) ) return false;
+    }
+    uint32_t token = Checker_node( c, unit, node )->token;
+    if ( port[0] == NULL && port[1] == NULL )
+    {
+        return Checker_failAt( c, unit, Checker_at( c, unit, node ), "a comparison in a guard reads at least one input, and this has two constants (§4.7)" );
+    }
+
+    bool isBool[2];
+    for ( uint32_t i = 0 ; i < 2 ; i++ ) isBool[i] = Checker_value( c, unit, side[i] )->type == TYPE_BOOL;
+    if ( isBool[0] != isBool[1] )
+    {
+        return Checker_failAt( c, unit, token, "this compares a 'bool' with a number (§3.4, §4.7)" );
+    }
+    TokenKind op = Checker_operatorKind( c, unit, node );
+    if ( isBool[0] && op != TOK_EQUAL_EQUAL && op != TOK_BANG_EQUAL )
+    {
+        return Checker_failAt( c, unit, token, "'bool's are compared only with '==' and '!=' (§3.4)" );
+    }
+
+    for ( uint32_t i = 0 ; i < 2 && !isBool[0] ; i++ )
+    {
+        if ( port[i] == NULL ) continue;
+        double    factor;
+        Dimension dimension = Checker_portBasis( c, s, port[i], &factor );
+        Site      site      = { unit, s->scope };
+        uint32_t  other     = side[ 1 - i ];
+        if ( port[ 1 - i ] == NULL && !tryInferInBasis( c, site, other, &dimension, factor ) ) return false;
+        if ( Dimension_equal( &Checker_value( c, unit, other )->dimension, &dimension ) ) continue;
+        char what[96];
+        snprintf( what, sizeof( what ), "the input '%s'", port[i]->name );
+        return Checker_failDimension( c, unit, other, what, &dimension );
+    }
+    Checker_setValue( c, unit, node, TYPE_BOOL, Dimension_none() );
+    return true;
+}
+
+// A guard (§2.8, §4.7): comparisons and `bool` inputs, joined by `and`, `or` and `not`.
+static bool tryCheckGuard( Checker *c, const Symbol *s, uint32_t node )
+{
+    uint32_t unit  = s->unit;
+    uint32_t token = Checker_node( c, unit, node )->token;
+    NodeKind kind  = Checker_kind( c, unit, node );
+    if ( kind == NODE_UNARY && Checker_tokenIs( c, unit, token, "not" ) )
+    {
+        if ( !tryCheckGuard( c, s, Checker_child( c, unit, node ) ) ) return false;
+        Checker_setValue( c, unit, node, TYPE_BOOL, Dimension_none() );
+        return true;
+    }
+    if ( kind == NODE_BINARY && ( Checker_tokenIs( c, unit, token, "and" ) || Checker_tokenIs( c, unit, token, "or" ) ) )
+    {
+        uint32_t left = Checker_child( c, unit, node );
+        if ( !tryCheckGuard( c, s, left ) || !tryCheckGuard( c, s, Checker_next( c, unit, left ) ) ) return false;
+        Checker_setValue( c, unit, node, TYPE_BOOL, Dimension_none() );
+        return true;
+    }
+    if ( kind == NODE_BINARY )
+    {
+        TokenKind op = Checker_operatorKind( c, unit, node );
+        if ( op == TOK_LANGLE || op == TOK_RANGLE || op == TOK_LANGLE_EQUAL || op == TOK_RANGLE_EQUAL
+             || op == TOK_EQUAL_EQUAL || op == TOK_BANG_EQUAL ) return tryCheckComparison( c, s, node );
+    }
+
+    if ( ( kind != NODE_NAME && kind != NODE_NUMBER && kind != NODE_QUANTITY ) || !tryCheckGuardSide( c, s, node ) )
+    {
+        if ( kind == NODE_NAME ) return false;
+        return Checker_failAt( c, unit, Checker_at( c, unit, node ), "a guard is a comparison, as 'speed > 1200', or a 'bool' input (§4.7)" );
+    }
+    if ( Checker_value( c, unit, node )->type == TYPE_BOOL ) return true;
+    return Checker_failAt( c, unit, Checker_at( c, unit, node ), "a guard is true or false, and this is a number; compare it, as in 'speed > 1200' (§4.7)" );
+}
+
+// An fsm's guards, and the values its states give its outputs (§4.7, D157, D167).
+static bool tryCheckFsm( Checker *c, uint32_t index )
+{
+    const Symbol *s      = &c->model->symbols[ index ];
+    uint32_t      unit   = s->unit;
+    Site          site   = { unit, s->scope };
+    uint32_t      states = Model_findFsmBlock( c->model, index, "states" );
+    for ( uint32_t state = Checker_child( c, unit, states ) ; state != 0 ; state = Checker_next( c, unit, state ) )
+    {
+        uint32_t block = Checker_next( c, unit, Checker_child( c, unit, state ) );
+        for ( uint32_t e = Checker_child( c, unit, block ) ; e != 0 ; e = Checker_next( c, unit, e ) )
+        {
+            uint32_t first = Checker_child( c, unit, e );
+            if ( Checker_kind( c, unit, e ) == NODE_WHEN )
+            {
+                if ( !tryCheckGuard( c, s, first ) ) return false;
+                continue;
+            }
+
+            uint32_t        length;
+            const char     *text  = Checker_text( c, unit, Checker_node( c, unit, first )->token, &length );
+            const PortInfo *port  = ElementInfo_findPort( s->type, text, length );
+            uint32_t        value = Model_propertyValue( c->model, unit, e );
+            if ( port->kind == PORT_BOOL_OUTPUT )
+            {
+                Checker_setValue( c, unit, value, TYPE_BOOL, Dimension_none() );
+                continue;
+            }
+            double    factor;
+            double    number;
+            Dimension dimension = Checker_portBasis( c, s, port, &factor );
+            if ( !tryInferInBasis( c, site, value, &dimension, factor ) ) return false;
+            const ValueInfo *v = Checker_value( c, unit, value );
+            if ( v->type != TYPE_SCALAR )
+            {
+                char type[64];
+                ValueInfo_formatType( v, type, sizeof( type ) );
+                return Checker_failAt( c, unit, Checker_at( c, unit, value ), "the output '%s' takes a number, and this is a %s (§4.7)", port->name, type );
+            }
+            if ( !Dimension_equal( &v->dimension, &dimension ) )
+            {
+                char what[96];
+                snprintf( what, sizeof( what ), "the output '%s'", port->name );
+                return Checker_failDimension( c, unit, value, what, &dimension );
+            }
+            if ( !Checker_staticScalar( c, unit, value, &number ) || !isfinite( number ) )
+            {
+                return Checker_failAt( c, unit, Checker_at( c, unit, value ), "a state gives '%s' a constant, and this isn't known before the run (§4.7, D78)", port->name );
+            }
+        }
+    }
+    return true;
+}
+
+// A shift_logic's thresholds, in SI (§4.7, D68, D81, D233).
+static bool tryCheckShiftLogic( Checker *c, uint32_t index )
+{
+    static const char *names[2] = { "up", "down" };
+
+    const Symbol *s    = &c->model->symbols[ index ];
+    uint32_t      unit = s->unit;
+    Site          site = { unit, s->scope };
+    double        list[2][ TYPES_MAX_THRESHOLDS ];
+    uint32_t      count[2];
+    uint32_t      nodes[2];
+    double        factor;
+    Dimension     dimension = Checker_portBasis( c, s, &s->type->ports[0], &factor );
+    for ( uint32_t i = 0 ; i < 2 ; i++ )
+    {
+        nodes[i] = Model_propertyValue( c->model, unit, Model_findProperty( c->model, index, names[i] ) );
+        if ( !tryInferInBasis( c, site, nodes[i], &dimension, factor ) ) return false;
+        if ( !Dimension_equal( &Checker_value( c, unit, nodes[i] )->dimension, &dimension ) )
+        {
+            char what[64];
+            snprintf( what, sizeof( what ), "'%s:' takes speeds in the 'speed:' basis, which", names[i] );
+            return Checker_failDimension( c, unit, nodes[i], what, &dimension );
+        }
+        if ( Checker_value( c, unit, nodes[i] )->rows > TYPES_MAX_THRESHOLDS )
+        {
+            return Checker_failAt( c, unit, Checker_at( c, unit, nodes[i] ), "not implemented yet: more than %d thresholds", TYPES_MAX_THRESHOLDS );
+        }
+        bool known = Checker_staticList( c, unit, nodes[i], list[i], TYPES_MAX_THRESHOLDS, &count[i] );
+        for ( uint32_t k = 0 ; known && k < count[i] ; k++ ) known = isfinite( list[i][k] );
+        if ( !known ) return Checker_failAt( c, unit, Checker_at( c, unit, nodes[i] ), "'%s:' takes constants, known before the run (§4.7)", names[i] );
+    }
+    if ( count[0] == 0 || count[0] != count[1] )
+    {
+        return Checker_failAt( c, unit, Checker_at( c, unit, nodes[1] ), "'up:' has %u and 'down:' has %u; each takes one threshold between each pair "
+                               "of gears, so G-1 for G gears (§4.7, D68)", count[0], count[1] );
+    }
+    for ( uint32_t k = 0 ; k + 1 < count[0] ; k++ )
+    {
+        if ( list[1][k] < list[0][ k + 1 ] ) continue;
+        return Checker_failAt( c, unit, Checker_at( c, unit, nodes[1] ), "in gear %u, the downshift is at %g and the upshift at %g, so both could be due at "
+                               "one speed; the downshift must be the slower (§4.7, D233)", k + 2, list[1][k] / factor, list[0][ k + 1 ] / factor );
+    }
+    return true;
+}
+
+// Check controller `index`, unless that's already done. A driver may read one
+// of its ports before its declaration is reached.
+static bool tryCheckController( Checker *c, uint32_t index, uint32_t useUnit, uint32_t useToken )
+{
+    const Symbol *s = &c->model->symbols[ index ];
+    if ( c->symbolState[ index ] == SYMBOL_CHECKED ) return true;
+    if ( c->symbolState[ index ] == SYMBOL_CHECKING )
+    {
+        return Checker_failAt( c, useUnit, useToken, "'%.*s' is defined in terms of itself", (int)s->length, s->name );
+    }
+    c->symbolState[ index ] = SYMBOL_CHECKING;
+
+    const Unit *u = &c->model->units[ s->unit ];
+    for ( uint32_t p = 0 ; p < s->type->portCount ; p++ )
+    {
+        uint32_t node = s->type->ports[p].node;
+        if ( node == 0 ) continue;
+        const Node *run = &u->ast.nodes[ node ];
+        Measure     measure;
+        UnitError   unitError;
+        if ( !tryReadUnitRun( u->tokens.data, run->firstToken, run->lastToken, u->source.text, NULL, &measure, &unitError ) )
+        {
+            return Checker_failAt( c, s->unit, unitError.token, "%s", unitError.message );
+        }
+        Checker_setValue( c, s->unit, node, TYPE_SCALAR, measure.dimension );
+        Checker_value( c, s->unit, node )->factor = measure.factor;
+    }
+
+    Site site = { s->unit, s->scope };
+    if ( !tryCheckElementValue( c, site, Checker_next( c, s->unit, Checker_child( c, s->unit, s->node ) ) ) ) return false;
+    if ( !( ElementInfo_isFsm( s->type ) ? tryCheckFsm( c, index ) : tryCheckShiftLogic( c, index ) ) ) return false;
+    c->symbolState[ index ] = SYMBOL_CHECKED;
+    return true;
+}
+
+// `component.port`, one of a controller's outputs (§4.7).
+static bool tryInferControllerPort( Checker *c, Site site, uint32_t node, const Symbol *s, const PortInfo *port, uint32_t count )
+{
+    uint32_t at    = Checker_at( c, site.unit, node );
+    uint32_t index = (uint32_t)( s - c->model->symbols );
+    if ( port->kind == PORT_SIGNAL || port->kind == PORT_BOOL )
+    {
+        return Checker_failAt( c, site.unit, at, "not implemented yet: reading '%.*s.%s', a signal input", (int)s->length, s->name, port->name );
+    }
+    if ( count > 1 ) return Checker_failAt( c, site.unit, at, "'%.*s.%s' is a signal, which has no members (§4.7)", (int)s->length, s->name, port->name );
+    if ( !tryCheckController( c, index, site.unit, at ) ) return false;
+
+    double    factor;
+    Dimension dimension = Checker_portBasis( c, s, port, &factor );
+    ValueType type      = port->kind == PORT_BOOL_OUTPUT ? TYPE_BOOL : port->kind == PORT_GEAR_OUTPUT ? TYPE_GEAR : TYPE_SCALAR;
+    Checker_setValue( c, site.unit, node, type, dimension );
+    if ( type == TYPE_GEAR )
+    {
+        uint32_t up = Model_propertyValue( c->model, s->unit, Model_findProperty( c->model, index, "up" ) );
+        Checker_value( c, site.unit, node )->rows = Checker_value( c, s->unit, up )->rows + 1;
+    }
+    return true;
+}
+
 // The port of `component` that a path's first segment names. Reports one it
 // doesn't have (§4.5).
 static const PortInfo *Checker_port( Checker *c, uint32_t unit, const Symbol *component, uint32_t name )
@@ -1596,6 +1934,7 @@ static bool tryInferPortPath( Checker *c, Site site, uint32_t node, const Symbol
                               const uint32_t *names, uint32_t count )
 {
     uint32_t at = Checker_at( c, site.unit, node );
+    if ( ElementInfo_isController( component->type ) ) return tryInferControllerPort( c, site, node, component, port, count );
     if ( port->kind != PORT_ROTATIONAL )
     {
         return Checker_failAt( c, site.unit, at, "not implemented yet: reading '%.*s.%s', a signal input",
@@ -2248,7 +2587,12 @@ static bool Checker_isLabel( Checker *c, uint32_t unit, uint32_t value, const Pr
 static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
 {
     if ( property->space != VALUE_EXPRESSION ) return true;
-    if ( Checker_isLabel( c, site.unit, value, property ) ) return true;
+    if ( Checker_isLabel( c, site.unit, value, property ) )
+    {
+        if ( property->dimension != DIM_RATE_OR_PERIOD ) return true;
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "this controller is sampled, so its '%s:' takes a frequency or a "
+                               "period, as in '50 Hz' or '20 ms', and not 'continuous' (§4.7, D77)", property->name );
+    }
     if ( property->type == TYPE_SPATIAL ) return tryCheckSpatialProperty( c, site, value, property );
 
     bool      any    = property->dimension == DIM_ANY || property->dimension == DIM_RATE_OR_PERIOD;
@@ -2259,6 +2603,10 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
     uint32_t   at = Checker_at( c, site.unit, value );
 
     Checker_coerce( v, property->type );
+    if ( v->type == TYPE_MAP && property->type == TYPE_LIST )
+    {
+        return Checker_failAt( c, site.unit, at, "not implemented yet: thresholds that vary, as with the throttle; '%s:' takes a list of speeds (§4.7, D81)", property->name );
+    }
     if ( v->type != property->type )
     {
         char type[64];
@@ -2376,8 +2724,28 @@ static bool tryCheckTimeMap( Checker *c, Site site, uint32_t source )
     return true;
 }
 
+// `gearbox.gear <- shifter.gear;`: every gear that the shift_logic picks must
+// be one of the transmission's (D81), which changes gear through a clutch, so
+// it needs a capacity (D232).
+static bool tryCheckShifting( Checker *c, Site site, uint32_t component, uint32_t source )
+{
+    const Symbol *s     = &c->model->symbols[ component ];
+    uint32_t      at    = Checker_at( c, site.unit, source );
+    uint32_t      gears = Checker_value( c, site.unit, source )->rows;
+    for ( uint32_t gear = 1 ; gear <= gears ; gear++ )
+    {
+        if ( Model_findGear( c->model, component, gear ) != 0 ) continue;
+        return Checker_failAt( c, site.unit, at, "this picks among gears 1 to %u, and the 'ratios' of '%.*s' has no gear %u (§4.7, D81)",
+                               gears, (int)s->length, s->name, gear );
+    }
+    if ( Model_findProperty( c->model, component, "capacity" ) != 0 ) return true;
+    return Checker_failAt( c, site.unit, at, "'%.*s' changes gear during the run, so it needs a 'capacity:', the most torque it passes at its "
+                           "input: a new gear slips at that until the speeds fit it (§4.5, D232)", (int)s->length, s->name );
+}
+
 // `gearbox.gear <- 2;` (§3.8, D59): a label of the transmission's ratios, or
-// `N`. Name resolution has marked the labels that are names.
+// `N`. Name resolution has marked the labels that are names. Or a gear that a
+// shift_logic picks.
 static bool tryCheckGear( Checker *c, Site site, uint32_t component, uint32_t source )
 {
     const Symbol *s  = &c->model->symbols[ component ];
@@ -2385,8 +2753,10 @@ static bool tryCheckGear( Checker *c, Site site, uint32_t component, uint32_t so
     if ( Checker_info( c, site.unit, source )->role == ROLE_LABEL ) return true;
     if ( Checker_kind( c, site.unit, source ) != NODE_NUMBER )
     {
-        return Checker_failAt( c, site.unit, at, "not implemented yet: a gear that isn't one of the labels of '%.*s', written out",
-                               (int)s->length, s->name );
+        if ( !tryInfer( c, site, source, NULL ) ) return false;
+        if ( Checker_value( c, site.unit, source )->type == TYPE_GEAR ) return tryCheckShifting( c, site, component, source );
+        return Checker_failAt( c, site.unit, at, "not implemented yet: a gear that is neither one of the labels of '%.*s', written out, "
+                               "nor a shift_logic's", (int)s->length, s->name );
     }
     uint32_t    token = Checker_node( c, site.unit, source )->token;
     uint32_t    length;
@@ -2398,21 +2768,37 @@ static bool tryCheckGear( Checker *c, Site site, uint32_t component, uint32_t so
 
 // `component.port <- source;` (§3.7): a signal input takes a signal of its own
 // dimension, a gear takes a label, and a friction device's command a
-// dimensionless signal or the label `true` or `false` (D230), which name
-// resolution has marked.
+// dimensionless signal or a `bool` (D230). An fsm's `bool` input takes only a
+// `bool` (D234). Name resolution has marked the labels `true` and `false`.
 static bool tryCheckPortDriver( Checker *c, Site site, uint32_t target, const Symbol *s, const PortInfo *port, uint32_t source )
 {
     if ( port->kind == PORT_GEAR ) return tryCheckGear( c, site, (uint32_t)( s - c->model->symbols ), source );
-    if ( port->kind == PORT_COMMAND && Checker_info( c, site.unit, source )->role == ROLE_LABEL ) return true;
-    if ( port->kind != PORT_SIGNAL && port->kind != PORT_COMMAND )
+    bool takesBool = port->kind == PORT_COMMAND || port->kind == PORT_BOOL;
+    if ( takesBool && Checker_info( c, site.unit, source )->role == ROLE_LABEL ) return true;
+    if ( port->kind == PORT_OUTPUT || port->kind == PORT_BOOL_OUTPUT || port->kind == PORT_GEAR_OUTPUT )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, target ), "'%.*s.%s' is an output, and '<-' binds only a signal input (§3.7)",
+                               (int)s->length, s->name, port->name );
+    }
+    if ( port->kind != PORT_SIGNAL && !takesBool )
     {
         return Checker_failAt( c, site.unit, Checker_at( c, site.unit, target ), "'%.*s.%s' is a %s port, and '<-' binds only a signal input (§3.7)",
                                (int)s->length, s->name, port->name, port->kind == PORT_BODY ? "body" : "rotational" );
     }
 
-    Dimension wanted = ExpectedDimension_value( port->dimension );
+    if ( ElementInfo_isController( s->type ) && !tryCheckController( c, (uint32_t)( s - c->model->symbols ), site.unit, Checker_at( c, site.unit, target ) ) ) return false;
+    double    factor;
+    Dimension wanted = Checker_portBasis( c, s, port, &factor );
     if ( !tryInfer( c, site, source, &wanted ) ) return false;
     const ValueInfo *v = Checker_value( c, site.unit, source );
+    if ( v->type == TYPE_BOOL && takesBool ) return true;
+    if ( port->kind == PORT_BOOL )
+    {
+        char type[64];
+        ValueInfo_formatType( v, type, sizeof( type ) );
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, source ), "'%.*s.%s' takes a 'bool', and this is a %s (§4.7, D234)",
+                               (int)s->length, s->name, port->name, type );
+    }
     if ( v->type == TYPE_MAP && !tryCheckTimeMap( c, site, source ) ) return false;
     if ( ( v->type != TYPE_SCALAR && v->type != TYPE_MAP ) || !Dimension_equal( &v->dimension, &wanted ) )
     {
@@ -2577,6 +2963,7 @@ static bool tryCheckElementValue( Checker *c, Site site, uint32_t value )
     {
         for ( uint32_t s = Checker_child( c, site.unit, rest ) ; s != 0 ; s = Checker_next( c, site.unit, s ) )
         {
+            if ( Checker_kind( c, site.unit, s ) == NODE_SCOPE ) continue;               // an fsm's, for tryCheckFsm
             if ( !tryCheckPropertyStatement( c, site, s ) ) return false;
         }
         return true;
@@ -2656,6 +3043,10 @@ static bool tryCheckStatement( Checker *c, uint32_t unit, uint32_t statement, ui
     case NODE_DECLARATION:
         if ( info->role == ROLE_OPEN ) return true;
         if ( info->role == ROLE_PROPERTY ) return tryCheckPropertyStatement( c, site, statement );
+        if ( info->role == ROLE_INSTANCE && ElementInfo_isController( c->model->symbols[ info->symbol ].type ) )
+        {
+            return tryCheckController( c, info->symbol, unit, Checker_at( c, unit, statement ) );
+        }
         return tryCheckElementValue( c, site, value );
 
     case NODE_DRIVE:

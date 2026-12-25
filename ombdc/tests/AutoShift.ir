@@ -1,0 +1,41 @@
+system 0 autoShift axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bWheel system 0 mass 80 cg (0 0 0) inertia (4 0 0) (0 2.5 0) (0 0 2.5)
+body 2 engine.case system 0 mass 100 cg (1 0 0) inertia (5 0 0) (0 5 0) (0 0 5)
+body 3 gearbox.case system 0 mass 50 cg (0.5 0 0) inertia (2 0 0) (0 2 0) (0 0 2)
+joint 0 lock lock world -> engine.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 1 fixed lock engine.case -> gearbox.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 2 jBearing revolute world -> bWheel origin (0 0 0) x (0 1 0) y (0 0 1) z (1 0 0)
+rotor 0 engine.crank axis (1 0 0) inertia 0.2
+rotor 1 gearbox.output axis (1 0 0) inertia 0
+tie rotor 1 to bWheel
+gear gearbox rotor 0 -> 1 by #1 ratios [4 2 1] capacity 150 case gearbox.case
+map 0 engineTorque linear clamp in [0 1] in [0 628.3185307179587] out [-60 -60 ; 100 100]
+engine engine rotor 0 case engine.case torque map 0 of (throttle, spin) throttle #8
+signal 1 = shifter.gear held : gear 1
+signal 2 = governor.fuel held : scalar 1
+signal 3 = governor.cutting held : bool 1
+signal 4 = foot.pedal held : scalar 1
+signal 5 = time : scalar T
+signal 6 wheel_speed = jBearing.angle.vel : scalar T-1 A
+signal 7 = spin of rotor 1 in gearbox.case : scalar T-1 A
+signal 8 = #4 * #2 : scalar 1
+signal 9 engine_speed = spin of rotor 0 in engine.case : scalar T-1 A
+shift_logic shifter period 0.02 speed #7 up [50.26548245743669 102.62536001726657] down [31.41592653589793 71.20943348136863]
+fsm governor period 0.01 speed #6 initial free
+state governor.free fuel 1 cutting 0
+when #6 > 125.66370614359172 -> cut
+state governor.cut fuel 0 cutting 1
+when #6 < 119.38052083641213 -> free
+fsm foot period 0.1 t #5 initial down
+state foot.down pedal 1
+when #5 > 4.45 -> lifted
+state foot.lifted pedal 0
+output engine_speed <- #9
+output wheel_speed <- #6
+output shifter.gear <- #1
+output governor.cutting <- #3
+output foot.pedal <- #4
+horizon 10
+output period 0.01

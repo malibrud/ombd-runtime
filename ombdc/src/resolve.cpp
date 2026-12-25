@@ -1005,6 +1005,7 @@ static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const Elemen
             if ( lawCount != NULL ) ( *lawCount )++;             // the axis lines are the map's law
             continue;
         }
+        if ( Loader_kind( l, unit, s ) == NODE_SCOPE && ElementInfo_isFsm( type ) ) continue;    // for tryBindFsm
         if ( Loader_kind( l, unit, s ) != NODE_DECLARATION || Loader_kind( l, unit, key ) != NODE_NAME )
         {
             return Loader_failAt( l, unit, Loader_at( l, unit, s ), "not implemented yet: a statement other than "
@@ -1219,6 +1220,11 @@ static bool tryClassifyEquals( Loader *l, uint32_t s )
                                       "so this '=' could copy the value or define a '%.*s' (D199)",
                                       (int)length, name, (int)length, name );
             }
+            if ( ElementInfo_isController( m->symbols[ type ].type ) )
+            {
+                return Loader_failAt( l, unit, Loader_at( l, unit, head ), "not implemented yet: a shared definition of a controller; "
+                                      "declare each one with ':'" );
+            }
         }
         else
         {
@@ -1344,6 +1350,353 @@ static bool tryDeclareCase( Loader *l, uint32_t s )
     return true;
 }
 
+//////////////////////////////////////////////////////////////////////////////
+// Controllers (§4.7)
+//////////////////////////////////////////////////////////////////////////////
+
+// Give controller `s` a copy of its type's entry, with `count` ports. The
+// copy, its ports and their names are one allocation, which Model_free frees.
+static void Loader_setPorts( Loader *l, uint32_t s, const PortInfo *ports, const uint32_t *lengths, uint32_t count )
+{
+    Symbol *symbol = &l->model->symbols[ s ];
+    size_t  bytes  = sizeof( ElementInfo ) + count * sizeof( PortInfo );
+    size_t  size   = bytes;
+    for ( uint32_t i = 0 ; i < count ; i++ ) size += (size_t)lengths[i] + 1;
+
+    ElementInfo *element = (ElementInfo *)malloc( size );
+    if ( element == NULL )
+    {
+        fprintf( stderr, "ombdc: out of memory\n" );
+        exit( 1 );
+    }
+    PortInfo *copy = (PortInfo *)( element + 1 );
+    char     *name = (char *)element + bytes;
+    for ( uint32_t i = 0 ; i < count ; i++ )
+    {
+        copy[i]      = ports[i];
+        copy[i].name = name;
+        memcpy( name, ports[i].name, lengths[i] );
+        name[ lengths[i] ] = '\0';
+        name += lengths[i] + 1;
+    }
+    *element           = *symbol->type;
+    element->ports     = copy;
+    element->portCount = count;
+    symbol->type       = element;
+}
+
+// Is this expression a run of units, as `rad/s` or `N-m`? What the names are
+// is checked with the other units (§3.5).
+static bool Loader_isBasis( const Loader *l, uint32_t unit, uint32_t node )
+{
+    const Token *tokens = l->model->units[ unit ].tokens.data;
+    uint32_t     last   = Loader_node( l, unit, node )->lastToken;
+    uint32_t     i      = Loader_at( l, unit, node );
+    for ( ;; )
+    {
+        if ( i > last || tokens[i].kind != TOK_IDENT ) return false;
+        i++;
+        if ( i <= last && tokens[i].kind == TOK_CARET )
+        {
+            if ( i + 1 > last || tokens[ i + 1 ].kind != TOK_NUMBER ) return false;
+            i += 2;
+        }
+        if ( i > last ) return true;
+        if ( tokens[i].kind != TOK_MINUS && tokens[i].kind != TOK_SLASH ) return false;
+        i++;
+    }
+}
+
+// One statement `name: value;` in an fsm: its value, or 0 when it isn't one plain value.
+static uint32_t Loader_plainValue( const Loader *l, uint32_t unit, uint32_t statement )
+{
+    uint32_t items = Loader_next( l, unit, Loader_child( l, unit, statement ) );
+    if ( Loader_kind( l, unit, items ) != NODE_ITEMS || Loader_next( l, unit, items ) != 0 ) return 0;
+    uint32_t first = Loader_child( l, unit, items );
+    if ( Loader_next( l, unit, first ) != 0 || Loader_kind( l, unit, first ) == NODE_PROPERTY ) return 0;
+    return first;
+}
+
+static bool Loader_isBoolLabel( const Loader *l, uint32_t unit, uint32_t node )
+{
+    if ( Loader_kind( l, unit, node ) != NODE_NAME ) return false;
+    uint32_t token = Loader_node( l, unit, node )->token;
+    return Loader_tokenIs( l, unit, token, "true" ) || Loader_tokenIs( l, unit, token, "false" );
+}
+
+// The ports that an fsm's `inputs` and `outputs` declare (D78, D79, D234).
+static bool tryDeclarePorts( Loader *l, uint32_t s, const uint32_t blocks[2] )
+{
+    uint32_t unit  = l->model->symbols[ s ].unit;
+    uint32_t count = 0;
+    for ( uint32_t b = 0 ; b < 2 ; b++ )
+    {
+        for ( uint32_t e = blocks[b] != 0 ? Loader_child( l, unit, blocks[b] ) : 0 ; e != 0 ; e = Loader_next( l, unit, e ) ) count++;
+    }
+    PortInfo *ports   = (PortInfo *)calloc( (size_t)count + 1, sizeof( PortInfo ) );
+    uint32_t *lengths = (uint32_t *)calloc( (size_t)count + 1, sizeof( uint32_t ) );
+    if ( ports == NULL || lengths == NULL )
+    {
+        fprintf( stderr, "ombdc: out of memory\n" );
+        exit( 1 );
+    }
+
+    bool     ok   = true;
+    uint32_t made = 0;
+    for ( uint32_t b = 0 ; ok && b < 2 ; b++ )
+    {
+        const char *what = b == 0 ? "input" : "output";
+        for ( uint32_t e = blocks[b] != 0 ? Loader_child( l, unit, blocks[b] ) : 0 ; ok && e != 0 ; e = Loader_next( l, unit, e ) )
+        {
+            uint32_t key   = Loader_child( l, unit, e );
+            NodeKind kind  = Loader_kind( l, unit, e );
+            uint32_t basis = kind == NODE_DECLARATION ? Loader_plainValue( l, unit, e ) : 0;
+            if ( ( kind != NODE_REFERENCE && basis == 0 ) || Loader_kind( l, unit, key ) != NODE_NAME )
+            {
+                ok = Loader_failAt( l, unit, Loader_at( l, unit, e ), "an fsm's %s is written 'name;', 'name: rpm;' or 'name: bool;' (§4.7, D78)", what );
+                break;
+            }
+            bool isBool = basis != 0 && Loader_kind( l, unit, basis ) == NODE_NAME
+                          && Loader_tokenIs( l, unit, Loader_node( l, unit, basis )->token, "bool" );
+            if ( basis != 0 && !isBool && !Loader_isBasis( l, unit, basis ) )
+            {
+                ok = Loader_failAt( l, unit, Loader_at( l, unit, basis ), "an fsm's %s takes units, as in 'speed: rpm;', or 'bool' (§4.7, D79)", what );
+                break;
+            }
+
+            uint32_t token = Loader_node( l, unit, key )->token;
+            PortInfo *port = &ports[ made ];
+            port->name = Loader_text( l, unit, token, &lengths[ made ] );
+            port->kind = b == 0 ? ( isBool ? PORT_BOOL : PORT_SIGNAL ) : ( isBool ? PORT_BOOL_OUTPUT : PORT_OUTPUT );
+            port->node = isBool ? 0 : basis;
+            if ( Loader_isBoolLabel( l, unit, key ) )
+            {
+                ok = Loader_failAt( l, unit, token, "'%.*s' is a label of 'bool', so no port takes it as a name (D124)", (int)lengths[ made ], port->name );
+                break;
+            }
+            for ( uint32_t i = 0 ; ok && i < made ; i++ )
+            {
+                if ( lengths[i] != lengths[ made ] || memcmp( ports[i].name, port->name, lengths[i] ) != 0 ) continue;
+                ok = Loader_failAt( l, unit, token, "the fsm already has a port '%.*s'; its inputs and outputs share one set of names (§4.7)",
+                                    (int)lengths[i], port->name );
+            }
+            Loader_info( l, unit, e )->role = ROLE_PORT;
+            made++;
+        }
+    }
+    if ( ok ) Loader_setPorts( l, s, ports, lengths, made );
+    free( ports );
+    free( lengths );
+    return ok;
+}
+
+// The names in a guard, which reads only the fsm's inputs (D78).
+static bool tryResolveGuard( Loader *l, uint32_t s, uint32_t node )
+{
+    const Symbol *symbol = &l->model->symbols[ s ];
+    uint32_t      unit   = symbol->unit;
+    NodeKind      kind   = Loader_kind( l, unit, node );
+    if ( kind == NODE_NUMBER || kind == NODE_QUANTITY ) return true;
+    if ( kind == NODE_UNARY || kind == NODE_BINARY )
+    {
+        for ( uint32_t c = Loader_child( l, unit, node ) ; c != 0 ; c = Loader_next( l, unit, c ) )
+        {
+            if ( !tryResolveGuard( l, s, c ) ) return false;
+        }
+        return true;
+    }
+    if ( kind != NODE_NAME && kind != NODE_ACCESS )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, node ), "not implemented yet: this form in a guard; "
+                              "a guard compares inputs and numbers, joined by 'and', 'or' and 'not' (§4.7, D78)" );
+    }
+
+    uint32_t        length = 0;
+    const char     *text   = Loader_text( l, unit, Loader_at( l, unit, node ), &length );
+    const PortInfo *port   = kind == NODE_NAME ? ElementInfo_findPort( symbol->type, text, length ) : NULL;
+    if ( port != NULL && ( port->kind == PORT_SIGNAL || port->kind == PORT_BOOL ) )
+    {
+        Loader_info( l, unit, node )->role = ROLE_PORT;
+        return true;
+    }
+    if ( port == NULL && Loader_isBoolLabel( l, unit, node ) )
+    {
+        Loader_info( l, unit, node )->role = ROLE_LABEL;
+        return true;
+    }
+    if ( port != NULL )
+    {
+        return Loader_failAt( l, unit, Loader_at( l, unit, node ), "'%.*s' is an output of '%.*s'; a guard reads only the fsm's inputs (§4.7, D78)",
+                              (int)length, text, (int)symbol->length, symbol->name );
+    }
+    return Loader_failAt( l, unit, Loader_at( l, unit, node ), "'%.*s' is not an input of '%.*s'; a guard reads only the fsm's inputs, "
+                          "so list it in 'inputs' and bind it with '<-' (§4.7, D78)", (int)length, text, (int)symbol->length, symbol->name );
+}
+
+// A name that must be one of the fsm's states: `initial:`, or a transition's target.
+static bool tryResolveState( Loader *l, uint32_t s, uint32_t node )
+{
+    uint32_t unit = l->model->symbols[ s ].unit;
+    uint32_t at   = Loader_at( l, unit, node );
+    if ( Loader_kind( l, unit, node ) != NODE_NAME ) return Loader_failAt( l, unit, at, "this takes the name of a state (§4.7)" );
+    if ( Model_findState( l->model, s, at ) == 0 )
+    {
+        uint32_t    length;
+        const char *text = Loader_text( l, unit, at, &length );
+        return Loader_failAt( l, unit, at, "'%.*s' has no state '%.*s' (§4.7, D150)", (int)l->model->symbols[ s ].length, l->model->symbols[ s ].name,
+                              (int)length, text );
+    }
+    Loader_info( l, unit, node )->role = ROLE_STATE;
+    return true;
+}
+
+// One state: `name { output: value; when guard -> next; }` (§4.7).
+static bool tryBindState( Loader *l, uint32_t s, uint32_t state )
+{
+    const Symbol *symbol = &l->model->symbols[ s ];
+    uint32_t      unit   = symbol->unit;
+    uint32_t      name   = Loader_child( l, unit, state );
+    uint32_t      block  = Loader_next( l, unit, name );
+    uint32_t      token  = Loader_node( l, unit, name )->token;
+    uint32_t      length;
+    const char   *text   = Loader_text( l, unit, token, &length );
+    if ( Model_findState( l->model, s, token ) != state )
+    {
+        return Loader_failAt( l, unit, token, "'%.*s' already has a state '%.*s' (§4.7, D150)", (int)symbol->length, symbol->name, (int)length, text );
+    }
+    Loader_info( l, unit, state )->role = ROLE_STATE;
+
+    for ( uint32_t e = Loader_child( l, unit, block ) ; e != 0 ; e = Loader_next( l, unit, e ) )
+    {
+        uint32_t first = Loader_child( l, unit, e );
+        if ( Loader_kind( l, unit, e ) == NODE_WHEN )
+        {
+            if ( !tryResolveGuard( l, s, first ) || !tryResolveState( l, s, Loader_next( l, unit, first ) ) ) return false;
+            continue;
+        }
+        if ( Loader_kind( l, unit, e ) != NODE_DECLARATION || Loader_kind( l, unit, first ) != NODE_NAME )
+        {
+            return Loader_failAt( l, unit, Loader_at( l, unit, e ), "a state holds its outputs, as 'locked: true;', and transitions, "
+                                                                    "as 'when sr < 0.85 -> open;' (§4.7, D167)" );
+        }
+
+        uint32_t        at = Loader_node( l, unit, first )->token;
+        uint32_t        outputLength;
+        const char     *output = Loader_text( l, unit, at, &outputLength );
+        const PortInfo *port   = ElementInfo_findPort( symbol->type, output, outputLength );
+        if ( port == NULL || ( port->kind != PORT_OUTPUT && port->kind != PORT_BOOL_OUTPUT ) )
+        {
+            return Loader_failAt( l, unit, at, "'%.*s' is not an output of '%.*s'; a state sets the fsm's outputs (§4.7, D167)",
+                                  (int)outputLength, output, (int)symbol->length, symbol->name );
+        }
+        for ( uint32_t p = Loader_child( l, unit, block ) ; p != e ; p = Loader_next( l, unit, p ) )
+        {
+            if ( Loader_info( l, unit, p )->role != ROLE_SETTING || !Loader_tokenIs( l, unit, Loader_at( l, unit, p ), port->name ) ) continue;
+            return Loader_failAt( l, unit, at, "the state '%.*s' sets '%s' twice (§4.7, D157)", (int)length, text, port->name );
+        }
+        uint32_t value = Loader_plainValue( l, unit, e );
+        if ( value == 0 ) return Loader_failAt( l, unit, at, "the output '%s' takes one value (§4.7, D167)", port->name );
+        if ( port->kind == PORT_BOOL_OUTPUT )
+        {
+            if ( !Loader_isBoolLabel( l, unit, value ) )
+            {
+                return Loader_failAt( l, unit, Loader_at( l, unit, value ), "'%s' is a 'bool', so it takes 'true' or 'false' (§4.7, D124)", port->name );
+            }
+            Loader_info( l, unit, value )->role = ROLE_LABEL;
+        }
+        Loader_info( l, unit, e )->role = ROLE_SETTING;
+    }
+
+    for ( uint32_t p = 0 ; p < symbol->type->portCount ; p++ )
+    {
+        const PortInfo *port = &symbol->type->ports[p];
+        if ( port->kind != PORT_OUTPUT && port->kind != PORT_BOOL_OUTPUT ) continue;
+        bool set = false;
+        for ( uint32_t e = Loader_child( l, unit, block ) ; e != 0 ; e = Loader_next( l, unit, e ) )
+        {
+            if ( Loader_info( l, unit, e )->role == ROLE_SETTING && Loader_tokenIs( l, unit, Loader_at( l, unit, e ), port->name ) ) set = true;
+        }
+        if ( !set )
+        {
+            return Loader_failAt( l, unit, token, "the state '%.*s' doesn't set '%s'; every state sets every output (§4.7, D157)", (int)length, text, port->name );
+        }
+    }
+    return true;
+}
+
+// An fsm's `inputs`, `outputs` and `states`. Its properties are bound already.
+static bool tryBindFsm( Loader *l, uint32_t s, uint32_t value )
+{
+    static const char *names[3] = { "inputs", "outputs", "states" };
+
+    uint32_t unit      = l->model->symbols[ s ].unit;
+    uint32_t at        = l->model->symbols[ s ].token;
+    uint32_t blocks[3] = { 0, 0, 0 };
+    if ( Loader_kind( l, unit, value ) != NODE_TYPED_BLOCK )
+    {
+        return Loader_failAt( l, unit, at, "an fsm has 'inputs', 'outputs' and 'states' blocks, so it is written in block form (§4.7)" );
+    }
+    uint32_t body = Loader_next( l, unit, Loader_child( l, unit, value ) );
+    for ( uint32_t e = Loader_child( l, unit, body ) ; e != 0 ; e = Loader_next( l, unit, e ) )
+    {
+        if ( Loader_kind( l, unit, e ) != NODE_SCOPE ) continue;
+        uint32_t name  = Loader_node( l, unit, Loader_child( l, unit, e ) )->token;
+        uint32_t which = 0;
+        while ( which < 3 && !Loader_tokenIs( l, unit, name, names[ which ] ) ) which++;
+        uint32_t    length;
+        const char *text = Loader_text( l, unit, name, &length );
+        if ( which == 3 )
+        {
+            return Loader_failAt( l, unit, name, "'%.*s' is not a block of an fsm, which has 'inputs', 'outputs' and 'states' (§4.7)", (int)length, text );
+        }
+        if ( blocks[ which ] != 0 ) return Loader_failAt( l, unit, name, "this fsm has two '%s' blocks (§4.7)", names[ which ] );
+        blocks[ which ] = Loader_next( l, unit, Loader_child( l, unit, e ) );
+        Loader_info( l, unit, e )->role = ROLE_SECTION;
+    }
+    if ( blocks[1] == 0 || Loader_child( l, unit, blocks[1] ) == 0 ) return Loader_failAt( l, unit, at, "an fsm needs at least one output (§4.7)" );
+    if ( blocks[2] == 0 || Loader_child( l, unit, blocks[2] ) == 0 ) return Loader_failAt( l, unit, at, "an fsm needs at least one state (§4.7)" );
+    if ( !tryDeclarePorts( l, s, blocks ) ) return false;
+
+    for ( uint32_t state = Loader_child( l, unit, blocks[2] ) ; state != 0 ; state = Loader_next( l, unit, state ) )
+    {
+        if ( !tryBindState( l, s, state ) ) return false;
+    }
+    for ( uint32_t e = Loader_child( l, unit, body ) ; e != 0 ; e = Loader_next( l, unit, e ) )
+    {
+        const NodeInfo *info = Loader_info( l, unit, e );
+        if ( info->role != ROLE_PROPERTY || info->property->space != VALUE_STATE ) continue;
+        if ( !tryResolveState( l, s, Loader_plainValue( l, unit, e ) ) ) return false;
+    }
+    return true;
+}
+
+// A shift_logic's ports: the speed it reads, in its `speed:` basis, and the gear it picks (§4.7).
+static bool tryBindShiftLogic( Loader *l, uint32_t s, uint32_t value )
+{
+    uint32_t unit  = l->model->symbols[ s ].unit;
+    uint32_t rest  = Loader_next( l, unit, Loader_child( l, unit, value ) );
+    bool     block = Loader_kind( l, unit, value ) == NODE_TYPED_BLOCK;
+    uint32_t basis = 0;
+    for ( uint32_t p = block ? Loader_child( l, unit, rest ) : rest ; p != 0 ; p = Loader_next( l, unit, p ) )
+    {
+        const NodeInfo *info = Loader_info( l, unit, p );
+        if ( info->role != ROLE_PROPERTY || info->property->space != VALUE_BASIS ) continue;
+        basis = block ? Loader_plainValue( l, unit, p ) : Loader_next( l, unit, Loader_child( l, unit, p ) );
+        if ( Loader_isBasis( l, unit, basis ) ) continue;
+        return Loader_failAt( l, unit, Loader_at( l, unit, basis ), "'speed:' takes the units of the speed it reads, as in 'speed: rpm;' (§4.7, D79)" );
+    }
+
+    PortInfo       ports[2]   = {};
+    const uint32_t lengths[2] = { 5, 4 };
+    ports[0].name = "speed";
+    ports[0].kind = PORT_SIGNAL;
+    ports[0].node = basis;
+    ports[1].name = "gear";
+    ports[1].kind = PORT_GEAR_OUTPUT;
+    Loader_setPorts( l, s, ports, lengths, 2 );
+    return true;
+}
+
 // `key: head, …;` where `key` is no property: its head must be a built-in
 // type, a user definition or a unit basis (§3.3).
 static bool tryClassifyColon( Loader *l, uint32_t s )
@@ -1422,7 +1775,7 @@ static bool tryClassifyColon( Loader *l, uint32_t s )
     }
 
     // A component's housing is a body, and a body stands in a system (§3.2).
-    if ( element->portCount > 0 && m->scopes[ scope ].kind != SCOPE_SYSTEM )
+    if ( ( element->portCount > 0 || ElementInfo_isController( element ) ) && m->scopes[ scope ].kind != SCOPE_SYSTEM )
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, key ), "not implemented yet: a component declared anywhere but in a system" );
     }
@@ -1432,6 +1785,8 @@ static bool tryClassifyColon( Loader *l, uint32_t s )
     Loader_markHead( l, unit, head, type );
 
     if ( !tryBindValue( l, unit, value, element, mode, NULL ) ) return false;
+    if ( ElementInfo_isFsm( element ) )        return tryBindFsm( l, s, value );
+    if ( ElementInfo_isShiftLogic( element ) ) return tryBindShiftLogic( l, s, value );
     return element->portCount == 0 || tryDeclareCase( l, s );
 }
 
@@ -1610,7 +1965,8 @@ static bool tryCheckAxesCode( Loader *l, uint32_t unit, uint32_t value )
 // A property's value is looked up in the space the catalog gives it.
 static bool tryResolvePropertyValue( Loader *l, uint32_t unit, uint32_t value, const PropertyInfo *property, uint32_t scope )
 {
-    if ( property->space == VALUE_UNIT ) return true;            // units are checked with §3.5
+    if ( property->space == VALUE_UNIT || property->space == VALUE_BASIS ) return true;   // units are checked with §3.5
+    if ( property->space == VALUE_STATE ) return true;           // tryBindFsm has found it
     if ( property->space == VALUE_AXES ) return tryCheckAxesCode( l, unit, value );
     if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS || property->space == VALUE_CLUTCH )
     {
@@ -2053,7 +2409,7 @@ static bool tryResolveUses( Loader *l, uint32_t unit, uint32_t block )
 // `target <- source;`. A label resolves only against an expected discrete
 // type (§3.8), so the name of a gear bound into a transmission's `gear` is
 // read as that label, and only another name as a signal. A friction device's
-// command takes `true` and `false` the same way (D230).
+// command and an fsm's `bool` input take `true` and `false` the same way (D230, D234).
 static bool tryResolveDrive( Loader *l, uint32_t unit, uint32_t target, uint32_t source, uint32_t scope )
 {
     if ( !tryResolveExpression( l, unit, target, scope ) ) return false;
@@ -2069,14 +2425,10 @@ static bool tryResolveDrive( Loader *l, uint32_t unit, uint32_t target, uint32_t
             return true;
         }
     }
-    if ( port != NULL && port->kind == PORT_COMMAND && Loader_kind( l, unit, source ) == NODE_NAME )
+    if ( port != NULL && ( port->kind == PORT_COMMAND || port->kind == PORT_BOOL ) && Loader_isBoolLabel( l, unit, source ) )
     {
-        uint32_t token = Loader_node( l, unit, source )->token;
-        if ( Loader_tokenIs( l, unit, token, "true" ) || Loader_tokenIs( l, unit, token, "false" ) )
-        {
-            Loader_info( l, unit, source )->role = ROLE_LABEL;
-            return true;
-        }
+        Loader_info( l, unit, source )->role = ROLE_LABEL;
+        return true;
     }
     return tryResolveExpression( l, unit, source, scope );
 }
@@ -2122,7 +2474,12 @@ static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, u
         return tryResolveElementValue( l, unit, second, scope );
 
     case NODE_DECLARATION:
-        if ( info->role == ROLE_OPEN ) return true;
+        if ( info->role == ROLE_OPEN || info->role == ROLE_PORT ) return true;
+        if ( info->role == ROLE_SETTING )                        // a state's value for an output (§4.7)
+        {
+            uint32_t item = Loader_child( l, unit, second );
+            return Loader_info( l, unit, item )->role == ROLE_LABEL || tryResolveExpression( l, unit, item, scope );
+        }
         if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_BODY )
         {
             return tryResolveBlock( l, unit, second, l->model->symbols[ info->symbol ].ownScope );
@@ -2151,7 +2508,7 @@ static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, u
         return tryResolveDrive( l, unit, first, second, scope );
 
     case NODE_REFERENCE:
-        return tryResolveExpression( l, unit, first, scope );
+        return info->role == ROLE_PORT || tryResolveExpression( l, unit, first, scope );
 
     case NODE_CHAIN:
         return tryResolveChain( l, unit, statement, scope );
@@ -2423,6 +2780,10 @@ void Model_free( Model *model )
     }
     for ( uint32_t s = 1 ; s < model->symbolCount ; s++ )
     {
+        const ElementInfo *type = model->symbols[ s ].type;
+        bool               own  = model->symbols[ s ].kind == SYM_INSTANCE && type != NULL && ElementInfo_isController( type );
+        if ( own && type != &Catalog_fsm && type != &Catalog_shiftLogic ) free( (void *)type );  // made by Loader_setPorts
+
         uint32_t body = model->symbols[ s ].caseBody;
         if ( body != 0 ) free( (void *)model->symbols[ body ].name );   // made by tryDeclareCase
     }
@@ -2454,25 +2815,63 @@ const PortInfo *Model_findPort( const Model *model, uint32_t unit, uint32_t acce
     return ElementInfo_findPort( s->type, u->source.text + name->offset, name->len );
 }
 
-bool Model_hasPort( const Model *model, uint32_t component, const PortInfo *port )
+uint32_t Model_findProperty( const Model *model, uint32_t element, const char *name )
 {
-    if ( port->property == NULL ) return true;
-    const Symbol *s     = &model->symbols[ component ];
+    const Symbol *s     = &model->symbols[ element ];
     const Unit   *u     = &model->units[ s->unit ];
     const Node   *nodes = u->ast.nodes;
     uint32_t      value = nodes[ nodes[ s->node ].child ].next;
-    if ( nodes[ value ].kind != NODE_TYPED_BLOCK ) return false;
-
-    uint32_t block = nodes[ nodes[ value ].child ].next;
-    for ( uint32_t p = nodes[ block ].child ; p != 0 ; p = nodes[ p ].next )
+    uint32_t      rest  = nodes[ nodes[ value ].child ].next;            // a typed block's block, or the items after the head
+    uint32_t      first = nodes[ value ].kind == NODE_TYPED_BLOCK ? nodes[ rest ].child : rest;
+    for ( uint32_t p = first ; p != 0 ; p = nodes[ p ].next )
     {
         const NodeInfo *info = &u->info[ p ];
-        if ( info->role == ROLE_PROPERTY && strcmp( info->property->name, port->property ) == 0 ) return true;
+        if ( info->role == ROLE_PROPERTY && strcmp( info->property->name, name ) == 0 ) return p;
     }
-    return false;
+    return 0;
+}
+
+uint32_t Model_propertyValue( const Model *model, uint32_t unit, uint32_t property )
+{
+    const Node *nodes = model->units[ unit ].ast.nodes;
+    uint32_t    value = nodes[ nodes[ property ].child ].next;
+    return nodes[ value ].kind == NODE_ITEMS ? nodes[ value ].child : value;
+}
+
+bool Model_hasPort( const Model *model, uint32_t component, const PortInfo *port )
+{
+    return port->property == NULL || Model_findProperty( model, component, port->property ) != 0;
 }
 
 uint32_t Model_findRatio( const Model *model, uint32_t component, uint32_t unit, uint32_t token )
+{
+    const Symbol *s      = &model->symbols[ component ];
+    const Node   *nodes  = model->units[ s->unit ].ast.nodes;
+    uint32_t      ratios = Model_findProperty( model, component, "ratios" );
+    if ( ratios == 0 ) return 0;
+    for ( uint32_t gear = nodes[ nodes[ nodes[ ratios ].child ].next ].child ; gear != 0 ; gear = nodes[ gear ].next )
+    {
+        if ( Model_sameLabel( model, s->unit, nodes[ nodes[ gear ].child ].token, unit, token ) ) return gear;
+    }
+    return 0;
+}
+
+uint32_t Model_findGear( const Model *model, uint32_t component, uint32_t number )
+{
+    const Symbol *s      = &model->symbols[ component ];
+    const Unit   *u      = &model->units[ s->unit ];
+    const Node   *nodes  = u->ast.nodes;
+    uint32_t      ratios = Model_findProperty( model, component, "ratios" );
+    if ( ratios == 0 ) return 0;
+    for ( uint32_t gear = nodes[ nodes[ nodes[ ratios ].child ].next ].child ; gear != 0 ; gear = nodes[ gear ].next )
+    {
+        const Token *t = &u->tokens.data[ nodes[ nodes[ gear ].child ].token ];
+        if ( t->kind == TOK_NUMBER && strtoul( u->source.text + t->offset, NULL, 10 ) == number ) return gear;
+    }
+    return 0;
+}
+
+uint32_t Model_findFsmBlock( const Model *model, uint32_t component, const char *name )
 {
     const Symbol *s     = &model->symbols[ component ];
     const Unit   *u     = &model->units[ s->unit ];
@@ -2480,15 +2879,25 @@ uint32_t Model_findRatio( const Model *model, uint32_t component, uint32_t unit,
     uint32_t      value = nodes[ nodes[ s->node ].child ].next;
     if ( nodes[ value ].kind != NODE_TYPED_BLOCK ) return 0;
 
-    uint32_t block = nodes[ nodes[ value ].child ].next;
-    for ( uint32_t p = nodes[ block ].child ; p != 0 ; p = nodes[ p ].next )
+    for ( uint32_t e = nodes[ nodes[ nodes[ value ].child ].next ].child ; e != 0 ; e = nodes[ e ].next )
     {
-        const NodeInfo *info = &u->info[ p ];
-        if ( info->role != ROLE_PROPERTY || info->property->space != VALUE_RATIOS ) continue;
-        for ( uint32_t gear = nodes[ nodes[ nodes[ p ].child ].next ].child ; gear != 0 ; gear = nodes[ gear ].next )
-        {
-            if ( Model_sameLabel( model, s->unit, nodes[ nodes[ gear ].child ].token, unit, token ) ) return gear;
-        }
+        if ( nodes[ e ].kind != NODE_SCOPE ) continue;
+        const Token *t = &u->tokens.data[ nodes[ nodes[ e ].child ].token ];
+        if ( t->len == strlen( name ) && memcmp( u->source.text + t->offset, name, t->len ) == 0 ) return nodes[ nodes[ e ].child ].next;
+    }
+    return 0;
+}
+
+uint32_t Model_findState( const Model *model, uint32_t component, uint32_t token )
+{
+    const Unit  *u      = &model->units[ model->symbols[ component ].unit ];
+    const Node  *nodes  = u->ast.nodes;
+    const Token *wanted = &u->tokens.data[ token ];
+    uint32_t     block  = Model_findFsmBlock( model, component, "states" );
+    for ( uint32_t state = block != 0 ? nodes[ block ].child : 0 ; state != 0 ; state = nodes[ state ].next )
+    {
+        const Token *t = &u->tokens.data[ nodes[ nodes[ state ].child ].token ];
+        if ( t->len == wanted->len && memcmp( u->source.text + t->offset, u->source.text + wanted->offset, t->len ) == 0 ) return state;
     }
     return 0;
 }
@@ -2514,7 +2923,7 @@ static const char *nodeRoleNames[] =
 {
     "NONE", "SYSTEM", "NAMESPACE", "SECTION", "BODY", "VALUE", "DEFINITION", "INSTANCE",
     "PROPERTY", "TYPE", "REFERENCE", "FUNCTION", "CONNECTOR", "PUBLISHED", "DEPENDENCY",
-    "OPEN", "LABEL",
+    "OPEN", "LABEL", "PORT", "STATE", "SETTING",
 };
 static_assert( sizeof( nodeRoleNames ) / sizeof( nodeRoleNames[0] ) == ROLE_COUNT,
                "nodeRoleNames must have one entry per NodeRole" );
@@ -2565,6 +2974,10 @@ static void Model_formatNode( const Model *m, uint32_t unit, uint32_t index, cha
         {
             const Token *t = &u->tokens.data[ node->token ];
             Model_append( buffer, size, used, " %.*s", (int)t->len, u->source.text + t->offset );
+        }
+        else if ( info->role == ROLE_PORT || info->role == ROLE_STATE || info->role == ROLE_SETTING )
+        {
+            Model_append( buffer, size, used, " %.*s", (int)at->len, u->source.text + at->offset );
         }
         else if ( symbol != NULL )
         {

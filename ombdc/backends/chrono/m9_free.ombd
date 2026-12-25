@@ -1,0 +1,91 @@
+// m9_free.ombd -- a test of a shifting gearbox's reactions (Unreal.md U28), not an example.
+//
+// An engine drives a wheel through a gearbox that shifts, and it has what
+// Examples/AutoShift.ombd's fixed housings would hide:
+//   - the housings turn freely on a hinge oblique to the spin axis, so the total
+//     angular momentum about the hinge stays zero, and a reaction that is missing,
+//     reversed or on the wrong axis shows;
+//   - the case's own spin is in the gearbox's law, whose speeds are relative to it;
+//   - in first gear the engine pulls harder than the gearbox's capacity, so that
+//     gear slips from the start, with no change of gear to begin it. Later it eases
+//     off, and the gears hold;
+//   - one gear turns the output backwards, by a negative ratio;
+//   - the axis is -x, so it has a sign to get right.
+//
+// Every cg is on the hinge, and every part is round about the spin axis, so the
+// spins alone move the housing. m9_check.cpp integrates the same laws separately.
+
+gravity: [0, 0, 0] m/s2;
+
+system m9_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bWheel { mass: 20 kg;  cg: o;  inertia: diag(1.0, 0.6, 0.6) kg-m2; }
+  }
+
+  maps {
+    engineTorque = map {
+      in  throttle: [0, 1];
+      in  rpm:      [0, 6000] rpm;
+      out torque:   [[ -10, -10 ; 60, 60 ]] N-m;
+    }
+  }
+
+  components {
+    engine: engine {
+      torque:  engineTorque;
+      inertia: 0.5 kg-m2;
+      axis:    [-1, 0, 0];
+      case:    { mass: 100 kg;  cg: o;  inertia: diag(4, 5, 4.5) kg-m2; }
+    }
+    gearbox: transmission {
+      ratios:   { R: -1.5; 1: 3.0; 2: 1.8; 3: -1.2; }
+      capacity: 20 N-m;
+      axis:     [-1, 0, 0];
+      case:     { mass: 30 kg;  cg: o;  inertia: diag(1, 1.2, 1.1) kg-m2; }
+    }
+  }
+
+  joints {
+    jCase:  revolute, at: o, axis: [3, 4, 0];
+    jWheel: revolute, at: o, axis: [1, 0, 0];
+  }
+
+  assembly {
+    world       <jCase>  engine.case <fixed> gearbox.case;
+    engine.case <jWheel> bWheel;
+
+    engine.crank   <shaft> gearbox.input;
+    gearbox.output <shaft> bWheel;
+  }
+
+  signals {
+    throttle: open;
+    crank_speed = engine.crank.speed;      // about -x, relative to the housing
+    wheel_speed = jWheel.angle.vel;        // about +x, likewise
+    case_speed  = jCase.angle.vel;         // about the hinge
+    upshifts    = [40, 90] rad/s;
+  }
+
+  controls {
+    shifter: shift_logic, speed: rad/s, up: upshifts, down: [5, 10], update: 40 Hz;
+  }
+
+  drivers {
+    engine.throttle <- throttle;
+    shifter.speed   <- engine.crank.speed;
+    gearbox.gear    <- shifter.gear;
+  }
+}
+
+simulation {
+  horizon: 6 s;
+  outputs { update: 10 ms; crank_speed; wheel_speed; case_speed; shifter.gear; }
+}

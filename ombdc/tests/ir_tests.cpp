@@ -212,6 +212,32 @@ static IrCase irCases[] =
       "brake h b -> world axis (1 0 0) capacity 3 cmd #2\n"
       "signal 2 = 0 : scalar 1" },
 
+    // an fsm (D231): its outputs are held signals, before what reads them, so its own input may follow them; a state's outputs come in the fsm's order, in SI
+    { "system s { units: m, kg, s; axes: FLU;\nf: fsm { inputs { x: m; b: bool; c: bool; } outputs { on: bool; y: mm; } update: 50 Hz; initial: q;\n"
+      "states { p { on: true; y: 2; when not (b or 3 mm >= x) and x != 1 -> q; when true -> p; } q { y: 1 m; on: false; when b == c -> p; } } }\n"
+      "f.x <- f.y;\nf.b <- true;\nf.c <- f.on;\n}\nsimulation { outputs { update: 1 s; f.on; f.y; } }",
+      "signal 1 = f.on held : bool 1\n"
+      "signal 2 = f.y held : scalar L\n"
+      "signal 3 = 1 : bool 1\n"
+      "fsm f period 0.02 x #2 b #3 c #1 initial q\n"
+      "state f.p on 1 y 0.002\n"
+      "when (not ((#3) or (#2 <= 0.003))) and (#2 != 1) -> q\n"
+      "when true -> p\n"
+      "state f.q on 0 y 1\n"
+      "when #3 == #1 -> p\n"
+      "output f.on <- #1" },
+
+    // a gear that follows a shift_logic (D232, D233): the ratios of gears 1 on, by number and not by the order written, and the thresholds in SI
+    { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 2: 1.5; 1: 3; R: -4; } capacity: 7 N-m; axis: [1, 0, 0]; " TEST_CASE " }\nl: shift_logic, speed: rpm, up: [60], down: [30], update: 20 ms;\n"
+      "l.speed <- g.output.speed;\ng.gear <- l.gear;\n}",
+      "gear g rotor 0 -> 1 by #1 ratios [3 1.5] capacity 7 case g.case\n"
+      "signal 1 = l.gear held : gear 1\n"
+      "shift_logic l period 0.02 speed #2 up [6.283185307179586] down [3.141592653589793]" },
+
+    // a fixed gear may slip too
+    { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 2: 1.5; 1: 3; R: -4; } capacity: 7 N-m; axis: [1, 0, 0]; " TEST_CASE " }\ng.gear <- R;\n}",
+      "gear g rotor 0 -> 1 in R ratio -4 capacity 7 case g.case" },
+
     // clutches (D229): they pass the engine's axis on to a body whose bearing points the other way, and their flanges spin apart
     { "system s { units: m, kg, s; axes: FLU;\n" TEST_TORQUE_MAP "\ne: engine { torque: q; inertia: 2 kg-m2; axis: [-1, 0, 0]; " TEST_CASE " }\ne.throttle <- 1;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nc: clutch, capacity: 5 N-m;\n"
       "d: clutch { capacity: 6 N-m; }\nassembly { world <lock> e.case; world <j> a; a <shaft> d.b; d.a <shaft> c.b; c.a <shaft> e.crank; }\nc.cmd <- true;\nd.cmd <- 0.5;\n}",
@@ -396,9 +422,9 @@ static IrErrorCase irErrorCases[] =
       "not implemented yet: the torque converter 'c', whose pump and turbine a <shaft> joins" },
 
     // friction devices (D228-D230)
-    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nd: brake, capacity: 0 N-m;\nassembly { world <j> a <d> world; }\nd.cmd <- 1;\n}", 4, 21, "a friction device's 'capacity' must be positive (§4.4, §4.5, D228)" },
-    { "system s { units: m, kg, s; axes: FLU;\nn = 0;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1;\nc: clutch, capacity: (n - 1) * 1 N-m;\nc.cmd <- 1;\nassembly { c.a <shaft> e.crank; }\n}", 6, 23, "a friction device's 'capacity' must be positive" },
-    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: -5 N-m; } " ) "\nc.lockup <- 1;\n}", 3, 73, "a friction device's 'capacity' must be positive" },
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nd: brake, capacity: 0 N-m;\nassembly { world <j> a <d> world; }\nd.cmd <- 1;\n}", 4, 21, "a 'capacity' must be positive (§4.4, §4.5, D228, D232)" },
+    { "system s { units: m, kg, s; axes: FLU;\nn = 0;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1;\nc: clutch, capacity: (n - 1) * 1 N-m;\nc.cmd <- 1;\nassembly { c.a <shaft> e.crank; }\n}", 6, 23, "a 'capacity' must be positive" },
+    { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: -5 N-m; } " ) "\nc.lockup <- 1;\n}", 3, 73, "a 'capacity' must be positive" },
     { "system s { units: m, kg, s; axes: FLU;\n" TEST_TC_MAPS "\nc: " TEST_TC( "lockup: { capacity: 5 N-m; } " ) "\nc.lockup <- 1.5;\n}", 4, 13, "'c.lockup' takes a command from 0 to 1, and this is always 1.5 (§3.8, D230)" },
     { "system s { units: m, kg, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [1, 0, 0];\nd: brake, capacity: 1 N-m;\nassembly { world <j> a <d> world; }\nx = -0.25;\nd.cmd <- x;\n}", 7, 10, "'d.cmd' takes a command from 0 to 1, and this is always -0.25" },
     { "system s { units: m, kg, s; axes: FLU;\nc: clutch, capacity: 1 N-m;\nc.cmd <- 1;\n}", 2, 1, "nothing gives the clutch 'c' an axis: it takes the axis of what its flanges join, and they join only clutches, or nothing (§4.5, D229)" },
@@ -411,6 +437,12 @@ static IrErrorCase irErrorCases[] =
 
     // a static value that is undefined, with no `default:` (D73)
     { "system s { units: m, s; axes: FLU;\nn = 0;\nx = n / n;\n}\nsimulation { outputs { x; } }", 3, 5, "this is undefined, as 0 / 0 is, and no 'default:' says what to use instead (§3.8, D73)" },
+
+    // controllers and gears that change (D59, D77, D232)
+    { "system s { units: m, kg, s; axes: FLU;\nl: shift_logic, speed: rpm, up: [60], down: [30], update: 0 ms;\nl.speed <- 1 rpm;\n}", 2, 59, "a controller's 'update' must be positive (§3.9, D77)" },
+    { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 1: 3; 2: 0; } capacity: 7 N-m; axis: [1, 0, 0]; " TEST_CASE " }\nl: shift_logic, speed: rpm, up: [60], down: [30], update: 1 ms;\nl.speed <- 1 rpm;\ng.gear <- l.gear;\n}", 2, 38,
+      "a gear's ratio must not be 0" },
+    { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 1: 3; } capacity: 0 N-m; axis: [1, 0, 0]; " TEST_CASE " }\ng.gear <- 1;\n}", 2, 47, "a 'capacity' must be positive" },
 
     // the driveline: not implemented yet
     { "system s { units: m, kg, s; axes: FLU;\nd: differential { ratio: 1; bias: 50 N-m; axis: [1, 0, 0]; output_axis: [0, 1, 0]; " TEST_CASE " }\n}", 2, 35,
@@ -534,5 +566,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "OpenDiff" );
     test_goldenIr( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenIr( examplesDir, goldenDir, "ClutchBrake" );
+    test_goldenIr( examplesDir, goldenDir, "AutoShift" );
     ut_endModule();
 }

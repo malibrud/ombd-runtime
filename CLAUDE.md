@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U27) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U28) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -53,7 +53,8 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   text. `ombdc --backend chrono [--adapter] -o <dir> <model>.ombd` writes:
   - **the engine layer**, `<model>_chrono.h` and `<model>_chrono.cpp`: pure Chrono, in a namespace
     named after the model. It provides `build(ChSystem&, Model*)` on a system the caller owns,
-    `outputs()`, `start()` and an optional `configureSolver()`.
+    `outputs()`, `start()` and an optional `configureSolver()`. A model with controllers also has `step()`,
+    which its host must call instead of `DoStepDynamics`.
   - **with `--adapter`, `<model>_ombd.cpp`**: it implements `adapter\ombd_adapter.h`, the
     hand-written standard C interface every engine's adapter shares.
 - **The engine layer depends on Chrono alone.** No OMBD include or call; comments may name the
@@ -98,6 +99,12 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   converter's lock-up, and `m8_free.ombd`, whose housing turns, for zero angular momentum. Don't replace the
   generated `ClutchLoad` with Chrono's `ChShaftsClutch`: under our solver it never slips. Keep the Jacobian
   update at every iteration for these models: without it the run is wrong, with no error.
+- **M9 (U28).** `backends\chrono\m9.bat` runs AutoShift, the first `fsm`, `shift_logic` and gear changes, against
+  its closed form. It also runs five test-only models: `m9_free.ombd`, `m9_lockup.ombd` and `m9_devices.ombd`
+  against separate integrations; `m9_pair.ombd`, whose fsms read each other; and `m9_conflict.ombd`, which must
+  fail (D157). Don't replace the generated `GearLoad` with Chrono's `ChShaftsGearbox`: it keeps the old speeds when
+  the ratio changes. Don't remove `cleanVelocities` or `restart`: without them a run diverges, or each
+  change acts half a step late.
 - **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a
   plain revolute then goes unstable. Even so there's a speed limit, which is Open in `Unreal.md`.
 

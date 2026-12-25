@@ -205,7 +205,9 @@ struct StickSlip
     double limit  = 0;                       // N m: the capacity times the command
     double anchor = 0;                       // where the spring is at rest, rad
     double angle  = 0;                       // the relative angle last seen
+    double speed  = 0;                       // and speed, rad/s
     double time   = 0;
+    bool   frozen = false;                   // keep this mode and limit, while accelerations are found
 
     explicit StickSlip( double c ) : capacity( c ), stiffness( c / 1e-4 ), damping( 0.01 * stiffness ) {}
 
@@ -218,6 +220,12 @@ struct StickSlip
     // mode there, once, so that its Jacobian and its forces agree on it.
     void choose( double t, double x, double v, double command )
     {
+        speed = v;
+        if ( frozen )
+        {
+            angle = x;
+            return;
+        }
         double newLimit = capacity * fmin( fmax( command, 0 ), 1 );    // held to 0 to 1 (D230)
         if ( t < time )                      // back to the start, from finding its accelerations
         {

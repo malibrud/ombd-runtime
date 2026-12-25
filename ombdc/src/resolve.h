@@ -30,6 +30,9 @@ enum NodeRole
     ROLE_DEPENDENCY,             // the path of a `use` (D202)
     ROLE_OPEN,                   // `throttle: open;` (D80, D217)
     ROLE_LABEL,                  // a label bound into a discrete port, as the `R` of `gearbox.gear <- R;` (§3.8)
+    ROLE_PORT,                   // an entry of an fsm's `inputs` or `outputs`, or an input that a guard reads (§4.7)
+    ROLE_STATE,                  // a state of an fsm, or a reference to one (D150)
+    ROLE_SETTING,                // `locked: true;` in a state: an output's value (D167)
 
     ROLE_COUNT                   // the number of roles; not a role
 };
@@ -170,6 +173,22 @@ bool Model_hasPort( const Model *model, uint32_t component, const PortInfo *port
 // The `label: ratio` statement of transmission `component` whose label is the
 // token `token` of `unit`, or 0 (§4.5, D59). It stands in the component's unit.
 uint32_t Model_findRatio( const Model *model, uint32_t component, uint32_t unit, uint32_t token );
+
+// The same, by a gear's number: a shift_logic picks among the gears 1 to G (§4.7, D81).
+uint32_t Model_findGear( const Model *model, uint32_t component, uint32_t number );
+
+// The statement or item that sets property `name` of a declared element, or 0.
+uint32_t Model_findProperty( const Model *model, uint32_t element, const char *name );
+
+// The one value of such a statement or item.
+uint32_t Model_propertyValue( const Model *model, uint32_t unit, uint32_t property );
+
+// The state of the fsm `component` that is named by the token `token` of its
+// unit, or 0 (§4.7, D150): the state's `name { }` statement.
+uint32_t Model_findState( const Model *model, uint32_t component, uint32_t token );
+
+// The block of an fsm's `inputs`, `outputs` or `states`, or 0.
+uint32_t Model_findFsmBlock( const Model *model, uint32_t component, const char *name );
 
 // Print `path:line:col: error: message` to stderr.
 void LoadError_print( const Unit *units, const LoadError *error );

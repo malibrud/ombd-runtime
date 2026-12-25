@@ -1,0 +1,6 @@
+unit 1
+79:5 lock lock world -> engine.case
+79:18 fixed fixed engine.case -> gearbox.case
+80:5 jBearing revolute world -> bWheel
+82:5 shaft shaft engine.crank -> gearbox.input
+83:5 shaft shaft gearbox.output -> bWheel

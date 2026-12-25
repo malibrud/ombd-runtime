@@ -3,6 +3,8 @@
 //     m8_check ClutchBrake.csv           Examples/ClutchBrake.ombd
 //     m8_check --lockup m8_lockup.csv    m8_lockup.ombd, a converter's lock-up clutch
 //     m8_check --free m8_free.csv        m8_free.ombd, whose housing turns on an oblique hinge
+//     m8_check --devices m9_devices.csv  m9_devices.ombd: the same, with its inputs from an fsm (U28).
+//                                        At 1 ms, so with other limits
 //
 // Reads ombd_run's CSV of a run with the inputs that m8.bat gives, with --drift.
 //
@@ -36,6 +38,8 @@ enum { M8_SPEEDS = 4, M8_DEVICES = 3, M8_INPUTS = 3 };
 
 static const double M8_speedLimit    = 1e-3;     // relative to the run's highest speed
 static const double M8_momentumLimit = 1e-5;     // relative to the crank's at its highest speed
+static const double M8_sampledSpeedLimit    = 1e-4;      // the same two, for m9_devices: its changes aren't half a step late,
+static const double M8_sampledMomentumLimit = 1e-3;      // but its step is five times as long
 static const double M8_holdLimit     = 1e-6;     // rad, over the second that ClutchBrake is held
 static const double M8_openLimit     = 1e-12;    // rad/s, of the driven flywheel while ClutchBrake's clutch is open
 static const double M8_driftLimit    = 1e-6;     // m and rad
@@ -405,12 +409,14 @@ enum { M8_TIME, M8_DRIFT_POS, M8_DRIFT_ROT, M8_ANGLE_0, M8_ANGLE_1, M8_SPEED_0, 
 
 int main( int argc, char **argv )
 {
-    const M8_Model *m = &M8_example;
+    const M8_Model *m       = &M8_example;
+    bool            sampled = argc == 3 && strcmp( argv[1], "--devices" ) == 0;
     if ( argc == 3 && strcmp( argv[1], "--lockup" ) == 0 )    m = &M8_lockup;
     else if ( argc == 3 && strcmp( argv[1], "--free" ) == 0 ) m = &M8_free;
+    else if ( sampled ) m = &M8_free;
     else if ( argc != 2 )
     {
-        fprintf( stderr, "usage: m8_check [--lockup | --free] <run>.csv\n" );
+        fprintf( stderr, "usage: m8_check [--lockup | --free | --devices] <run>.csv\n" );
         return 2;
     }
     const char *path = argv[ argc - 1 ];
@@ -530,9 +536,9 @@ int main( int argc, char **argv )
         char what[64];
         if ( m->columns[i] == NULL ) continue;
         snprintf( what, sizeof( what ), "%s / the highest", m->columns[i] );
-        ok = M8_report( what, worst[i] / top, M8_speedLimit ) && ok;
+        ok = M8_report( what, worst[i] / top, sampled ? M8_sampledSpeedLimit : M8_speedLimit ) && ok;
     }
-    if ( m->housing > 0 )        ok = M8_report( "angular momentum / the crank's", momentum / ( m->inertia[0] * top ), M8_momentumLimit ) && ok;
+    if ( m->housing > 0 )        ok = M8_report( "angular momentum / the crank's", momentum / ( m->inertia[0] * top ), sampled ? M8_sampledMomentumLimit : M8_momentumLimit ) && ok;
     if ( m->mode == M8_EXAMPLE ) ok = M8_report( "driven while open (rad/s)", open, M8_openLimit ) && ok;
     if ( m->mode == M8_EXAMPLE ) ok = M8_report( "turned while held (rad)", heldRows > 50 ? hold : NAN, M8_holdLimit ) && ok;
     ok = M8_report( "joint drift (m, rad)", drift, M8_driftLimit ) && ok;

@@ -1,0 +1,81 @@
+// m9_pair.ombd -- a test of when controllers sample (Unreal.md U28), not an example.
+//
+// Three state machines, and nothing that moves. `fast` and `slow` read each
+// other's outputs, at 10 ms and 15 ms, so their samples coincide every 30 ms; and
+// `echo` copies `fast` at its own rate. At a shared sample each must read what the
+// other held before it (D231), whatever the order they are written or run in.
+// Every state has a number of its own in the log.
+//
+// It also covers what an fsm's ports take: a `bool` input, a unit, a named value,
+// and `==`, `!=` and `not`. m9_check.cpp follows the same three machines separately.
+
+gravity: [0, 0, 0] m/s2;
+
+system m9_pair {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    o = (0, 0, 0);
+  }
+
+  bodies {
+    bBlock { mass: 1 kg;  cg: o;  inertia: diag(1, 1, 1) kg-m2; }
+  }
+
+  assembly {
+    world <lock> bBlock;
+  }
+
+  signals {
+    long = 0.3 m;
+  }
+
+  controls {
+    echo: fsm {
+      inputs  { heard: bool; }
+      outputs { said: bool; }
+      update:  10 ms;
+      initial: quiet;
+      states {
+        quiet { said: false;  when heard -> loud; }
+        loud  { said: true;   when heard != true -> quiet; }
+      }
+    }
+    fast: fsm {
+      inputs  { gap: mm; }
+      outputs { number; on: bool; }
+      update:  10 ms;
+      initial: a;
+      states {
+        a { number: 0;  on: false;  when gap < 150 -> b; }
+        b { number: 1;  on: true;   when gap >= 20 cm -> c;  when gap == 100 -> d; }
+        c { number: 2;  on: false;  when gap <= 210 -> a; }
+        d { number: 3;  on: true;   when gap > 15 cm -> a; }
+      }
+    }
+    slow: fsm {
+      inputs  { on: bool; }
+      outputs { gap: mm; }
+      update:  15 ms;
+      initial: near;
+      states {
+        near   { gap: 100;     when on == true -> middle; }
+        middle { gap: 20 cm;   when on == false -> far; }
+        far    { gap: long;    when not on -> near; }
+      }
+    }
+  }
+
+  drivers {
+    echo.heard <- fast.on;
+    fast.gap   <- slow.gap;
+    slow.on    <- fast.on;
+  }
+}
+
+simulation {
+  horizon: 1 s;
+  outputs { update: 1 ms; fast.number; slow.gap; echo.said; }
+}

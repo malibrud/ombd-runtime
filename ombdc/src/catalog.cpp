@@ -101,11 +101,12 @@ static const PropertyInfo catalogConverterProperties[] =      // D58, D223, D227
     { "case",           VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,            NULL },
 };
 
-static const PropertyInfo catalogTransmissionProperties[] =   // D59, D223
+static const PropertyInfo catalogTransmissionProperties[] =   // D59, D223, D232
 {
-    { "ratios",  VALUE_RATIOS,     false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
-    { "axis",    VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,     NULL },
-    { "case",    VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
+    { "ratios",   VALUE_RATIOS,     false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,   NULL },
+    { "capacity", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_TORQUE, NULL },   // at the input; required to change gear (D232)
+    { "axis",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_VECTOR, DIM_ANY,    NULL },
+    { "case",     VALUE_BODY,       false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,   NULL },
 };
 
 static const PropertyInfo catalogDifferentialProperties[] =   // D51, D53, D161, D223, D225
@@ -124,45 +125,60 @@ static const PropertyInfo catalogClutchProperties[] =         // D74, D75, D229
 
 static const PortInfo catalogEnginePorts[] =
 {
-    { "crank",    NULL,    PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
-    { "case",     "block", PORT_BODY,       DIM_NONE, NULL, NULL },
-    { "throttle", NULL,    PORT_SIGNAL,     DIM_NONE, NULL, NULL },
+    { "crank",    NULL,    PORT_ROTATIONAL, DIM_NONE, "axis", NULL, 0 },
+    { "case",     "block", PORT_BODY,       DIM_NONE, NULL, NULL, 0 },
+    { "throttle", NULL,    PORT_SIGNAL,     DIM_NONE, NULL, NULL, 0 },
 };
 
 static const PortInfo catalogConverterPorts[] =
 {
-    { "pump",    NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
-    { "turbine", NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
-    { "case",    NULL, PORT_BODY,       DIM_NONE, NULL, NULL },
-    { "lockup",  NULL, PORT_COMMAND,    DIM_NONE, NULL, "lockup" },
+    { "pump",    NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL, 0 },
+    { "turbine", NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL, 0 },
+    { "case",    NULL, PORT_BODY,       DIM_NONE, NULL, NULL, 0 },
+    { "lockup",  NULL, PORT_COMMAND,    DIM_NONE, NULL, "lockup", 0 },
 };
 
 static const PortInfo catalogTransmissionPorts[] =
 {
-    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
-    { "output", NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
-    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL, NULL },
-    { "gear",   NULL, PORT_GEAR,       DIM_NONE, NULL, NULL },
+    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL, 0 },
+    { "output", NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL, 0 },
+    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL, NULL, 0 },
+    { "gear",   NULL, PORT_GEAR,       DIM_NONE, NULL, NULL, 0 },
 };
 
 static const PortInfo catalogDifferentialPorts[] =
 {
-    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL },
-    { "left",   NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis", NULL },
-    { "right",  NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis", NULL },
-    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL, NULL },
+    { "input",  NULL, PORT_ROTATIONAL, DIM_NONE, "axis", NULL, 0 },
+    { "left",   NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis", NULL, 0 },
+    { "right",  NULL, PORT_ROTATIONAL, DIM_NONE, "output_axis", NULL, 0 },
+    { "case",   NULL, PORT_BODY,       DIM_NONE, NULL, NULL, 0 },
 };
 
 static const PortInfo catalogClutchPorts[] =            // no case, and no axis of its own (D74, D229)
 {
-    { "a",   NULL, PORT_ROTATIONAL, DIM_NONE, NULL, NULL },
-    { "b",   NULL, PORT_ROTATIONAL, DIM_NONE, NULL, NULL },
-    { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL },
+    { "a",   NULL, PORT_ROTATIONAL, DIM_NONE, NULL, NULL, 0 },
+    { "b",   NULL, PORT_ROTATIONAL, DIM_NONE, NULL, NULL, 0 },
+    { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL, 0 },
 };
 
 static const PortInfo catalogBrakePorts[] =
 {
-    { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL },
+    { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL, 0 },
+};
+
+// §4.7. `continuous` is a label, so that an fsm that states it is told why not (D77).
+static const PropertyInfo catalogFsmProperties[] =            // D77, D78
+{
+    { "update",  VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_RATE_OR_PERIOD, "continuous" },
+    { "initial", VALUE_STATE,      false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,           NULL },
+};
+
+static const PropertyInfo catalogShiftLogicProperties[] =     // D68, D81, D233
+{
+    { "speed",  VALUE_BASIS,      false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,           NULL },
+    { "up",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_LIST,   DIM_ANY,            NULL },   // in the `speed` basis
+    { "down",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_LIST,   DIM_ANY,            NULL },
+    { "update", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_RATE_OR_PERIOD, "continuous" },
 };
 
 // §4.6. A map's law is its axis lines, `in` and `out` (§2.4), which are no
@@ -190,6 +206,8 @@ static_assert( CATALOG_COUNT( catalogDifferentialProperties ) <= CATALOG_MAX_PRO
 static_assert( CATALOG_COUNT( catalogBrakeProperties )    <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogClutchProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogFsmProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogShiftLogicProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 
 #define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, NULL, 0
 #define CATALOG_BODY_TO_BODY    2, { ENDPOINT_BODY, ENDPOINT_BODY }
@@ -233,6 +251,10 @@ extern const ElementInfo Catalog_clutch      = { "clutch",       catalogClutchPr
 // The one property of a value (§3.8, D73). It has the value's own type and dimension.
 extern const PropertyInfo Catalog_valueDefault = { "default", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_SCALAR, DIM_ANY, NULL };
 
+// §4.7. The loader gives each controller a copy with its own ports.
+extern const ElementInfo Catalog_fsm        = { "fsm",         catalogFsmProperties,        CATALOG_COUNT( catalogFsmProperties ),        CATALOG_NOT_A_CONNECTOR };
+extern const ElementInfo Catalog_shiftLogic = { "shift_logic", catalogShiftLogicProperties, CATALOG_COUNT( catalogShiftLogicProperties ), CATALOG_NOT_A_CONNECTOR };
+
 // A map is no connector. It is defined with `=`, or written inline as a property value.
 extern const ElementInfo Catalog_map = { "map", catalogMapProperties, CATALOG_COUNT( catalogMapProperties ), CATALOG_NOT_A_CONNECTOR };
 
@@ -255,6 +277,8 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogTransmission,
     &catalogDifferential,
     &Catalog_clutch,
+    &Catalog_fsm,
+    &Catalog_shiftLogic,
     &Catalog_map,
 };
 extern const uint32_t Catalog_typeCount = CATALOG_COUNT( Catalog_types );
@@ -352,6 +376,21 @@ bool ElementInfo_hasLaw( const ElementInfo *element )
     return false;
 }
 
+bool ElementInfo_isFsm( const ElementInfo *element )
+{
+    return element->properties == catalogFsmProperties;
+}
+
+bool ElementInfo_isShiftLogic( const ElementInfo *element )
+{
+    return element->properties == catalogShiftLogicProperties;
+}
+
+bool ElementInfo_isController( const ElementInfo *element )
+{
+    return ElementInfo_isFsm( element ) || ElementInfo_isShiftLogic( element );
+}
+
 const BuiltinValue *Catalog_findBuiltinValue( const char *name, uint32_t length )
 {
     for ( uint32_t i = 0 ; i < Catalog_builtinValueCount ; i++ )
@@ -396,6 +435,7 @@ const char *ValueType_name( ValueType type )
     static const char *const names[] =
     {
         "none", "scalar", "point", "vector", "orientation", "matrix", "frame", "spatial", "list", "grid", "string", "map",
+        "bool", "gear",
     };
     static_assert( CATALOG_COUNT( names ) == TYPE_COUNT, "names must have one entry per ValueType" );
 

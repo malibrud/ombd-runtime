@@ -688,6 +688,38 @@ static LoadErrorCase loadErrorCases[] =
     { "system s {\nassembly { a <j> b for i in 0..1; }\n}", NULL, 0, 2, 20, "not implemented yet: a comprehension" },
     { "system s {\nx = f(map { });\n}", NULL,        0, 2, 5,  "unknown function 'f'" },
     { "system s {\nx = sin(map { });\n}", NULL,      0, 2, 9,  "not implemented yet: a typed block inside an expression" },
+
+    // controllers (§4.7)
+    { "system s {\nunits: m, kg;\nf: fsm, update: 10 Hz, initial: a;\n}", NULL, 0, 3, 1, "an fsm has 'inputs', 'outputs' and 'states' blocks, so it is written in block form (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; initial: a; }\n}", NULL, 0, 3, 1, "an fsm needs at least one state (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; } update: 10 Hz; initial: a; states { a { } } }\n}", NULL, 0, 3, 1, "an fsm needs at least one output (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { } update: 10 Hz; initial: a; states { a { } } }\n}", NULL, 0, 3, 1, "an fsm needs at least one output (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } outputs { z; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 25, "this fsm has two 'outputs' blocks (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { ports { y; } update: 10 Hz; initial: a; states { a { } } }\n}", NULL, 0, 3, 10, "'ports' is not a block of an fsm, which has 'inputs', 'outputs' and 'states' (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 1, "'f' is missing the required property 'update' (§4)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; states { a { y: 1; } } }\n}", NULL, 0, 3, 1, "'f' is missing the required property 'initial' (§4)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; initial: b; states { a { y: 1; } } }\n}", NULL, 0, 3, 49, "'f' has no state 'b' (§4.7, D150)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { y; } outputs { y; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 34, "the fsm already has a port 'y'; its inputs and outputs share one set of names (§4.7)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { true; } outputs { y; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 19, "'true' is a label of 'bool', so no port takes it as a name (D124)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y: 50 Hz; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 23, "an fsm's output takes units, as in 'speed: rpm;', or 'bool' (§4.7, D79)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y: m, 2; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 20, "an fsm's output is written 'name;', 'name: rpm;' or 'name: bool;' (§4.7, D78)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; initial: a; states { a { y: 1; } a { y: 2; } } }\n}", NULL, 0, 3, 73, "'f' already has a state 'a' (§4.7, D150)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; z; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 64, "the state 'a' doesn't set 'z'; every state sets every output (§4.7, D157)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; initial: a; states { a { y: 1; y: 2; } } }\n}", NULL, 0, 3, 71, "the state 'a' sets 'y' twice (§4.7, D157)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; } outputs { y; } update: 10 Hz; initial: a; states { a { y: 1; x: 2; } } }\n}", NULL, 0, 3, 85, "'x' is not an output of 'f'; a state sets the fsm's outputs (§4.7, D167)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y: bool; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 74, "'y' is a 'bool', so it takes 'true' or 'false' (§4.7, D124)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; initial: a; states { a { y: 1, 2; } } }\n}", NULL, 0, 3, 65, "the output 'y' takes one value (§4.7, D167)" },
+    { "system s {\nunits: m, kg;\nf: fsm { outputs { y; } update: 10 Hz; initial: a; states { a { y: q; } } }\n}", NULL, 0, 3, 68, "unknown name 'q' (§3.2)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when x > 1 -> c; } b { y: false; z: 2 cm; } } }\n}", NULL, 0, 3, 139, "'f' has no state 'c' (§4.7, D150)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when q > 1 -> b; } b { y: false; z: 2 cm; } } }\n}", NULL, 0, 3, 130, "'q' is not an input of 'f'; a guard reads only the fsm's inputs, so list it in 'inputs' and bind it with '<-' (§4.7, D78)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when y -> b; } b { y: false; z: 2 cm; } } }\n}", NULL, 0, 3, 130, "'y' is an output of 'f'; a guard reads only the fsm's inputs (§4.7, D78)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when g.x > 1 -> b; } b { y: false; z: 2 cm; } } }\n}", NULL, 0, 3, 130, "'g' is not an input of 'f'; a guard reads only the fsm's inputs, so list it in 'inputs' and bind it with '<-' (§4.7, D78)" },
+    { "system s {\nunits: m, kg;\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1; when max(x, 1) > 2 -> b; } b { y: false; z: 2 cm; } } }\n}", NULL, 0, 3, 130, "not implemented yet: this form in a guard; a guard compares inputs and numbers, joined by 'and', 'or' and 'not' (§4.7, D78)" },
+    { "system s {\nunits: m, kg;\nf = fsm { outputs { y; } update: 10 Hz; initial: a; states { a { y: 1; } } }\n}", NULL, 0, 3, 5, "not implemented yet: a shared definition of a controller; declare each one with ':'" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { up: [1]; down: [1]; update: 10 Hz; }\n}", NULL, 0, 3, 1, "'c' is missing the required property 'speed' (§4)" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { speed: 3; up: [1]; down: [1]; update: 10 Hz; }\n}", NULL, 0, 3, 25, "'speed:' takes the units of the speed it reads, as in 'speed: rpm;' (§4.7, D79)" },
+    { "system s {\nunits: m, kg;\nc: shift_logic { speed: rpm; up: [1]; down: [1]; update: 10 Hz; initial: 1; }\n}", NULL, 0, 3, 65, "'initial' is not a property of shift_logic (§4)" },
+    { "system s {\nunits: m, kg;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; c: shift_logic { speed: rpm; up: [1]; down: [1]; update: 10 Hz; } } }\n}", NULL, 0, 3, 71, "not implemented yet: a component declared anywhere but in a system" },
 };
 
 static void test_loadErrorCases( void )
@@ -810,5 +842,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "OpenDiff" );
     test_goldenNames( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenNames( examplesDir, goldenDir, "ClutchBrake" );
+    test_goldenNames( examplesDir, goldenDir, "AutoShift" );
     ut_endModule();
 }

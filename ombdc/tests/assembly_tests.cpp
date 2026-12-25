@@ -371,5 +371,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "OpenDiff" );
     test_goldenAssembly( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenAssembly( examplesDir, goldenDir, "ClutchBrake" );
+    test_goldenAssembly( examplesDir, goldenDir, "AutoShift" );
     ut_endModule();
 }

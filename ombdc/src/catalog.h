@@ -4,8 +4,9 @@
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
 // §4.3, TSDA, bushing and brake, maps, and the driveline's `engine`, `torque_converter`,
-// `transmission`, `differential`, `clutch`, `shaft` and `fixed` (§4.5). Only §4.1's built-in names
-// are complete, because the no-shadowing rule needs all of them.
+// `transmission`, `differential`, `clutch`, `shaft` and `fixed` (§4.5), and the controllers `fsm` and
+// `shift_logic` (§4.7). Only §4.1's built-in names are complete, because the no-shadowing rule needs
+// all of them.
 
 #pragma once
 #include <stdint.h>
@@ -22,9 +23,11 @@ enum ValueSpace
     VALUE_BODY,                  // a block of a body's properties (§4.5, D61); `case: { mass: …; cg: …; inertia: …; }`
     VALUE_RATIOS,                // a block of `label: ratio` (§4.5, D59, D134); `ratios: { 1: 3.5; R: -3.3; }`
     VALUE_CLUTCH,                // a block of a clutch's properties (§4.5, D74); `lockup: { capacity: …; }`
+    VALUE_BASIS,                 // the unit basis of a port (§3.9, D79); `speed: rpm;`
+    VALUE_STATE,                 // one of an fsm's own states (§4.7, D150); `initial: open;`
 };
 
-// The value types (§3.4). The discrete types join when guards are checked.
+// The value types (§3.4), and the discrete ones (§3.8, D59).
 enum ValueType
 {
     TYPE_NONE,                   // not a value
@@ -39,6 +42,8 @@ enum ValueType
     TYPE_GRID,
     TYPE_STRING,
     TYPE_MAP,                    // a map (§4.6); its dimension is its `out` grid's
+    TYPE_BOOL,                   // `false` or `true`
+    TYPE_GEAR,                   // one of the gears 1 to `rows`, as a shift_logic picks (§4.7)
 
     TYPE_COUNT                   // the number of types; not a type
 };
@@ -97,6 +102,10 @@ enum PortKind
     PORT_SIGNAL,                 // a signal input, bound with `<-` exactly once (§3.7)
     PORT_GEAR,                   // a discrete signal input: its labels are the component's `ratios` plus `N` (§3.8, D59)
     PORT_COMMAND,                // a friction device's command: a dimensionless signal input, held to 0 to 1, that takes a `bool` too (D230)
+    PORT_BOOL,                   // a `bool` signal input, of an fsm (D234)
+    PORT_OUTPUT,                 // a controller's signal output (§4.7)
+    PORT_BOOL_OUTPUT,            // a `bool` one
+    PORT_GEAR_OUTPUT,            // a gear, 1 to G
 };
 
 // A component's port (§4.5), addressed as `component.port`.
@@ -108,6 +117,7 @@ struct PortInfo
     ExpectedDimension dimension; // PORT_SIGNAL: the signal's
     const char       *axis;      // PORT_ROTATIONAL: the component's property that is its spin axis (D223, D225), or NULL for a clutch's (D229); else NULL
     const char       *property;  // the optional property that adds this port, as `lockup` does its own (D74), or NULL for one that's always there
+    uint32_t          node;      // a controller's: the unit basis in its text, or 0 for a dimensionless or discrete port
 };
 
 // A joint DOF (§4.3), addressed as `joint.dof.level` (D20). A rotational DOF
@@ -137,7 +147,10 @@ struct BuiltinValue
 // are required, and the type has only the line form (D152).
 //
 // A component is an element with ports that is no connector (§4.5). A brake is
-// a connector with one port, its command (§4.4).
+// a connector with one port, its command (§4.4). A controller, `fsm` or
+// `shift_logic`, is a component with signal ports alone and no housing (§4.7).
+// Its ports come from its text, so each one gets a copy of its type's entry
+// with ports of its own, which the loader makes; the entry's properties are shared.
 struct ElementInfo
 {
     const char         *name;
@@ -164,6 +177,8 @@ extern const ElementInfo Catalog_outputs;      // `outputs { }` in `simulation` 
 extern const PropertyInfo Catalog_valueDefault; // `name = expr, default: v;` (§3.8, D73)
 extern const ElementInfo Catalog_map;          // §4.6: its axis lines are checked apart from its properties
 extern const ElementInfo Catalog_clutch;       // §4.5: a `lockup:` block has its properties (D74)
+extern const ElementInfo Catalog_fsm;          // §4.7: without its ports; its `inputs`, `outputs` and `states` are blocks, not properties
+extern const ElementInfo Catalog_shiftLogic;   // §4.7: without its ports, too
 
 // The built-in names (§4.1, D144) and the built-in types (§4).
 extern const BuiltinValue Catalog_builtinValues[];
@@ -188,6 +203,11 @@ const PropertyInfo *ElementInfo_findProperty( const ElementInfo *element, const 
 // Does any property of `element` belong to its law? A type with none can't
 // be a shared definition (D152).
 bool ElementInfo_hasLaw( const ElementInfo *element );
+
+// Is `element` this controller's type, or one controller's own copy of it?
+bool ElementInfo_isFsm( const ElementInfo *element );
+bool ElementInfo_isShiftLogic( const ElementInfo *element );
+bool ElementInfo_isController( const ElementInfo *element );
 
 // The built-in value with this name, or NULL.
 const BuiltinValue *Catalog_findBuiltinValue( const char *name, uint32_t length );

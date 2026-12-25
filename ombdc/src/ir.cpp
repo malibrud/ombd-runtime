@@ -42,6 +42,7 @@ struct Lowerer
     uint32_t    *bodyOf;         // parallel to model->symbols: an IR body index, or 0
     uint32_t    *jointOf;        // parallel to model->symbols: an IR joint index + 1, or 0
     uint32_t    *signalOf;       // parallel to model->symbols: a named value's or an open signal's signal, or 0
+    uint32_t    *controllerOf;   // parallel to model->symbols: an IR controller index + 1, or 0
     Flange      *flanges;        // every component's rotational ports, in declaration order
     uint32_t     flangeCount;
     uint32_t     timeSignal;     // the one TIME node, or 0
@@ -1276,7 +1277,7 @@ static bool tryLowerCapacity( Lowerer *l, uint32_t unit, uint32_t node, double *
 {
     if ( !Lowerer_scalar( l, unit, node, capacity ) ) return Lowerer_failStatic( l, unit, node, "capacity" );
     if ( isfinite( *capacity ) && *capacity > 0 ) return true;
-    return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "a friction device's 'capacity' must be positive (§4.4, §4.5, D228)" );
+    return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "a 'capacity' must be positive (§4.4, §4.5, D228, D232)" );
 }
 
 // A brake's axis waits for every joint; its command comes with its driver.
@@ -1369,9 +1370,16 @@ static uint32_t Lowerer_typedBlock( const Lowerer *l, const Symbol *s )
     return Lowerer_next( l, s->unit, Lowerer_child( l, s->unit, value ) );
 }
 
+static bool Lowerer_isController( const Symbol *s )
+{
+    return s->kind == SYM_INSTANCE && s->type != NULL && ElementInfo_isController( s->type );
+}
+
 static bool Lowerer_isComponent( const Symbol *s )
 {
-    return s->kind == SYM_INSTANCE && s->type != NULL && s->type->portCount > 0 && s->type->endpointCount == 0;   // a brake has a port too
+    return s->kind == SYM_INSTANCE && s->type != NULL && s->type->portCount > 0
+        && s->type->endpointCount == 0                           // a brake has a port too
+        && !ElementInfo_isController( s->type );
 }
 
 // The index of a component's rotational port in l->flanges.
@@ -1921,7 +1929,9 @@ static bool tryLowerTransmission( Lowerer *l, uint32_t symbol )
     gear->length = s->length;
     gear->input  = Lowerer_portRotor( l, symbol, "input" );
     gear->output = Lowerer_portRotor( l, symbol, "output" );
-    gear->body   = l->bodyOf[ s->caseBody ];                     // its ratio comes with its driver
+    gear->body   = l->bodyOf[ s->caseBody ];                     // its ratios come with its driver
+    uint32_t capacity = Lowerer_blockProperty( l, s->unit, Lowerer_typedBlock( l, s ), "capacity" );
+    if ( capacity != 0 && !tryLowerCapacity( l, s->unit, capacity, &gear->capacity ) ) return false;
     if ( gear->input != gear->output ) return true;
     return Lowerer_failAt( l, s->unit, s->token, "not implemented yet: the transmission '%.*s', whose input and output a <shaft> joins",
                            (int)s->length, s->name );
@@ -2015,6 +2025,10 @@ static uint32_t Lowerer_addSignal( Lowerer *l, IrSignalKind kind, ValueType type
     return ir->signalCount++;
 }
 
+//////////////////////////////////////////////////////////////////////////////
+// Inputs
+//////////////////////////////////////////////////////////////////////////////
+
 // Every open signal is an input (D80). They are the graph's first signals.
 static void Lowerer_addInputs( Lowerer *l )
 {
@@ -2076,6 +2090,15 @@ static bool tryLowerPath( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *si
     uint32_t      at   = Lowerer_at( l, unit, node );
     uint32_t      next = 0;                                      // the first name not yet read
     uint32_t      read = 0;                                      // the signal read so far
+
+    if ( s != NULL && Lowerer_isController( s ) )                 // one of its outputs, as the types stage has checked
+    {
+        const IrController     *c    = &l->ir->controllers[ l->controllerOf[ s - m->symbols ] - 1 ];
+        const IrControllerPort *port = &l->ir->controllerOutputs[ c->firstOutput ];
+        while ( !Lowerer_is( l, unit, names[0], port->name ) ) port++;
+        *signal = port->signal;
+        return true;
+    }
 
     uint32_t body = 0;
     double   point[3];
@@ -2378,6 +2401,261 @@ static bool tryLowerSignal( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *
 }
 
 //////////////////////////////////////////////////////////////////////////////
+// Controllers (§3.9, §4.7)
+//////////////////////////////////////////////////////////////////////////////
+
+static bool PortInfo_isInput( const PortInfo *port )
+{
+    return port->kind == PORT_SIGNAL || port->kind == PORT_BOOL;
+}
+
+// `update:`, as a period (D77).
+static bool tryLowerPeriod( Lowerer *l, uint32_t unit, uint32_t node, double *period )
+{
+    double x;
+    if ( !Lowerer_scalar( l, unit, node, &x ) ) return Lowerer_failStatic( l, unit, node, "update" );
+    Dimension d    = Lowerer_value( l, unit, node )->dimension;
+    Dimension rate = Dimension_make( 0, 0, -1, 0 );
+    *period = Dimension_equal( &d, &rate ) ? 1.0 / x : x;
+    if ( isfinite( *period ) && *period > 0 ) return true;
+    return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "a controller's 'update' must be positive (§3.9, D77)" );
+}
+
+// Every controller, with a held signal for each output. They follow the open
+// signals in the graph, before anything that reads them, so a loop through a
+// controller's memory is no loop in the graph (D84).
+static bool tryAddControllers( Lowerer *l )
+{
+    const Model *m           = l->model;
+    IrModel     *ir          = l->ir;
+    uint32_t     controllers = 0;
+    uint32_t     ports       = 0;
+    for ( uint32_t s = 1 ; s < m->symbolCount ; s++ )
+    {
+        if ( !Lowerer_isController( &m->symbols[s] ) ) continue;
+        controllers++;
+        ports += m->symbols[s].type->portCount;
+    }
+    ir->controllers       = (IrController *)Lowerer_allocate( controllers, sizeof( IrController ) );
+    ir->controllerInputs  = (IrControllerPort *)Lowerer_allocate( ports, sizeof( IrControllerPort ) );
+    ir->controllerOutputs = (IrControllerPort *)Lowerer_allocate( ports, sizeof( IrControllerPort ) );
+
+    for ( uint32_t i = 1 ; i < m->symbolCount ; i++ )
+    {
+        const Symbol *s = &m->symbols[i];
+        if ( !Lowerer_isController( s ) ) continue;
+        IrController *c = &ir->controllers[ ir->controllerCount++ ];
+        c->name        = s->name;
+        c->length      = s->length;
+        c->kind        = ElementInfo_isFsm( s->type ) ? IR_CONTROLLER_FSM : IR_CONTROLLER_SHIFT;
+        c->firstInput  = ir->controllerInputCount;
+        c->firstOutput = ir->controllerOutputCount;
+        l->controllerOf[i] = ir->controllerCount;
+        if ( !tryLowerPeriod( l, s->unit, Model_propertyValue( m, s->unit, Model_findProperty( m, i, "update" ) ), &c->period ) ) return false;
+
+        for ( uint32_t p = 0 ; p < s->type->portCount ; p++ )
+        {
+            const PortInfo   *port = &s->type->ports[p];
+            IrControllerPort *out  = PortInfo_isInput( port ) ? &ir->controllerInputs[ ir->controllerInputCount++ ]
+                                                              : &ir->controllerOutputs[ ir->controllerOutputCount++ ];
+            out->name   = port->name;
+            out->length = (uint32_t)strlen( port->name );
+            if ( PortInfo_isInput( port ) ) continue;            // its signal comes with its driver
+
+            ValueType type = port->kind == PORT_BOOL_OUTPUT ? TYPE_BOOL : port->kind == PORT_GEAR_OUTPUT ? TYPE_GEAR : TYPE_SCALAR;
+            Dimension dimension = port->node != 0 ? Lowerer_value( l, s->unit, port->node )->dimension : Dimension_none();
+            out->signal = Lowerer_addSignal( l, IR_SIGNAL_HELD, type, dimension );
+            ir->signals[ out->signal ].output = (uint32_t)( out - ir->controllerOutputs );
+        }
+        c->inputCount  = ir->controllerInputCount - c->firstInput;
+        c->outputCount = ir->controllerOutputCount - c->firstOutput;
+    }
+    return true;
+}
+
+// The text of a node's span, as written.
+static const char *Lowerer_span( const Lowerer *l, uint32_t unit, uint32_t node, uint32_t *length )
+{
+    const Unit  *u     = &l->model->units[ unit ];
+    const Token *first = &u->tokens.data[ Lowerer_node( l, unit, node )->firstToken ];
+    const Token *last  = &u->tokens.data[ Lowerer_node( l, unit, node )->lastToken ];
+    *length = last->offset + last->len - first->offset;
+    return u->source.text + first->offset;
+}
+
+static uint32_t Lowerer_controllerInput( const Lowerer *l, const IrController *c, uint32_t unit, uint32_t node )
+{
+    uint32_t    length;
+    const char *text = Lowerer_text( l, unit, Lowerer_node( l, unit, node )->token, &length );
+    for ( uint32_t i = 0 ; i < c->inputCount ; i++ )
+    {
+        const IrControllerPort *port = &l->ir->controllerInputs[ c->firstInput + i ];
+        if ( port->length == length && memcmp( port->name, text, length ) == 0 ) return port->signal;
+    }
+    return 0;
+}
+
+static IrComparison Comparison_flip( IrComparison op )
+{
+    switch ( op )
+    {
+    case IR_LESS:          return IR_GREATER;
+    case IR_GREATER:       return IR_LESS;
+    case IR_LESS_EQUAL:    return IR_GREATER_EQUAL;
+    case IR_GREATER_EQUAL: return IR_LESS_EQUAL;
+    default:               return op;
+    }
+}
+
+// A guard's tree, operands first. The types stage has checked its form.
+static bool tryLowerGuard( Lowerer *l, const IrController *c, uint32_t unit, uint32_t node, uint32_t *index )
+{
+    IrModel *ir    = l->ir;
+    uint32_t left  = Lowerer_child( l, unit, node );
+    uint32_t right = left != 0 ? Lowerer_next( l, unit, left ) : 0;
+    IrGuard  out   = {};
+    if ( Lowerer_kind( l, unit, node ) == NODE_NAME )
+    {
+        bool isLabel = Lowerer_info( l, unit, node )->role == ROLE_LABEL;
+        out.kind  = isLabel ? IR_GUARD_CONSTANT : IR_GUARD_BOOL;
+        out.value = isLabel && Lowerer_is( l, unit, node, "true" ) ? 1 : 0;
+        out.a     = isLabel ? 0 : Lowerer_controllerInput( l, c, unit, node );
+    }
+    else if ( Lowerer_kind( l, unit, node ) == NODE_UNARY )
+    {
+        out.kind = IR_GUARD_NOT;
+        if ( !tryLowerGuard( l, c, unit, left, &out.a ) ) return false;
+    }
+    else if ( Lowerer_is( l, unit, node, "and" ) || Lowerer_is( l, unit, node, "or" ) )
+    {
+        out.kind = Lowerer_is( l, unit, node, "and" ) ? IR_GUARD_AND : IR_GUARD_OR;
+        if ( !tryLowerGuard( l, c, unit, left, &out.a ) || !tryLowerGuard( l, c, unit, right, &out.b ) ) return false;
+    }
+    else
+    {
+        out.kind = IR_GUARD_COMPARE;
+        switch ( l->model->units[ unit ].tokens.data[ Lowerer_node( l, unit, node )->token ].kind )
+        {
+        case TOK_LANGLE:       out.op = IR_LESS;          break;
+        case TOK_RANGLE:       out.op = IR_GREATER;       break;
+        case TOK_LANGLE_EQUAL: out.op = IR_LESS_EQUAL;    break;
+        case TOK_RANGLE_EQUAL: out.op = IR_GREATER_EQUAL; break;
+        case TOK_EQUAL_EQUAL:  out.op = IR_EQUAL;         break;
+        default:               out.op = IR_NOT_EQUAL;     break;
+        }
+        if ( Lowerer_info( l, unit, left )->role != ROLE_PORT )  // the input goes first
+        {
+            uint32_t constant = left;
+            left   = right;
+            right  = constant;
+            out.op = Comparison_flip( out.op );
+        }
+        out.a = Lowerer_controllerInput( l, c, unit, left );
+        if ( Lowerer_info( l, unit, right )->role == ROLE_PORT )       out.b     = Lowerer_controllerInput( l, c, unit, right );
+        else if ( Lowerer_info( l, unit, right )->role == ROLE_LABEL ) out.value = Lowerer_is( l, unit, right, "true" ) ? 1 : 0;
+        else if ( !Lowerer_scalar( l, unit, right, &out.value ) )      return Lowerer_failStatic( l, unit, right, "a guard's number" );
+    }
+    *index = ir->guardCount;
+    ir->guards[ ir->guardCount++ ] = out;
+    return true;
+}
+
+static bool tryLowerFsm( Lowerer *l, uint32_t symbol, IrController *c )
+{
+    const Model  *m     = l->model;
+    const Symbol *s     = &m->symbols[ symbol ];
+    IrModel      *ir    = l->ir;
+    uint32_t      unit  = s->unit;
+    uint32_t      block = Model_findFsmBlock( m, symbol, "states" );
+    uint32_t      start = Model_findState( m, symbol, Lowerer_at( l, unit, Model_propertyValue( m, unit, Model_findProperty( m, symbol, "initial" ) ) ) );
+    c->firstState = ir->stateCount;
+    for ( uint32_t state = Lowerer_child( l, unit, block ) ; state != 0 ; state = Lowerer_next( l, unit, state ) )
+    {
+        uint32_t name = Lowerer_child( l, unit, state );
+        uint32_t body = Lowerer_next( l, unit, name );
+        IrState *out  = &ir->states[ ir->stateCount++ ];
+        if ( state == start ) c->initial = c->stateCount;
+        c->stateCount++;
+        out->name            = Lowerer_text( l, unit, Lowerer_node( l, unit, name )->token, &out->length );
+        out->firstTransition = ir->transitionCount;
+        out->firstValue      = ir->controllerValueCount;
+
+        for ( uint32_t i = 0 ; i < c->outputCount ; i++ )        // in the outputs' order, whatever the state's
+        {
+            for ( uint32_t e = Lowerer_child( l, unit, body ) ; e != 0 ; e = Lowerer_next( l, unit, e ) )
+            {
+                if ( Lowerer_kind( l, unit, e ) != NODE_DECLARATION || !Lowerer_is( l, unit, Lowerer_child( l, unit, e ), ir->controllerOutputs[ c->firstOutput + i ].name ) ) continue;
+                uint32_t node  = Model_propertyValue( m, unit, e );
+                double   value = 0;
+                if ( Lowerer_info( l, unit, node )->role == ROLE_LABEL ) value = Lowerer_is( l, unit, node, "true" ) ? 1 : 0;
+                else if ( !Lowerer_scalar( l, unit, node, &value ) ) return Lowerer_failStatic( l, unit, node, "an fsm's output" );
+                ir->controllerValues[ ir->controllerValueCount++ ] = value;
+            }
+        }
+        for ( uint32_t e = Lowerer_child( l, unit, body ) ; e != 0 ; e = Lowerer_next( l, unit, e ) )
+        {
+            if ( Lowerer_kind( l, unit, e ) != NODE_WHEN ) continue;
+            uint32_t      guard  = Lowerer_child( l, unit, e );
+            uint32_t      wanted = Model_findState( m, symbol, Lowerer_at( l, unit, Lowerer_next( l, unit, guard ) ) );
+            IrTransition *t      = &ir->transitions[ ir->transitionCount++ ];
+            t->text = Lowerer_span( l, unit, guard, &t->length );
+            for ( uint32_t p = Lowerer_child( l, unit, block ) ; p != wanted ; p = Lowerer_next( l, unit, p ) ) t->target++;
+            if ( !tryLowerGuard( l, c, unit, guard, &t->guard ) ) return false;
+        }
+        out->transitionCount = ir->transitionCount - out->firstTransition;
+    }
+    return true;
+}
+
+static bool tryLowerShiftLogic( Lowerer *l, uint32_t symbol, IrController *c )
+{
+    const Model  *m    = l->model;
+    const Symbol *s    = &m->symbols[ symbol ];
+    uint32_t      up   = Model_propertyValue( m, s->unit, Model_findProperty( m, symbol, "up" ) );
+    uint32_t      down = Model_propertyValue( m, s->unit, Model_findProperty( m, symbol, "down" ) );
+    c->thresholds = Lowerer_value( l, s->unit, up )->rows;
+    c->up         = (double *)Lowerer_allocate( c->thresholds, sizeof( double ) );
+    c->down       = (double *)Lowerer_allocate( c->thresholds, sizeof( double ) );
+    if ( !Lowerer_list( l, s->unit, up, 1.0, c->up, c->thresholds ) )     return Lowerer_failStatic( l, s->unit, up, "up" );
+    if ( !Lowerer_list( l, s->unit, down, 1.0, c->down, c->thresholds ) ) return Lowerer_failStatic( l, s->unit, down, "down" );
+    return true;
+}
+
+// What the controllers do, once their inputs' signals are known.
+static bool tryLowerControllers( Lowerer *l )
+{
+    const Model *m           = l->model;
+    IrModel     *ir          = l->ir;
+    uint32_t     states      = 0;
+    uint32_t     transitions = 0;
+    uint32_t     values      = 0;
+    uint32_t     guards      = 0;
+    for ( uint32_t u = 0 ; u < m->unitCount ; u++ )
+    {
+        for ( uint32_t i = 0 ; i < m->units[u].ast.count ; i++ )
+        {
+            states      += Lowerer_kind( l, u, i ) == NODE_SCOPE && Lowerer_info( l, u, i )->role == ROLE_STATE ? 1 : 0;
+            transitions += Lowerer_kind( l, u, i ) == NODE_WHEN ? 1 : 0;
+            values      += Lowerer_info( l, u, i )->role == ROLE_SETTING ? 1 : 0;
+            guards      += Lowerer_value( l, u, i )->type == TYPE_BOOL ? 1 : 0;      // every part of a guard is one, and some others
+        }
+    }
+    ir->states           = (IrState *)Lowerer_allocate( states, sizeof( IrState ) );
+    ir->transitions      = (IrTransition *)Lowerer_allocate( transitions, sizeof( IrTransition ) );
+    ir->controllerValues = (double *)Lowerer_allocate( values, sizeof( double ) );
+    ir->guards           = (IrGuard *)Lowerer_allocate( guards, sizeof( IrGuard ) );
+
+    for ( uint32_t s = 1 ; s < m->symbolCount ; s++ )
+    {
+        if ( l->controllerOf[s] == 0 ) continue;
+        IrController *c  = &ir->controllers[ l->controllerOf[s] - 1 ];
+        bool          ok = c->kind == IR_CONTROLLER_FSM ? tryLowerFsm( l, s, c ) : tryLowerShiftLogic( l, s, c );
+        if ( !ok ) return false;
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
 // Drivers and the simulation
 //////////////////////////////////////////////////////////////////////////////
 
@@ -2404,9 +2682,43 @@ static bool tryLowerCommand( Lowerer *l, uint32_t unit, const Symbol *s, const P
     return true;
 }
 
-// `component.port <- source;`: an engine's throttle, a friction device's
-// command, or the gear that a transmission is held in (D59). The types stage
-// has checked the gear's label.
+// The ratio of one `label: ratio;` of transmission `s`.
+static bool tryLowerRatio( Lowerer *l, const Symbol *s, uint32_t entry, double *value )
+{
+    uint32_t ratio = Lowerer_child( l, s->unit, Lowerer_next( l, s->unit, Lowerer_child( l, s->unit, entry ) ) );
+    if ( !Lowerer_scalar( l, s->unit, ratio, value ) ) return Lowerer_failStatic( l, s->unit, ratio, "ratio" );
+    if ( *value != 0 ) return true;
+    return Lowerer_failAt( l, s->unit, Lowerer_at( l, s->unit, ratio ), "a gear's ratio must not be 0; 'N' is the gear that "
+                           "disconnects input and output (§4.5, D59)" );
+}
+
+// `fsm.input <- source;` or `shift_logic.speed <- source;`.
+static bool tryLowerControllerInput( Lowerer *l, uint32_t unit, uint32_t component, const PortInfo *port, uint32_t source )
+{
+    IrController *c = &l->ir->controllers[ l->controllerOf[ component ] - 1 ];
+    uint32_t      signal;
+    if ( Lowerer_value( l, unit, source )->type == TYPE_MAP )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, source ), "not implemented yet: a map as a driver's source in the IR" );
+    }
+    if ( Lowerer_info( l, unit, source )->role == ROLE_LABEL )
+    {
+        signal = Lowerer_addSignal( l, IR_SIGNAL_CONSTANT, TYPE_BOOL, Dimension_none() );
+        l->ir->signals[ signal ].value[0] = Lowerer_is( l, unit, source, "true" ) ? 1 : 0;
+    }
+    else if ( !tryLowerSignal( l, unit, source, &signal ) ) return false;
+    Lowerer_requireDefined( l, signal );
+    for ( uint32_t i = 0 ; i < c->inputCount ; i++ )
+    {
+        IrControllerPort *input = &l->ir->controllerInputs[ c->firstInput + i ];
+        if ( input->name == port->name ) input->signal = signal;
+    }
+    return true;
+}
+
+// `component.port <- source;`: a controller's input, an engine's throttle, a
+// friction device's command, or a transmission's gear: the one that it is
+// held in, or a shift_logic's (D59, D81). The types stage has checked the labels.
 static bool tryLowerPortDriver( Lowerer *l, uint32_t unit, uint32_t component, const PortInfo *port, uint32_t source )
 {
     const Symbol *s  = &l->model->symbols[ component ];
@@ -2416,17 +2728,27 @@ static bool tryLowerPortDriver( Lowerer *l, uint32_t unit, uint32_t component, c
         IrGear *gear = l->ir->gears;
         while ( gear->name != s->name ) gear++;                  // names are views, so one component's is its own
 
+        const ValueInfo *v = Lowerer_value( l, unit, source );
+        if ( v->type == TYPE_GEAR )
+        {
+            gear->ratioCount = v->rows;
+            gear->ratios     = (double *)Lowerer_allocate( gear->ratioCount, sizeof( double ) );
+            for ( uint32_t g = 0 ; g < gear->ratioCount ; g++ )
+            {
+                if ( !tryLowerRatio( l, s, Model_findGear( l->model, component, g + 1 ), &gear->ratios[g] ) ) return false;
+            }
+            return tryLowerSignal( l, unit, source, &gear->signal );
+        }
+
         uint32_t token = Lowerer_node( l, unit, source )->token;
         uint32_t entry = Model_findRatio( l->model, component, unit, token );
         if ( entry == 0 ) return Lowerer_failAt( l, unit, at, "not implemented yet: neutral, 'N', in the IR" );
-        gear->label = Lowerer_text( l, unit, token, &gear->labelLength );
-
-        uint32_t ratio = Lowerer_child( l, s->unit, Lowerer_next( l, s->unit, Lowerer_child( l, s->unit, entry ) ) );
-        if ( !Lowerer_scalar( l, s->unit, ratio, &gear->ratio ) ) return Lowerer_failStatic( l, s->unit, ratio, "ratio" );
-        if ( gear->ratio != 0 ) return true;
-        return Lowerer_failAt( l, s->unit, Lowerer_at( l, s->unit, ratio ), "a gear's ratio must not be 0; 'N' is the gear that "
-                               "disconnects input and output (§4.5, D59)" );
+        gear->label      = Lowerer_text( l, unit, token, &gear->labelLength );
+        gear->ratioCount = 1;
+        gear->ratios     = (double *)Lowerer_allocate( 1, sizeof( double ) );
+        return tryLowerRatio( l, s, entry, gear->ratios );
     }
+    if ( Lowerer_isController( s ) ) return tryLowerControllerInput( l, unit, component, port, source );
 
     if ( port->kind == PORT_COMMAND )
     {
@@ -2443,7 +2765,7 @@ static bool tryLowerPortDriver( Lowerer *l, uint32_t unit, uint32_t component, c
         return true;
     }
 
-    IrEngine *engine = l->ir->engines;                           // the only other signal input yet is an engine's throttle
+    IrEngine *engine = l->ir->engines;                           // a component's only other signal input is an engine's throttle
     while ( engine->name != s->name ) engine++;
     if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, at, "not implemented yet: a map as a driver's source in the IR" );
     uint32_t signal;
@@ -2505,16 +2827,6 @@ static bool tryLowerDrivers( Lowerer *l )
         }
     }
     return true;
-}
-
-// The text of a node's span, as written.
-static const char *Lowerer_span( const Lowerer *l, uint32_t unit, uint32_t node, uint32_t *length )
-{
-    const Unit  *u     = &l->model->units[ unit ];
-    const Token *first = &u->tokens.data[ Lowerer_node( l, unit, node )->firstToken ];
-    const Token *last  = &u->tokens.data[ Lowerer_node( l, unit, node )->lastToken ];
-    *length = last->offset + last->len - first->offset;
-    return u->source.text + first->offset;
 }
 
 static bool tryLowerOutputs( Lowerer *l, uint32_t unit, uint32_t block )
@@ -2611,6 +2923,7 @@ bool tryLowerModel( const Model *model, IrModel *ir, LoadError *error )
     l.bodyOf         = (uint32_t *)Lowerer_allocate( model->symbolCount, sizeof( uint32_t ) );
     l.jointOf        = (uint32_t *)Lowerer_allocate( model->symbolCount, sizeof( uint32_t ) );
     l.signalOf       = (uint32_t *)Lowerer_allocate( model->symbolCount, sizeof( uint32_t ) );
+    l.controllerOf   = (uint32_t *)Lowerer_allocate( model->symbolCount, sizeof( uint32_t ) );
     l.signalCapacity = 16;
     ir->signals      = (IrSignal *)Lowerer_allocate( l.signalCapacity, sizeof( IrSignal ) );
     ir->signalCount  = 1;                                        // signals[0] is no signal
@@ -2621,11 +2934,12 @@ bool tryLowerModel( const Model *model, IrModel *ir, LoadError *error )
            && tryLowerLinks( &l )
            && tryLowerDriveline( &l );
     if ( ok ) Lowerer_addInputs( &l );
-    ok = ok && tryLowerDrivers( &l ) && tryLowerSimulation( &l );
+    ok = ok && tryAddControllers( &l ) && tryLowerDrivers( &l ) && tryLowerControllers( &l ) && tryLowerSimulation( &l );
 
     free( l.bodyOf );
     free( l.jointOf );
     free( l.signalOf );
+    free( l.controllerOf );
     free( l.flanges );
     if ( !ok ) IrModel_free( ir );
     return ok;
@@ -2648,7 +2962,20 @@ void IrModel_free( IrModel *ir )
     free( ir->maps );
     free( ir->rotors );
     free( ir->ties );
+    for ( uint32_t i = 0 ; i < ir->gearCount ; i++ ) free( ir->gears[i].ratios );
     free( ir->gears );
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        free( ir->controllers[i].up );
+        free( ir->controllers[i].down );
+    }
+    free( ir->controllers );
+    free( ir->controllerInputs );
+    free( ir->controllerOutputs );
+    free( ir->states );
+    free( ir->transitions );
+    free( ir->guards );
+    free( ir->controllerValues );
     free( ir->differentials );
     free( ir->converters );
     free( ir->engines );
@@ -2798,7 +3125,7 @@ static void Ir_appendSignal( const IrModel *ir, uint32_t index, char *buffer, ui
     switch ( s->kind )
     {
     case IR_SIGNAL_CONSTANT:
-        if ( s->type == TYPE_SCALAR ) Ir_appendNumber( buffer, size, used, s->value[0] );
+        if ( s->type != TYPE_POINT && s->type != TYPE_VECTOR ) Ir_appendNumber( buffer, size, used, s->value[0] );
         else                          Ir_appendTriple( buffer, size, used, s->value );
         break;
 
@@ -2856,6 +3183,15 @@ static void Ir_appendSignal( const IrModel *ir, uint32_t index, char *buffer, ui
         Ir_append( buffer, size, used, "#%u default #%u", s->a, s->b );
         break;
 
+    case IR_SIGNAL_HELD:
+    {
+        const IrController *c = ir->controllers;
+        while ( s->output >= c->firstOutput + c->outputCount ) c++;
+        const IrControllerPort *port = &ir->controllerOutputs[ s->output ];
+        Ir_append( buffer, size, used, "%.*s.%.*s held", (int)c->length, c->name, (int)port->length, port->name );
+        break;
+    }
+
     default:
         Ir_append( buffer, size, used, "?" );
         break;
@@ -2864,6 +3200,102 @@ static void Ir_appendSignal( const IrModel *ir, uint32_t index, char *buffer, ui
     char dimension[ DIMENSION_TEXT_SIZE ];
     Dimension_format( &s->dimension, dimension, sizeof( dimension ) );
     Ir_append( buffer, size, used, " : %s %s%s\n", ValueType_name( s->type ), dimension, s->checked ? " checked" : "" );
+}
+
+static void Ir_appendList( char *buffer, uint32_t size, uint32_t *used, const double *values, uint32_t count )
+{
+    Ir_append( buffer, size, used, "[" );
+    for ( uint32_t i = 0 ; i < count ; i++ )
+    {
+        if ( i > 0 ) Ir_append( buffer, size, used, " " );
+        Ir_appendNumber( buffer, size, used, values[i] );
+    }
+    Ir_append( buffer, size, used, "]" );
+}
+
+// A guard, fully parenthesized, with its signals by number and its values in SI.
+static void Ir_appendGuard( const IrModel *ir, uint32_t index, char *buffer, uint32_t size, uint32_t *used )
+{
+    static const char *comparisons[] = { "<", ">", "<=", ">=", "==", "!=" };
+
+    const IrGuard *g = &ir->guards[ index ];
+    switch ( g->kind )
+    {
+    case IR_GUARD_CONSTANT:
+        Ir_append( buffer, size, used, g->value != 0 ? "true" : "false" );
+        break;
+
+    case IR_GUARD_BOOL:
+        Ir_append( buffer, size, used, "#%u", g->a );
+        break;
+
+    case IR_GUARD_COMPARE:
+        Ir_append( buffer, size, used, "#%u %s ", g->a, comparisons[ g->op ] );
+        if ( g->b != 0 ) Ir_append( buffer, size, used, "#%u", g->b );
+        else             Ir_appendNumber( buffer, size, used, g->value );
+        break;
+
+    case IR_GUARD_NOT:
+        Ir_append( buffer, size, used, "not (" );
+        Ir_appendGuard( ir, g->a, buffer, size, used );
+        Ir_append( buffer, size, used, ")" );
+        break;
+
+    case IR_GUARD_AND:
+    case IR_GUARD_OR:
+        Ir_append( buffer, size, used, "(" );
+        Ir_appendGuard( ir, g->a, buffer, size, used );
+        Ir_append( buffer, size, used, g->kind == IR_GUARD_AND ? ") and (" : ") or (" );
+        Ir_appendGuard( ir, g->b, buffer, size, used );
+        Ir_append( buffer, size, used, ")" );
+        break;
+    }
+}
+
+static void Ir_appendControllers( const IrModel *ir, char *buffer, uint32_t size, uint32_t *used )
+{
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        const IrController *c      = &ir->controllers[i];
+        const IrState      *states = &ir->states[ c->firstState ];
+        Ir_append( buffer, size, used, "%s %.*s period ", c->kind == IR_CONTROLLER_FSM ? "fsm" : "shift_logic", (int)c->length, c->name );
+        Ir_appendNumber( buffer, size, used, c->period );
+        for ( uint32_t p = 0 ; p < c->inputCount ; p++ )
+        {
+            const IrControllerPort *port = &ir->controllerInputs[ c->firstInput + p ];
+            Ir_append( buffer, size, used, " %.*s #%u", (int)port->length, port->name, port->signal );
+        }
+        if ( c->kind == IR_CONTROLLER_SHIFT )
+        {
+            Ir_append( buffer, size, used, " up " );
+            Ir_appendList( buffer, size, used, c->up, c->thresholds );
+            Ir_append( buffer, size, used, " down " );
+            Ir_appendList( buffer, size, used, c->down, c->thresholds );
+            Ir_append( buffer, size, used, "\n" );
+            continue;
+        }
+        Ir_append( buffer, size, used, " initial %.*s\n", (int)states[ c->initial ].length, states[ c->initial ].name );
+
+        for ( uint32_t n = 0 ; n < c->stateCount ; n++ )
+        {
+            const IrState *s = &states[n];
+            Ir_append( buffer, size, used, "state %.*s.%.*s", (int)c->length, c->name, (int)s->length, s->name );
+            for ( uint32_t p = 0 ; p < c->outputCount ; p++ )
+            {
+                const IrControllerPort *port = &ir->controllerOutputs[ c->firstOutput + p ];
+                Ir_append( buffer, size, used, " %.*s ", (int)port->length, port->name );
+                Ir_appendNumber( buffer, size, used, ir->controllerValues[ s->firstValue + p ] );
+            }
+            Ir_append( buffer, size, used, "\n" );
+            for ( uint32_t t = 0 ; t < s->transitionCount ; t++ )
+            {
+                const IrTransition *transition = &ir->transitions[ s->firstTransition + t ];
+                Ir_append( buffer, size, used, "when " );
+                Ir_appendGuard( ir, transition->guard, buffer, size, used );
+                Ir_append( buffer, size, used, " -> %.*s\n", (int)states[ transition->target ].length, states[ transition->target ].name );
+            }
+        }
+    }
 }
 
 static void Ir_appendDriveline( const IrModel *ir, char *buffer, uint32_t size, uint32_t *used )
@@ -2886,8 +3318,22 @@ static void Ir_appendDriveline( const IrModel *ir, char *buffer, uint32_t size, 
     {
         const IrGear *g = &ir->gears[i];
         const IrBody *b = &ir->bodies[ g->body ];
-        Ir_append( buffer, size, used, "gear %.*s rotor %u -> %u in %.*s ratio ", (int)g->length, g->name, g->input, g->output, (int)g->labelLength, g->label );
-        Ir_appendNumber( buffer, size, used, g->ratio );
+        Ir_append( buffer, size, used, "gear %.*s rotor %u -> %u ", (int)g->length, g->name, g->input, g->output );
+        if ( g->signal == 0 )
+        {
+            Ir_append( buffer, size, used, "in %.*s ratio ", (int)g->labelLength, g->label );
+            Ir_appendNumber( buffer, size, used, g->ratios[0] );
+        }
+        else
+        {
+            Ir_append( buffer, size, used, "by #%u ratios ", g->signal );
+            Ir_appendList( buffer, size, used, g->ratios, g->ratioCount );
+        }
+        if ( g->capacity > 0 )
+        {
+            Ir_append( buffer, size, used, " capacity " );
+            Ir_appendNumber( buffer, size, used, g->capacity );
+        }
         Ir_append( buffer, size, used, " case %.*s\n", (int)b->length, b->name );
     }
     for ( uint32_t i = 0 ; i < ir->differentialCount ; i++ )
@@ -3047,6 +3493,7 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
 
     Ir_appendDriveline( ir, buffer, size, &used );
     for ( uint32_t i = 1 ; i < ir->signalCount ; i++ ) Ir_appendSignal( ir, i, buffer, size, &used );
+    Ir_appendControllers( ir, buffer, size, &used );
 
     for ( uint32_t i = 0 ; i < ir->driverCount ; i++ )
     {

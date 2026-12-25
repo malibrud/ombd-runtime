@@ -14,8 +14,8 @@
 //
 // Not implemented yet, each with its own error: nested systems (their
 // placement waits on instantiation, D218), tires,
-// maps as a driver's source, maps that aren't linear and clamped, a gear that
-// changes and neutral, controls, frame ports (.att, .angvel), and signal
+// maps as a driver's source, maps that aren't linear and clamped, neutral,
+// controllers outside a system, frame ports (.att, .angvel), and signal
 // arithmetic on anything but scalars.
 
 #pragma once
@@ -134,7 +134,8 @@ struct IrForce
 //     slipping   the torque on the first side is -limit, by the sign of slip
 //     locked     slip stays 0, by whatever torque holds it, up to limit
 // The second side takes the opposite, so no housing does. A back end may
-// regularize the law within a tolerance, as numerics (D35, D75).
+// regularize the law within a tolerance, as numerics (D35, D75). A
+// transmission with a `capacity:` slips by the same law, through its ratio (D232).
 
 // A brake (D60, D228): slip is the wheel's angular velocity less the
 // carrier's, about `axis`, the wheel's own bearing's, which stays fixed to
@@ -184,17 +185,27 @@ struct IrTie
     uint32_t body;
 };
 
-// A transmission held in one gear (D59): relative to its case,
-// spin(input) = ratio * spin(output), and the case takes the torque's difference.
+// A transmission (D59), held in one gear or following a gear signal. Relative
+// to its case, in a gear of ratio r:
+//     without a capacity   spin(input) = r spin(output), and the case takes the
+//                          torque's difference
+//     with one             dry friction with slip = spin(input) - r spin(output)
+//                          and limit = capacity: with T the torque that slows a
+//                          positive slip, the input takes -T, the output r T,
+//                          and the case (1 - r) T (D232)
+// When the gear changes, the spins don't: the new gear slips until they fit it.
 struct IrGear
 {
     const char *name;
     uint32_t    length;
-    const char *label;           // the gear's label, as "2" or "R"
+    const char *label;           // the gear's label, as "2" or "R", when it's held in one
     uint32_t    labelLength;
     uint32_t    input;           // rotors
     uint32_t    output;
-    double      ratio;           // never 0
+    uint32_t    ratioCount;      // 1 when it's held in one gear
+    double     *ratios;          // of gear 1, 2, ...; never 0
+    uint32_t    signal;          // the gear, from 1 to ratioCount, or 0 when it's held in one
+    double      capacity;        // N·m, at the input; 0 for none, and then the gear never changes
     uint32_t    body;            // the case
 };
 
@@ -284,6 +295,7 @@ enum IrSignalKind
     IR_SIGNAL_BINARY,            // a op b
     IR_SIGNAL_CALL,              // a built-in function of a (and b, for atan2)
     IR_SIGNAL_DEFAULT,           // a, or b when a is undefined: not a finite number (D73)
+    IR_SIGNAL_HELD,              // a controller's output, which only its samples change (§3.9, D231)
 };
 
 // One node of the signal graph. Its operands come before it in the array,
@@ -291,7 +303,7 @@ enum IrSignalKind
 struct IrSignal
 {
     IrSignalKind kind;
-    ValueType    type;           // scalar, point or vector
+    ValueType    type;           // scalar, point or vector; a bool, as 0 or 1; or a gear, as its number
     Dimension    dimension;
     const char  *name;           // a named value's name, or NULL
     uint32_t     length;
@@ -309,6 +321,7 @@ struct IrSignal
     uint32_t     component;      // COMPONENT: 0, 1 or 2
     uint32_t     input;          // INPUT
     uint32_t     rotor;          // SPIN
+    uint32_t     output;         // HELD: an index into controllerOutputs
     bool         partial;        // it may be undefined (D73), and nothing before its use catches that
     bool         checked;        // being undefined is a run-time error here: it has no `default:` (D73)
 };
@@ -320,6 +333,95 @@ struct IrInput
     const char *name;
     uint32_t    length;
     uint32_t    signal;
+};
+
+// A guard of an fsm (§4.7), as a tree: its operands come before it in the array.
+enum IrGuardKind
+{
+    IR_GUARD_CONSTANT,           // value: 0 or 1
+    IR_GUARD_BOOL,               // signal a, a `bool`
+    IR_GUARD_COMPARE,            // signal a, op, and signal b, or `value` when b is 0
+    IR_GUARD_NOT,                // not guard a
+    IR_GUARD_AND,                // guard a and guard b
+    IR_GUARD_OR,
+};
+
+enum IrComparison
+{
+    IR_LESS,
+    IR_GREATER,
+    IR_LESS_EQUAL,
+    IR_GREATER_EQUAL,
+    IR_EQUAL,
+    IR_NOT_EQUAL,
+};
+
+struct IrGuard
+{
+    IrGuardKind  kind;
+    IrComparison op;
+    uint32_t     a;
+    uint32_t     b;
+    double       value;          // SI
+};
+
+// `when guard -> target;`
+struct IrTransition
+{
+    const char *text;            // the guard as written, for the error of D157
+    uint32_t    length;
+    uint32_t    guard;
+    uint32_t    target;          // a state of the same fsm, counted from its first
+};
+
+struct IrState
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    firstTransition;
+    uint32_t    transitionCount;
+    uint32_t    firstValue;      // into controllerValues: one for each of the fsm's outputs, in order
+};
+
+// A signal that a controller samples, or one that it holds.
+struct IrControllerPort
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    signal;
+};
+
+enum IrControllerKind
+{
+    IR_CONTROLLER_FSM,
+    IR_CONTROLLER_SHIFT,
+};
+
+// A controller (§4.7), which samples its inputs at 0, period, 2 period, ...
+// Everything that samples at one instant reads the values from before it, and
+// the outputs change just after (D231).
+//   fsm           Its one current state gives the outputs. At a sample, a guard
+//                 of that state that is true moves it to the guard's target, and
+//                 two that are true are a run-time error (D157).
+//   shift_logic   Its output is the gear, from 1. At a sample in gear g, with v
+//                 its one input: g + 1 when v > up[g-1], or g - 1 when
+//                 v < down[g-2] (D68, D233). Never both, as down[g-2] < up[g-1].
+struct IrController
+{
+    const char      *name;
+    uint32_t         length;
+    IrControllerKind kind;
+    double           period;     // s
+    uint32_t         firstInput; // into controllerInputs
+    uint32_t         inputCount;
+    uint32_t         firstOutput;// into controllerOutputs
+    uint32_t         outputCount;
+    uint32_t         firstState; // fsm
+    uint32_t         stateCount;
+    uint32_t         initial;    // the state it starts in, counted from its first
+    uint32_t         thresholds; // shift_logic: how many `up` and `down` each have, one less than the gears
+    double          *up;         // SI
+    double          *down;
 };
 
 // `joint.dof.level <- source` (§3.7, D20).
@@ -354,6 +456,13 @@ struct IrModel
     IrClutch *clutches;  uint32_t clutchCount;   // lock-ups too
     IrMap    *maps;      uint32_t mapCount;      // those the components use
     IrEngine *engines;   uint32_t engineCount;
+    IrController     *controllers;       uint32_t controllerCount;
+    IrControllerPort *controllerInputs;  uint32_t controllerInputCount;
+    IrControllerPort *controllerOutputs; uint32_t controllerOutputCount;
+    IrState          *states;            uint32_t stateCount;
+    IrTransition     *transitions;       uint32_t transitionCount;
+    IrGuard          *guards;            uint32_t guardCount;
+    double           *controllerValues;  uint32_t controllerValueCount;
     IrInput  *inputs;    uint32_t inputCount;
     IrSignal *signals;   uint32_t signalCount;   // signals[0] is unused
     IrDriver *drivers;   uint32_t driverCount;

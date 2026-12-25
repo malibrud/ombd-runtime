@@ -1,0 +1,43 @@
+// m9_conflict.ombd -- a test that must fail (Unreal.md U28), not an example.
+//
+// From 0.5 s both of `busy`'s guards hold in one sample, which is a run-time error
+// that names the fsm, the state and the guards, although both lead to the same
+// state (D157).
+
+gravity: [0, 0, 0] m/s2;
+
+system m9_conflict {
+
+  units: m, kg;
+  axes: FLU;
+
+  bodies {
+    bBlock { mass: 1 kg;  cg: (0, 0, 0);  inertia: diag(1, 1, 1) kg-m2; }
+  }
+
+  assembly {
+    world <lock> bBlock;
+  }
+
+  controls {
+    chooser: fsm {
+      inputs  { t: s; }
+      outputs { on: bool; }
+      update:  100 Hz;
+      initial: idle;
+      states {
+        idle { on: false;  when t > 0.1 -> busy; }
+        busy { on: true;   when t > 0.495 -> idle;  when t > 0.3 and t > 0.495 -> idle; }
+      }
+    }
+  }
+
+  drivers {
+    chooser.t <- time;
+  }
+}
+
+simulation {
+  horizon: 1 s;
+  outputs { update: 10 ms; chooser.on; }
+}

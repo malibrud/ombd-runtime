@@ -1,0 +1,142 @@
+root autoShift
+scope TOP: autoShift
+scope SYSTEM autoShift: engine_at gearbox_at hub bWheel engineTorque engine gearbox jBearing shifter governor foot engine_speed wheel_speed engine.case gearbox.case
+scope BODY bWheel:
+scope SIMULATION:
+scope BODY engine.case:
+scope BODY gearbox.case:
+unit 1
+32:1 PROPERTY gravity
+34:1 SYSTEM autoShift
+36:3 PROPERTY units
+37:3 PROPERTY axes
+40:3 SECTION points
+41:5 VALUE engine_at
+42:5 VALUE gearbox_at
+43:5 VALUE hub
+46:3 SECTION bodies
+47:5 BODY bWheel
+47:14 PROPERTY mass
+47:28 PROPERTY cg
+47:32 REFERENCE hub -> VALUE 43:5
+47:38 PROPERTY inertia
+47:47 FUNCTION diag -> BUILTIN_FUNCTION
+50:3 SECTION maps
+51:5 DEFINITION engineTorque : map
+51:20 TYPE map -> BUILTIN_TYPE
+59:3 SECTION components
+60:5 INSTANCE engine : engine
+60:13 TYPE engine -> BUILTIN_TYPE
+61:7 PROPERTY torque
+61:16 REFERENCE engineTorque -> DEFINITION 51:5
+62:7 PROPERTY inertia
+63:7 PROPERTY axis
+64:7 PROPERTY case
+64:18 PROPERTY mass
+64:33 PROPERTY cg
+64:37 REFERENCE engine_at -> VALUE 41:5
+64:49 PROPERTY inertia
+64:58 FUNCTION diag -> BUILTIN_FUNCTION
+66:5 INSTANCE gearbox : transmission
+66:14 TYPE transmission -> BUILTIN_TYPE
+67:7 PROPERTY ratios
+68:7 PROPERTY capacity
+69:7 PROPERTY axis
+70:7 PROPERTY case
+70:19 PROPERTY mass
+70:33 PROPERTY cg
+70:37 REFERENCE gearbox_at -> VALUE 42:5
+70:50 PROPERTY inertia
+70:59 FUNCTION diag -> BUILTIN_FUNCTION
+74:3 SECTION joints
+75:5 INSTANCE jBearing : revolute
+75:15 TYPE revolute -> BUILTIN_TYPE
+75:25 PROPERTY at
+75:29 REFERENCE hub -> VALUE 43:5
+75:34 PROPERTY axis
+78:3 SECTION assembly
+79:5 REFERENCE world -> BUILTIN_VALUE
+79:12 CONNECTOR lock -> BUILTIN_TYPE
+79:18 REFERENCE engine -> INSTANCE 60:5
+79:31 CONNECTOR fixed -> BUILTIN_TYPE
+79:38 REFERENCE gearbox -> INSTANCE 66:5
+80:5 REFERENCE world -> BUILTIN_VALUE
+80:12 CONNECTOR jBearing -> INSTANCE 75:5
+80:22 REFERENCE bWheel -> BODY 47:5
+82:5 REFERENCE engine -> INSTANCE 60:5
+82:21 CONNECTOR shaft -> BUILTIN_TYPE
+82:28 REFERENCE gearbox -> INSTANCE 66:5
+83:5 REFERENCE gearbox -> INSTANCE 66:5
+83:21 CONNECTOR shaft -> BUILTIN_TYPE
+83:28 REFERENCE bWheel -> BODY 47:5
+86:3 SECTION controls
+87:5 INSTANCE shifter : shift_logic
+87:14 TYPE shift_logic -> BUILTIN_TYPE
+88:7 PROPERTY speed
+89:7 PROPERTY up
+90:7 PROPERTY down
+91:7 PROPERTY update
+93:5 INSTANCE governor : fsm
+93:15 TYPE fsm -> BUILTIN_TYPE
+94:7 SECTION inputs
+94:17 PORT speed
+95:7 SECTION outputs
+95:17 PORT fuel
+95:23 PORT cutting
+96:7 PROPERTY update
+97:7 PROPERTY initial
+97:16 STATE free
+98:7 SECTION states
+99:9 STATE free
+99:16 SETTING fuel
+99:26 SETTING cutting
+99:35 LABEL false
+99:48 PORT speed
+99:64 STATE cut
+100:9 STATE cut
+100:16 SETTING fuel
+100:26 SETTING cutting
+100:35 LABEL true
+100:48 PORT speed
+100:64 STATE free
+103:5 INSTANCE foot : fsm
+103:11 TYPE fsm -> BUILTIN_TYPE
+104:7 SECTION inputs
+104:17 PORT t
+105:7 SECTION outputs
+105:17 PORT pedal
+106:7 PROPERTY update
+107:7 PROPERTY initial
+107:16 STATE down
+108:7 SECTION states
+109:9 STATE down
+109:18 SETTING pedal
+109:34 PORT t
+109:46 STATE lifted
+110:9 STATE lifted
+110:18 SETTING pedal
+115:3 SECTION signals
+116:5 VALUE engine_speed
+116:20 REFERENCE engine -> INSTANCE 60:5
+117:5 VALUE wheel_speed
+117:20 REFERENCE jBearing -> INSTANCE 75:5
+120:3 SECTION drivers
+121:5 REFERENCE foot -> INSTANCE 103:5
+121:24 REFERENCE time -> BUILTIN_VALUE
+122:5 REFERENCE governor -> INSTANCE 93:5
+122:24 REFERENCE wheel_speed -> VALUE 117:5
+123:5 REFERENCE shifter -> INSTANCE 87:5
+123:24 REFERENCE gearbox -> INSTANCE 66:5
+125:5 REFERENCE engine -> INSTANCE 60:5
+125:24 REFERENCE foot -> INSTANCE 103:5
+125:37 REFERENCE governor -> INSTANCE 93:5
+126:5 REFERENCE gearbox -> INSTANCE 66:5
+126:24 REFERENCE shifter -> INSTANCE 87:5
+131:3 PROPERTY horizon
+132:3 SECTION outputs
+132:13 PROPERTY update
+132:28 REFERENCE engine_speed -> VALUE 116:5
+132:42 REFERENCE wheel_speed -> VALUE 117:5
+132:55 REFERENCE shifter -> INSTANCE 87:5
+132:69 REFERENCE governor -> INSTANCE 93:5
+132:87 REFERENCE foot -> INSTANCE 103:5

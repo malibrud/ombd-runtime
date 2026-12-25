@@ -436,7 +436,7 @@ static bool tryCheckAllBound( Assembler *a )
         for ( uint32_t p = 0 ; p < symbol->type->portCount ; p++ )
         {
             const PortInfo *port = &symbol->type->ports[p];
-            if ( port->kind != PORT_SIGNAL && port->kind != PORT_GEAR && port->kind != PORT_COMMAND ) continue;
+            if ( port->kind != PORT_SIGNAL && port->kind != PORT_GEAR && port->kind != PORT_COMMAND && port->kind != PORT_BOOL ) continue;
             if ( !Model_hasPort( m, s, port ) ) continue;
             bool bound = false;
             for ( uint32_t i = 0 ; i < a->driveCount && !bound ; i++ ) bound = a->drives[i].joint == s && a->drives[i].port == port;

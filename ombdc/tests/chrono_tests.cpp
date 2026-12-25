@@ -244,6 +244,54 @@ static ChronoCase chronoCases[] =
       "        ChVector3d( 0, 0, 0 ) /* N s/m */,\n"
       "    model->loads->Add( model->m );" },
 
+    // an fsm (U28): its state in the model, its outputs by state, its guards, and a step() that the adapter calls; two true guards stop the run (D157)
+    { "system s { units: m, kg, s; axes: FLU;\nf: fsm { inputs { x: m; b: bool; c: bool; } outputs { on: bool; y: mm; } update: 50 Hz; initial: q;\n"
+      "states { p { on: true; y: 2; when not (b or 3 mm >= x) and x != 1 -> q; when true -> p; } q { y: 1 m; on: false; when b == c -> p; } } }\n"
+      "f.x <- f.y;\nf.b <- true;\nf.c <- f.on;\n}\nsimulation { outputs { update: 1 s; f.on; f.y; } }",
+      "//     step( system, &model, h );       // not DoStepDynamics: the controllers' samples split it\n"
+      "#include <stdexcept>\n"
+      "    int f = 1;  // its state: 0 p, 1 q\n"
+      "    long long samples[1] = {};\n"
+      "void step( chrono::ChSystem &system, Model *model, double h );\n"
+      "// f's outputs, by its state: on, y\n"
+      "const double Fsm_0_outputs[2][2] =\n"
+      "    { 1, 0.002 },  // p\n"
+      "    s->s2 = Fsm_0_outputs[model->f][1];\n"
+      "int Controller_0( const Signals &s, int state, double t )\n"
+      "        static const char *const texts[]   = { \"not (b or 3 mm >= x) and x != 1\", \"true\" };\n"
+      "        static const int         targets[] = { 1, 0 };\n"
+      "        const bool               guards[]  = { ( !( ( s.s3 != 0 ) || ( s.s2 <= 0.003 ) ) ) && ( s.s2 != 1 ), true };\n"
+      "        return Fsm_take( \"f\", \"p\", state, guards, texts, targets, 2, t );\n"
+      "    due[0] = Sample_isDue( &model->samples[0], 0.02, t );\n"
+      "        int next = Controller_0( s, model->f, t );\n"
+      "        if ( Controllers_sample( model, t ) ) restart( system );\n"
+      "        s::step( instance->system, &instance->model, h );\n"
+      "        return fail( error );" },
+
+    // a transmission that follows a shift_logic (U28): a load that slips, on its shafts and one that rides on its case, and what a restart puts back
+    { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 2: 1.5; 1: 3; R: -4; } capacity: 7 N-m; axis: [1, 0, 0]; " TEST_CASE " }\nl: shift_logic, speed: rpm, up: [60], down: [30], update: 20 ms;\n"
+      "l.speed <- g.output.speed;\ng.gear <- l.gear;\n}",
+      "#include \"chrono/physics/ChShaftBodyConstraint.h\"\n"
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> g;  // the transmission between g_input and g_output, which can slip\n"
+      "    int l = 1;  // its gear\n"
+      "#include <vector>\n"
+      "    s->s1 = model->l;\n"
+      "struct GearLoad : public ChLoadCustomMultiple\n"
+      "    static const double ratios[] = { 3, 1.5 };  // of gear 1 on\n"
+      "    return ratios[(int)s.s1 - 1];\n"
+      "    all.push_back( &static_cast<GearLoad &>( *model->g ).friction );\n"
+      "    static const double up[]   = { 6.283185307179586 };\n"
+      "    return Shift_take( gear, s.s2, up, down, 1 );\n"
+      "    case0Tie->Initialize( case0, model->g_case, ChVector3d( 1, 0, 0 ) );\n"
+      "    model->g = chrono_types::make_shared<GearLoad>( model, model->g_input, model->g_output, case0, 7 /* N m */, Gear_0 );\n"
+      "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n"
+      "        if ( Controllers_sample( model, t ) ) restart( system, model );" },
+
+    // with a driven motion, start() does nothing, and so a sample finds no accelerations either
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
+      "f: fsm { inputs { t: s; } outputs { w: rad/s; } update: 1 ms; initial: a; states { a { w: 1; when t > 1 -> b; } b { w: 2; } } }\nf.t <- time;\nj.angle.vel <- f.w;\n}",
+      "        Controllers_sample( model, t );      // a driven position or speed may jump: as at the start, no new accelerations" },
+
     // the files, by the root system's name
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\n}",
       "//// s_chrono.h\n"
@@ -393,6 +441,10 @@ static ChronoErrorCase chronoErrorCases[] =
     // a body's inertia must be symmetric for Chrono's ChMatrix33 form
     { "system s { units: m; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, 0); inertia: [[1 2 0; 0 1 0; 0 0 1]] kg-m2; } }\n}",
       "the inertia of 'a' isn't symmetric" },
+
+    // two samples nearer than step() can tell apart
+    { "system s { units: m, s; axes: FLU;\nf: fsm { outputs { y; } update: 5e-7 s; initial: a; states { a { y: 1; } } }\n}",
+      "'f' updates more often than once a microsecond" },
 };
 
 static void test_chronoErrorCases( void )
@@ -527,5 +579,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "OpenDiff" );
     test_goldenChrono( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenChrono( examplesDir, goldenDir, "ClutchBrake" );
+    test_goldenChrono( examplesDir, goldenDir, "AutoShift" );
     ut_endModule();
 }
