@@ -287,6 +287,31 @@ static ChronoCase chronoCases[] =
       "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n"
       "        if ( Controllers_sample( model, t ) ) restart( system, model );" },
 
+    // two pids (U29): a sampled one's state in the model, taken in step(); a continuous one's integral on a shaft of its own, with its load
+    { "system s { units: m, kg, s; axes: FLU;\n"
+      "c: pid { input: rpm; output: kN; kp: 3; ki: 0.5; kd: 0.25; limits: -1 .. 2000 N; update: 10 ms; }\n"
+      "d: pid { kp: 2; ki: 1; kd: 0; update: continuous; }\n"
+      "u: open;\n"
+      "c.setpoint <- 30 rpm;\n"
+      "c.input <- 60 rpm;\n"
+      "d.setpoint <- u;\n"
+      "d.input <- time / 1 s;\n"
+      "}\n"
+      "simulation { outputs { update: 1 s; c.output; d.output; d.input; } }",
+      "struct PidState\n"
+      "    PidState c = PidState( 0 );  // a pid\n"
+      "    std::shared_ptr<chrono::ChShaft> d;\n"
+      "const PidGains Pid_0 = { 28647.88975654116, 4774.64829275686, 2387.32414637843, -1000, 2000 };\n"
+      "const PidGains Pid_1 = { 2, 1, 0, -INFINITY, INFINITY };\n"
+      "    s->s2 = model->c.output;\n"
+      "    s->s8 = Pid_limit( Pid_1, Pid_1.kp * ( s->s1 - s->s7 ) + model->d->GetPosDt() );\n"
+      "struct PidLoad : public ChLoadCustom\n"
+      "double Pid_1_error( const Model *model, double t )\n"
+      "    return s.s1 - s.s7;\n"
+      "    if ( due[0] && Pid_take( Pid_0, 0.01, s.s4, s.s3, &model->c ) ) changed = true;\n"
+      "    model->loads->Add( chrono_types::make_shared<PidLoad>( model, model->d, Pid_1, Pid_1_error ) );\n"
+      "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );" },
+
     // with a driven motion, start() does nothing, and so a sample finds no accelerations either
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
       "f: fsm { inputs { t: s; } outputs { w: rad/s; } update: 1 ms; initial: a; states { a { w: 1; when t > 1 -> b; } b { w: 2; } } }\nf.t <- time;\nj.angle.vel <- f.w;\n}",
@@ -445,6 +470,8 @@ static ChronoErrorCase chronoErrorCases[] =
     // two samples nearer than step() can tell apart
     { "system s { units: m, s; axes: FLU;\nf: fsm { outputs { y; } update: 5e-7 s; initial: a; states { a { y: 1; } } }\n}",
       "'f' updates more often than once a microsecond" },
+    { "system s { units: m, s; axes: FLU;\nc: pid { kp: 1; ki: 1; kd: 0; update: 5e-7 s; }\nc.input <- 1;\nc.setpoint <- 2;\n}",
+      "'c' updates more often than once a microsecond" },
 };
 
 static void test_chronoErrorCases( void )
@@ -580,5 +607,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenChrono( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenChrono( examplesDir, goldenDir, "AutoShift" );
+    test_goldenChrono( examplesDir, goldenDir, "SpeedHold" );
     ut_endModule();
 }

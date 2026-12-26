@@ -166,7 +166,7 @@ static const PortInfo catalogBrakePorts[] =
     { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL, 0 },
 };
 
-// §4.7. `continuous` is a label, so that an fsm that states it is told why not (D77).
+// §4.7. `continuous` is a label everywhere, so that an fsm that states it is told why not (D77).
 static const PropertyInfo catalogFsmProperties[] =            // D77, D78
 {
     { "update",  VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_RATE_OR_PERIOD, "continuous" },
@@ -178,6 +178,17 @@ static const PropertyInfo catalogShiftLogicProperties[] =     // D68, D81, D233
     { "speed",  VALUE_BASIS,      false, REQ_REQUIRED, TYPE_NONE,   DIM_NONE,           NULL },
     { "up",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_LIST,   DIM_ANY,            NULL },   // in the `speed` basis
     { "down",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_LIST,   DIM_ANY,            NULL },
+    { "update", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_RATE_OR_PERIOD, "continuous" },
+};
+
+static const PropertyInfo catalogPidProperties[] =            // D67, D70, D79, D235, D236
+{
+    { "input",  VALUE_BASIS,      false, REQ_OPTIONAL, TYPE_NONE,   DIM_NONE,           NULL },   // default dimensionless
+    { "output", VALUE_BASIS,      false, REQ_OPTIONAL, TYPE_NONE,   DIM_NONE,           NULL },
+    { "kp",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE,           NULL },   // output per input
+    { "ki",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE,           NULL },   // the same, per second
+    { "kd",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE,           NULL },   // the same, times seconds
+    { "limits", VALUE_RANGE,      false, REQ_OPTIONAL, TYPE_NONE,   DIM_NONE,           NULL },   // default none
     { "update", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_RATE_OR_PERIOD, "continuous" },
 };
 
@@ -208,6 +219,7 @@ static_assert( CATALOG_COUNT( catalogClutchProperties )   <= CATALOG_MAX_PROPERT
 static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogFsmProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogShiftLogicProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogPidProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 
 #define CATALOG_NOT_A_CONNECTOR 0, { ENDPOINT_NONE, ENDPOINT_NONE }, NULL, 0, 0, NULL, NULL, 0
 #define CATALOG_BODY_TO_BODY    2, { ENDPOINT_BODY, ENDPOINT_BODY }
@@ -254,6 +266,7 @@ extern const PropertyInfo Catalog_valueDefault = { "default", VALUE_EXPRESSION, 
 // §4.7. The loader gives each controller a copy with its own ports.
 extern const ElementInfo Catalog_fsm        = { "fsm",         catalogFsmProperties,        CATALOG_COUNT( catalogFsmProperties ),        CATALOG_NOT_A_CONNECTOR };
 extern const ElementInfo Catalog_shiftLogic = { "shift_logic", catalogShiftLogicProperties, CATALOG_COUNT( catalogShiftLogicProperties ), CATALOG_NOT_A_CONNECTOR };
+extern const ElementInfo Catalog_pid        = { "pid",         catalogPidProperties,        CATALOG_COUNT( catalogPidProperties ),        CATALOG_NOT_A_CONNECTOR };
 
 // A map is no connector. It is defined with `=`, or written inline as a property value.
 extern const ElementInfo Catalog_map = { "map", catalogMapProperties, CATALOG_COUNT( catalogMapProperties ), CATALOG_NOT_A_CONNECTOR };
@@ -279,6 +292,7 @@ extern const ElementInfo *const Catalog_types[] =
     &Catalog_clutch,
     &Catalog_fsm,
     &Catalog_shiftLogic,
+    &Catalog_pid,
     &Catalog_map,
 };
 extern const uint32_t Catalog_typeCount = CATALOG_COUNT( Catalog_types );
@@ -358,6 +372,11 @@ bool PropertyInfo_hasLabel( const PropertyInfo *property, const char *name, uint
     return false;
 }
 
+bool PortInfo_isInput( const PortInfo *port )
+{
+    return port->kind == PORT_SIGNAL || port->kind == PORT_GEAR || port->kind == PORT_COMMAND || port->kind == PORT_BOOL;
+}
+
 const DofInfo *ElementInfo_findDof( const ElementInfo *element, const char *name, uint32_t length )
 {
     for ( uint32_t i = 0 ; i < element->dofCount ; i++ )
@@ -386,9 +405,14 @@ bool ElementInfo_isShiftLogic( const ElementInfo *element )
     return element->properties == catalogShiftLogicProperties;
 }
 
+bool ElementInfo_isPid( const ElementInfo *element )
+{
+    return element->properties == catalogPidProperties;
+}
+
 bool ElementInfo_isController( const ElementInfo *element )
 {
-    return ElementInfo_isFsm( element ) || ElementInfo_isShiftLogic( element );
+    return ElementInfo_isFsm( element ) || ElementInfo_isShiftLogic( element ) || ElementInfo_isPid( element );
 }
 
 const BuiltinValue *Catalog_findBuiltinValue( const char *name, uint32_t length )

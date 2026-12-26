@@ -22,8 +22,8 @@ struct Drive
 {
     uint32_t unit;
     uint32_t node;               // the `<-` statement
-    uint32_t joint;              // the joint's symbol, or the component's
-    uint32_t dof;                // the DOF's NAME node; unused for a port
+    uint32_t joint;              // the joint's symbol, the component's, or the open signal's
+    uint32_t dof;                // the DOF's NAME node, or 0 for a port or an open signal
     bool     motion;             // .pos, .vel or .acc; else .force or .torque
     const PortInfo *port;        // the component's signal input, or NULL for a DOF
 };
@@ -297,34 +297,40 @@ static bool Assembly_sameName( const Assembler *a, uint32_t unitA, uint32_t name
     return ta->len == tb->len && memcmp( ua->source.text + ta->offset, ub->source.text + tb->offset, ta->len ) == 0;
 }
 
-// `component.port <- s;`: a signal input is bound exactly once (§3.7).
-static bool tryCheckPortDrive( Assembler *a, uint32_t unit, uint32_t statement, uint32_t component, const PortInfo *port )
+// `component.port <- s;`: a signal input is bound exactly once (§3.7). Or
+// `s <- t;`, which closes the open signal s, with no port (D80).
+static bool tryCheckPortDrive( Assembler *a, uint32_t unit, uint32_t statement, uint32_t symbol, const PortInfo *port )
 {
-    const Symbol *s = &a->model->symbols[ component ];
+    const Symbol *s = &a->model->symbols[ symbol ];
     for ( uint32_t i = 0 ; i < a->driveCount ; i++ )
     {
         const Drive *earlier = &a->drives[i];
-        if ( earlier->joint != component || earlier->port != port ) continue;
+        if ( earlier->joint != symbol || earlier->port != port ) continue;
 
         const Unit  *u     = &a->model->units[ earlier->unit ];
         const Token *first = &u->tokens.data[ Assembly_node( a, earlier->unit, earlier->node )->firstToken ];
         char         where[600];
         if ( earlier->unit == unit ) snprintf( where, sizeof( where ), "%u:%u", first->line, first->col );
         else                         snprintf( where, sizeof( where ), "%s:%u:%u", u->source.path, first->line, first->col );
-        return Assembly_failAt( a, unit, Assembly_node( a, unit, statement )->firstToken, "'%.*s.%s' is already bound at %s; "
-                                "a signal input is bound exactly once (§3.7)", (int)s->length, s->name, port->name, where );
+        uint32_t at = Assembly_node( a, unit, statement )->firstToken;
+        if ( port == NULL )
+        {
+            return Assembly_failAt( a, unit, at, "'%.*s' is already bound at %s; an open signal is bound at most once (§3.8, D80)", (int)s->length, s->name, where );
+        }
+        return Assembly_failAt( a, unit, at, "'%.*s.%s' is already bound at %s; a signal input is bound exactly once (§3.7)",
+                                (int)s->length, s->name, port->name, where );
     }
     Drive drive = {};
     drive.unit  = unit;
     drive.node  = statement;
-    drive.joint = component;
+    drive.joint = symbol;
     drive.port  = port;
     a->drives[ a->driveCount++ ] = drive;
     return true;
 }
 
 // `j.dof.level <- s;`. The type check has made sure the target is a joint
-// DOF or a component's signal input. A DOF takes at most one motion driver, and a prescribed DOF takes no
+// DOF, a component's signal input or an open signal. A DOF takes at most one motion driver, and a prescribed DOF takes no
 // force driver; several force drivers add (D20, D21).
 static bool tryCheckDrive( Assembler *a, uint32_t unit, uint32_t statement )
 {
@@ -333,6 +339,10 @@ static bool tryCheckDrive( Assembler *a, uint32_t unit, uint32_t statement )
     uint32_t        component = 0;
     const PortInfo *port      = Model_findPort( a->model, unit, target, &component );
     if ( port != NULL ) return tryCheckPortDrive( a, unit, statement, component, port );
+    if ( Assembly_node( a, unit, target )->kind == NODE_NAME )
+    {
+        return tryCheckPortDrive( a, unit, statement, Assembly_info( a, unit, target )->symbol, NULL );
+    }
 
     uint32_t inner  = Assembly_node( a, unit, target )->child;
     uint32_t level  = Assembly_node( a, unit, inner )->next;
@@ -351,7 +361,7 @@ static bool tryCheckDrive( Assembler *a, uint32_t unit, uint32_t statement )
     for ( uint32_t i = 0 ; i < a->driveCount ; i++ )
     {
         const Drive *earlier = &a->drives[i];
-        if ( earlier->port != NULL || earlier->joint != drive.joint || !Assembly_sameName( a, earlier->unit, earlier->dof, unit, dof ) ) continue;
+        if ( earlier->dof == 0 || earlier->joint != drive.joint || !Assembly_sameName( a, earlier->unit, earlier->dof, unit, dof ) ) continue;
         if ( !earlier->motion && !drive.motion ) continue;
 
         const Symbol *j     = &a->model->symbols[ drive.joint ];
@@ -436,7 +446,7 @@ static bool tryCheckAllBound( Assembler *a )
         for ( uint32_t p = 0 ; p < symbol->type->portCount ; p++ )
         {
             const PortInfo *port = &symbol->type->ports[p];
-            if ( port->kind != PORT_SIGNAL && port->kind != PORT_GEAR && port->kind != PORT_COMMAND && port->kind != PORT_BOOL ) continue;
+            if ( !PortInfo_isInput( port ) ) continue;
             if ( !Model_hasPort( m, s, port ) ) continue;
             bool bound = false;
             for ( uint32_t i = 0 ; i < a->driveCount && !bound ; i++ ) bound = a->drives[i].joint == s && a->drives[i].port == port;

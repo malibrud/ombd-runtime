@@ -788,5 +788,6 @@ void parser_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAst( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenAst( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenAst( examplesDir, goldenDir, "AutoShift" );
+    test_goldenAst( examplesDir, goldenDir, "SpeedHold" );
     ut_endModule();
 }

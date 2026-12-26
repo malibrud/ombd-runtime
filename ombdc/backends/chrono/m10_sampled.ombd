@@ -1,0 +1,76 @@
+// m10_sampled.ombd -- a test of the sampled pid (Unreal.md U29), not an example.
+//
+// Two pids in a cascade turn a wheel to an angle that keeps changing. `outer`
+// asks for a speed from the angle, with a derivative, and `inner` for a torque
+// from the speed. They share every other sample, where `inner` must read what
+// `outer` held before it (D231). Their bases aren't SI, and both meet both limits.
+//
+// `law` and `slope` drive nothing. Their inputs are functions of time alone, so
+// what they hold is known exactly: `law` for the whole law with both limits, and
+// `slope` for the derivative from its first sample on, when it has fewer than
+// five inputs to go by (D236).
+//
+// The torque is constant between samples, so m10_check.cpp works it out exactly.
+
+gravity: [0, 0, 0] m/s2;
+
+system m10_sampled {
+
+  units: m, kg;
+  axes: FLU;
+
+  points { o = (0, 0, 0); }
+
+  bodies {
+    bWheel { mass: 3 kg;  cg: o;  inertia: diag(0.04, 0.03, 0.03) kg-m2; }
+  }
+
+  joints { jWheel: revolute, at: o, axis: [1, 0, 0]; }
+
+  assembly { world <jWheel> bWheel; }
+
+  controls {
+    outer: pid {
+      input: deg;  output: rpm;
+      kp: 1.5;  ki: 0.4;  kd: 0.06;
+      limits: -60 .. 50;
+      update: 10 ms;
+    }
+    inner: pid {
+      input: rpm;  output: N-m;
+      kp: 0.02;  ki: 0.15;  kd: 0;
+      limits: -0.5 .. 0.4;
+      update: 200 Hz;
+    }
+    law: pid {
+      kp: 0.3;  ki: 0.8;  kd: 0.1;
+      limits: -1 .. 0.8;
+      update: 30 ms;
+    }
+    slope: pid { kp: 0;  ki: 0;  kd: -1;  update: 20 ms; }
+  }
+
+  signals {
+    angle  = jWheel.angle.pos;
+    speed  = jWheel.angle.vel;
+    wanted = 80 deg * sin( 2 rad/s * time ) + 30 deg * sin( 9 rad/s * time );
+  }
+
+  drivers {
+    outer.setpoint <- wanted;
+    outer.input    <- angle;
+    inner.setpoint <- outer.output;
+    inner.input    <- speed;
+    jWheel.angle.torque <- inner.output;
+
+    law.setpoint   <- 0.4;
+    law.input      <- 3 * sin( 4 rad/s * time );
+    slope.setpoint <- 0;
+    slope.input    <- sin( 7 rad/s * time );
+  }
+}
+
+simulation {
+  horizon: 6 s;
+  outputs { update: 10 ms; angle; speed; outer.output; inner.output; law.output; slope.output; }
+}

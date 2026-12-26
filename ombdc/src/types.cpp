@@ -1847,6 +1847,60 @@ static bool tryCheckShiftLogic( Checker *c, uint32_t index )
     return true;
 }
 
+// A pid's gains and limits (§4.7, D79, D235, D236).
+static bool tryCheckPid( Checker *c, uint32_t index )
+{
+    static const char *names[3] = { "kp", "ki", "kd" };
+
+    const Symbol *s    = &c->model->symbols[ index ];
+    uint32_t      unit = s->unit;
+    Site          site = { unit, s->scope };
+    double        gain = 0;
+    uint32_t      node = 0;
+    for ( uint32_t i = 0 ; i < 3 ; i++ )
+    {
+        node = Model_propertyValue( c->model, unit, Model_findProperty( c->model, index, names[i] ) );
+        if ( Checker_staticScalar( c, unit, node, &gain ) && isfinite( gain ) ) continue;
+        return Checker_failAt( c, unit, Checker_at( c, unit, node ), "'%s:' takes a constant, known before the run (§4.7)", names[i] );
+    }
+    if ( gain != 0 && Model_isContinuous( c->model, index ) )
+    {
+        return Checker_failAt( c, unit, Checker_at( c, unit, node ), "a 'continuous' pid has no samples to take a slope from, so its 'kd:' is 0; "
+                               "sample it, as with 'update: 100 Hz;', or drop the derivative (§4.7, D236)" );
+    }
+
+    uint32_t limits = Model_findProperty( c->model, index, "limits" );
+    if ( limits == 0 ) return true;
+    limits = Model_propertyValue( c->model, unit, limits );
+    if ( Checker_kind( c, unit, limits ) != NODE_BINARY || Checker_operatorKind( c, unit, limits ) != TOK_DOT_DOT )
+    {
+        return Checker_failAt( c, unit, Checker_at( c, unit, limits ), "'limits:' takes a range, as in '0 .. 1' (§4.7)" );
+    }
+    double    factor;
+    double    bound[2];
+    Dimension dimension = Checker_portBasis( c, s, &s->type->ports[2], &factor );
+    node = Checker_child( c, unit, limits );
+    for ( uint32_t i = 0 ; i < 2 ; i++, node = Checker_next( c, unit, node ) )
+    {
+        if ( !tryInferInBasis( c, site, node, &dimension, factor ) ) return false;
+        if ( Checker_value( c, unit, node )->type != TYPE_SCALAR )
+        {
+            char type[64];
+            ValueInfo_formatType( Checker_value( c, unit, node ), type, sizeof( type ) );
+            return Checker_failAt( c, unit, Checker_at( c, unit, node ), "'limits:' takes two numbers, and this is a %s (§4.7)", type );
+        }
+        if ( !Dimension_equal( &Checker_value( c, unit, node )->dimension, &dimension ) )
+        {
+            return Checker_failDimension( c, unit, node, "'limits:' is in the 'output:' basis, which", &dimension );
+        }
+        if ( Checker_staticScalar( c, unit, node, &bound[i] ) && isfinite( bound[i] ) ) continue;
+        return Checker_failAt( c, unit, Checker_at( c, unit, node ), "'limits:' takes constants, known before the run (§4.7)" );
+    }
+    if ( bound[0] < bound[1] ) return true;
+    return Checker_failAt( c, unit, Checker_at( c, unit, limits ), "'limits:' runs from the lower limit to the higher, and this runs from %g to %g (§4.7)",
+                           bound[0] / factor, bound[1] / factor );
+}
+
 // Check controller `index`, unless that's already done. A driver may read one
 // of its ports before its declaration is reached.
 static bool tryCheckController( Checker *c, uint32_t index, uint32_t useUnit, uint32_t useToken )
@@ -1877,7 +1931,16 @@ static bool tryCheckController( Checker *c, uint32_t index, uint32_t useUnit, ui
 
     Site site = { s->unit, s->scope };
     if ( !tryCheckElementValue( c, site, Checker_next( c, s->unit, Checker_child( c, s->unit, s->node ) ) ) ) return false;
-    if ( !( ElementInfo_isFsm( s->type ) ? tryCheckFsm( c, index ) : tryCheckShiftLogic( c, index ) ) ) return false;
+    bool ok = false;
+    if ( ElementInfo_isPid( s->type ) ) ok = tryCheckPid( c, index );
+    else if ( Model_isContinuous( c->model, index ) )
+    {
+        uint32_t update = Model_propertyValue( c->model, s->unit, Model_findProperty( c->model, index, "update" ) );
+        return Checker_failAt( c, s->unit, Checker_at( c, s->unit, update ), "this controller is sampled, so its 'update:' takes a frequency or a "
+                               "period, as in '50 Hz' or '20 ms', and not 'continuous' (§4.7, D77)" );
+    }
+    else ok = ElementInfo_isFsm( s->type ) ? tryCheckFsm( c, index ) : tryCheckShiftLogic( c, index );
+    if ( !ok ) return false;
     c->symbolState[ index ] = SYMBOL_CHECKED;
     return true;
 }
@@ -2587,12 +2650,7 @@ static bool Checker_isLabel( Checker *c, uint32_t unit, uint32_t value, const Pr
 static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
 {
     if ( property->space != VALUE_EXPRESSION ) return true;
-    if ( Checker_isLabel( c, site.unit, value, property ) )
-    {
-        if ( property->dimension != DIM_RATE_OR_PERIOD ) return true;
-        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "this controller is sampled, so its '%s:' takes a frequency or a "
-                               "period, as in '50 Hz' or '20 ms', and not 'continuous' (§4.7, D77)", property->name );
-    }
+    if ( Checker_isLabel( c, site.unit, value, property ) ) return true;
     if ( property->type == TYPE_SPATIAL ) return tryCheckSpatialProperty( c, site, value, property );
 
     bool      any    = property->dimension == DIM_ANY || property->dimension == DIM_RATE_OR_PERIOD;
@@ -2830,7 +2888,18 @@ static bool tryCheckDriver( Checker *c, Site site, uint32_t statement )
         }
         if ( s->kind == SYM_OPEN )
         {
-            return Checker_failAt( c, site.unit, at, "not implemented yet: binding the open signal '%.*s'", (int)s->length, s->name );
+            // The experiment closes it (D36, D80). It has no basis, so it's dimensionless (D217).
+            Dimension none = Dimension_none();
+            if ( !tryInfer( c, site, source, &none ) ) return false;
+            const ValueInfo *v = Checker_value( c, site.unit, source );
+            if ( v->type == TYPE_MAP && !tryCheckTimeMap( c, site, source ) ) return false;
+            if ( ( v->type == TYPE_SCALAR || v->type == TYPE_MAP ) && Dimension_isNone( &v->dimension ) ) return true;
+            char type[64];
+            char got[ DIMENSION_TEXT_SIZE ];
+            ValueInfo_formatType( v, type, sizeof( type ) );
+            Dimension_format( &v->dimension, got, sizeof( got ) );
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, source ), "the open signal '%.*s' takes a dimensionless scalar, and this is a %s of "
+                                   "dimension %s (§3.8, D80, D217)", (int)s->length, s->name, type, got );
         }
     }
 
@@ -3022,6 +3091,24 @@ static bool Checker_innerBlock( const Checker *c, uint32_t unit, uint32_t statem
     }
 }
 
+// One entry of `outputs` (D82): any value, or a component's signal input,
+// which records the value bound to it.
+static bool tryCheckOutput( Checker *c, Site site, uint32_t path )
+{
+    uint32_t        component = 0;
+    const PortInfo *port      = Model_findPort( c->model, site.unit, path, &component );
+    if ( port == NULL || !PortInfo_isInput( port ) ) return tryInfer( c, site, path, NULL );
+
+    const Symbol *s = &c->model->symbols[ component ];
+    if ( Checker_port( c, site.unit, s, Checker_next( c, site.unit, Checker_child( c, site.unit, path ) ) ) == NULL ) return false;
+    if ( ElementInfo_isController( s->type ) && !tryCheckController( c, component, site.unit, Checker_at( c, site.unit, path ) ) ) return false;
+    double    factor;
+    Dimension dimension = Checker_portBasis( c, s, port, &factor );
+    ValueType type      = port->kind == PORT_BOOL ? TYPE_BOOL : port->kind == PORT_GEAR ? TYPE_GEAR : TYPE_SCALAR;
+    Checker_setValue( c, site.unit, path, type, dimension );
+    return true;
+}
+
 static bool tryCheckStatement( Checker *c, uint32_t unit, uint32_t statement, uint32_t scope )
 {
     uint32_t block = 0;
@@ -3054,7 +3141,7 @@ static bool tryCheckStatement( Checker *c, uint32_t unit, uint32_t statement, ui
 
     case NODE_REFERENCE:
         // A path to record in `simulation`'s `outputs` (D82): any value will do.
-        if ( c->model->scopes[ scope ].kind == SCOPE_SIMULATION ) return tryInfer( c, site, first, NULL );
+        if ( c->model->scopes[ scope ].kind == SCOPE_SIMULATION ) return tryCheckOutput( c, site, first );
         return Checker_failAt( c, unit, Checker_at( c, unit, statement ), "not implemented yet: the type of a bare reference" );
 
     default:

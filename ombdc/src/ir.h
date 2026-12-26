@@ -296,6 +296,7 @@ enum IrSignalKind
     IR_SIGNAL_CALL,              // a built-in function of a (and b, for atan2)
     IR_SIGNAL_DEFAULT,           // a, or b when a is undefined: not a finite number (D73)
     IR_SIGNAL_HELD,              // a controller's output, which only its samples change (§3.9, D231)
+    IR_SIGNAL_CONTINUOUS,        // a continuous pid's output: of its input a and its setpoint b now, and its integral (D70)
 };
 
 // One node of the signal graph. Its operands come before it in the array,
@@ -321,7 +322,7 @@ struct IrSignal
     uint32_t     component;      // COMPONENT: 0, 1 or 2
     uint32_t     input;          // INPUT
     uint32_t     rotor;          // SPIN
-    uint32_t     output;         // HELD: an index into controllerOutputs
+    uint32_t     output;         // HELD, CONTINUOUS: an index into controllerOutputs
     bool         partial;        // it may be undefined (D73), and nothing before its use catches that
     bool         checked;        // being undefined is a run-time error here: it has no `default:` (D73)
 };
@@ -395,6 +396,7 @@ enum IrControllerKind
 {
     IR_CONTROLLER_FSM,
     IR_CONTROLLER_SHIFT,
+    IR_CONTROLLER_PID,
 };
 
 // A controller (§4.7), which samples its inputs at 0, period, 2 period, ...
@@ -406,12 +408,19 @@ enum IrControllerKind
 //   shift_logic   Its output is the gear, from 1. At a sample in gear g, with v
 //                 its one input: g + 1 when v > up[g-1], or g - 1 when
 //                 v < down[g-2] (D68, D233). Never both, as down[g-2] < up[g-1].
+//   pid           With e = setpoint - input, its output is kp e + I - kd s, held
+//                 to `limits`. I starts at 0 and grows by ki e per second, but
+//                 not while the output is at a limit and that would push it
+//                 further past (D235). Sampled, I grows by the mean of this
+//                 error and the last, and s is the slope at this sample of the
+//                 parabola fitted to the last five inputs (D236). Continuous,
+//                 kd is 0 and the output follows the inputs at once.
 struct IrController
 {
     const char      *name;
     uint32_t         length;
     IrControllerKind kind;
-    double           period;     // s
+    double           period;     // s, or 0 for a continuous pid
     uint32_t         firstInput; // into controllerInputs
     uint32_t         inputCount;
     uint32_t         firstOutput;// into controllerOutputs
@@ -422,6 +431,11 @@ struct IrController
     uint32_t         thresholds; // shift_logic: how many `up` and `down` each have, one less than the gears
     double          *up;         // SI
     double          *down;
+    double           kp;         // pid: output per input, in SI
+    double           ki;         // the same, per second
+    double           kd;         // the same, times seconds
+    bool             limited;
+    double           limits[2];  // SI
 };
 
 // `joint.dof.level <- source` (§3.7, D20).

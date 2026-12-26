@@ -1,0 +1,76 @@
+root speedHold
+scope TOP: speedHold
+scope SYSTEM speedHold: engine_at hub bWheel engineTorque engine jBearing governor engine_speed engine.case
+scope BODY bWheel:
+scope SIMULATION:
+scope BODY engine.case:
+unit 1
+30:1 PROPERTY gravity
+32:1 SYSTEM speedHold
+34:3 PROPERTY units
+35:3 PROPERTY axes
+38:3 SECTION points
+39:5 VALUE engine_at
+40:5 VALUE hub
+43:3 SECTION bodies
+44:5 BODY bWheel
+44:14 PROPERTY mass
+44:28 PROPERTY cg
+44:32 REFERENCE hub -> VALUE 40:5
+44:38 PROPERTY inertia
+44:47 FUNCTION diag -> BUILTIN_FUNCTION
+47:3 SECTION maps
+48:5 DEFINITION engineTorque : map
+48:20 TYPE map -> BUILTIN_TYPE
+56:3 SECTION components
+57:5 INSTANCE engine : engine
+57:13 TYPE engine -> BUILTIN_TYPE
+58:7 PROPERTY torque
+58:16 REFERENCE engineTorque -> DEFINITION 48:5
+59:7 PROPERTY inertia
+60:7 PROPERTY axis
+61:7 PROPERTY case
+61:18 PROPERTY mass
+61:33 PROPERTY cg
+61:37 REFERENCE engine_at -> VALUE 39:5
+61:49 PROPERTY inertia
+61:58 FUNCTION diag -> BUILTIN_FUNCTION
+65:3 SECTION joints
+66:5 INSTANCE jBearing : revolute
+66:15 TYPE revolute -> BUILTIN_TYPE
+66:25 PROPERTY at
+66:29 REFERENCE hub -> VALUE 40:5
+66:34 PROPERTY axis
+69:3 SECTION assembly
+70:5 REFERENCE world -> BUILTIN_VALUE
+70:12 CONNECTOR lock -> BUILTIN_TYPE
+70:18 REFERENCE engine -> INSTANCE 57:5
+71:5 REFERENCE world -> BUILTIN_VALUE
+71:12 CONNECTOR jBearing -> INSTANCE 66:5
+71:22 REFERENCE bWheel -> BODY 44:5
+72:5 REFERENCE engine -> INSTANCE 57:5
+72:19 CONNECTOR shaft -> BUILTIN_TYPE
+72:26 REFERENCE bWheel -> BODY 44:5
+75:3 SECTION controls
+76:5 INSTANCE governor : pid
+76:15 TYPE pid -> BUILTIN_TYPE
+77:7 PROPERTY input
+78:7 PROPERTY kp
+78:18 PROPERTY ki
+78:29 PROPERTY kd
+79:7 PROPERTY limits
+80:7 PROPERTY update
+84:3 SECTION signals
+85:5 VALUE engine_speed
+85:20 REFERENCE engine -> INSTANCE 57:5
+88:3 SECTION drivers
+89:5 REFERENCE governor -> INSTANCE 76:5
+90:5 REFERENCE governor -> INSTANCE 76:5
+90:26 REFERENCE engine_speed -> VALUE 85:5
+91:5 REFERENCE engine -> INSTANCE 57:5
+91:26 REFERENCE governor -> INSTANCE 76:5
+96:3 PROPERTY horizon
+97:3 SECTION outputs
+97:13 PROPERTY update
+97:28 REFERENCE engine_speed -> VALUE 85:5
+97:42 REFERENCE engine -> INSTANCE 57:5

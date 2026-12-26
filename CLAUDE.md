@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U28) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U29) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -103,8 +103,14 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   its closed form. It also runs five test-only models: `m9_free.ombd`, `m9_lockup.ombd` and `m9_devices.ombd`
   against separate integrations; `m9_pair.ombd`, whose fsms read each other; and `m9_conflict.ombd`, which must
   fail (D157). Don't replace the generated `GearLoad` with Chrono's `ChShaftsGearbox`: it keeps the old speeds when
-  the ratio changes. Don't remove `cleanVelocities` or `restart`: without them a run diverges, or each
+  the ratio changes. Don't remove `cleanVelocities`, `restart` or `settle`: without them a run diverges, or each
   change acts half a step late.
+- **M10 (U29).** `backends\chrono\m10.bat` runs SpeedHold, the first `pid`, against its closed form, and
+  `Examples\wheeled\rear_driveline.ombd` twice: with its experiment, and alone with `m10_idle_sim.ombd`. It also runs
+  three test-only models: `m10_sampled.ombd` against an exact solution, `m10_limits.ombd` against a separate
+  integration, and `m10_light.ombd`, a slipping gearbox whose input weighs nothing, likewise. It takes about two
+  minutes, with its slow runs in parallel. Don't replace `PidLoad`'s `AT_LIMIT` with a plain switch: an output that
+  stays at its limit would flip at every iteration.
 - **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a
   plain revolute then goes unstable. Even so there's a speed limit, which is Open in `Unreal.md`.
 

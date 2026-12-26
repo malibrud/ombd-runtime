@@ -1,0 +1,10 @@
+// m10_idle_sim.ombd -- a test of an idle governor (Unreal.md U29), not an example.
+//
+// Another experiment for Examples/wheeled/rear_driveline.ombd, whose throttle it
+// leaves open: the host drives it, and m10.bat never touches it. So the model's own
+// continuous pid must hold the engine at 900 rpm.
+
+simulation {
+  horizon: 12 s;
+  outputs { update: 10 ms; engine_rpm; dsh_rpm; idleGov.output; gearbox.gear; }
+}

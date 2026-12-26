@@ -720,6 +720,14 @@ static LoadErrorCase loadErrorCases[] =
     { "system s {\nunits: m, kg;\nc: shift_logic { speed: 3; up: [1]; down: [1]; update: 10 Hz; }\n}", NULL, 0, 3, 25, "'speed:' takes the units of the speed it reads, as in 'speed: rpm;' (§4.7, D79)" },
     { "system s {\nunits: m, kg;\nc: shift_logic { speed: rpm; up: [1]; down: [1]; update: 10 Hz; initial: 1; }\n}", NULL, 0, 3, 65, "'initial' is not a property of shift_logic (§4)" },
     { "system s {\nunits: m, kg;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; c: shift_logic { speed: rpm; up: [1]; down: [1]; update: 10 Hz; } } }\n}", NULL, 0, 3, 71, "not implemented yet: a component declared anywhere but in a system" },
+
+    // a pid (§3.9, §4.7)
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; update: 10 Hz; }\n}", NULL, 0, 4, 1, "'c' is missing the required property 'kd' (§4)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; }\n}", NULL, 0, 4, 1, "'c' is missing the required property 'update' (§4)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; input: 3; update: 10 Hz; }\n}", NULL, 0, 4, 38, "'input:' takes units, as in 'input: rpm;'; leave it out for a dimensionless one (§4.7, D79)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; output: 2 N; update: 10 Hz; }\n}", NULL, 0, 4, 39, "'output:' takes units, as in 'output: N;'; leave it out for a dimensionless one (§4.7, D79)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; setpoint: 1; update: 10 Hz; }\n}", NULL, 0, 4, 31, "'setpoint' is not a property of pid (§4)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; c: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; } } }\n}", NULL, 0, 4, 71, "not implemented yet: a component declared anywhere but in a system" },
 };
 
 static void test_loadErrorCases( void )
@@ -843,5 +851,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenNames( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenNames( examplesDir, goldenDir, "AutoShift" );
+    test_goldenNames( examplesDir, goldenDir, "SpeedHold" );
     ut_endModule();
 }

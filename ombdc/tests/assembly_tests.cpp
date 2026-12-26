@@ -264,6 +264,11 @@ static AssemblyErrorCase assemblyErrorCases[] =
     // not implemented yet
     { "system s { units: m;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a.flange; }\n}",
       4, 22, "not implemented yet: a path as an endpoint, other than a component's port" },
+
+    // a pid's inputs, and an open signal that the experiment binds (§3.7, §3.8)
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nc.input <- 1;\n}", 4, 1, "'c.setpoint' is never bound; a signal input is bound exactly once, as in 'c.setpoint <- s;' (§3.7, D80)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nc.input <- 1;\nc.setpoint <- 1;\nc.input <- 2;\n}", 7, 1, "'c.input' is already bound at 5:1; a signal input is bound exactly once (§3.7)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nu: open;\n}\nsimulation {\nu <- 1;\nu <- 2;\n}", 8, 1, "'u' is already bound at 7:1; an open signal is bound at most once (§3.8, D80)" },
 };
 
 static void test_assemblyErrorCases( void )
@@ -372,5 +377,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenAssembly( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenAssembly( examplesDir, goldenDir, "AutoShift" );
+    test_goldenAssembly( examplesDir, goldenDir, "SpeedHold" );
     ut_endModule();
 }

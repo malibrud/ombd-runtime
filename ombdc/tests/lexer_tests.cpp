@@ -680,5 +680,6 @@ void lexer_ut( const char *examplesDir, const char *goldenDir )
     test_goldenDump( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenDump( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenDump( examplesDir, goldenDir, "AutoShift" );
+    test_goldenDump( examplesDir, goldenDir, "SpeedHold" );
     ut_endModule();
 }

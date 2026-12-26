@@ -166,6 +166,13 @@ void Model_free( Model *model );
 // port. Its base must be resolved already.
 const PortInfo *Model_findPort( const Model *model, uint32_t unit, uint32_t access, uint32_t *component );
 
+// Is this controller's `update:` the label `continuous` (D70, D77)?
+bool Model_isContinuous( const Model *model, uint32_t controller );
+
+// The `<-` statement that binds `symbol`'s signal input `port`, or that binds
+// `symbol`, an open signal, when `port` is NULL; and its unit. 0 when none does.
+uint32_t Model_findDriver( const Model *model, uint32_t symbol, const PortInfo *port, uint32_t *unit );
+
 // Does `component` have this port of its type's? Most always do, but a torque
 // converter has `lockup` only with a `lockup:` block (§4.5, D74).
 bool Model_hasPort( const Model *model, uint32_t component, const PortInfo *port );

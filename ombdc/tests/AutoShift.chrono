@@ -694,27 +694,54 @@ void start( ChSystem &system )
     system.StateScatterAcceleration( a );
 }
 
-// Put the velocities exactly on the constraints. start()'s finite difference puts
-// right any error of theirs within its 1e-6 s: a false acceleration, which the next
-// steps would turn into a larger error. A second pass, from clean velocities, has
-// none, so the two passes' difference is the error.
+// The speeds a moment dt from now, under the forces now and on the constraints as
+// they will be then. It solves for them directly. start()'s way takes a small
+// implicit step, which damps a part with almost no inertia (U29).
+static ChStateDelta speedsAfter( ChSystem &system, double dt )
+{
+    system.Setup();
+    system.Update();
+    ChState           x( system.GetNumCoordsPosLevel(), &system ), later( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta      v( system.GetNumCoordsVelLevel(), &system ), speeds( system.GetNumCoordsVelLevel(), &system );
+    ChVectorDynamic<> momentum  = ChVectorDynamic<>::Zero( system.GetNumCoordsVelLevel() );
+    ChVectorDynamic<> none      = ChVectorDynamic<>::Zero( system.GetNumConstraints() );
+    ChVectorDynamic<> reactions = none;
+    double            t         = 0;
+    system.StateGather( x, v, t );
+    system.LoadResidual_Mv( momentum, v, 1 );
+    system.LoadResidual_F( momentum, dt );
+    ChStateDelta moved = v;
+    moved *= dt;
+    system.StateIncrementX( later, x, moved );
+    system.StateSolveCorrection( speeds, reactions, momentum, none, 1, 0, 0, later, v, t, true, UpdateFlags::UPDATE_ALL_NO_VISUAL, true, true );
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    return speeds;
+}
+
+// Put the velocities exactly on the constraints. HHT leaves a small error, which
+// would otherwise read as a large acceleration.
 static void cleanVelocities( ChSystem &system )
+{
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    double       t     = 0;
+    ChStateDelta clean = speedsAfter( system, 0 );
+    system.StateGather( x, v, t );
+    system.StateScatter( x, clean, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+}
+
+// Find the accelerations now, and leave them in the system.
+static void findAccelerations( ChSystem &system )
 {
     const double dt = 1e-6;
     ChState      x( system.GetNumCoordsPosLevel(), &system );
     ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
-    ChStateDelta first( system.GetNumCoordsVelLevel(), &system );
-    ChStateDelta second( system.GetNumCoordsVelLevel(), &system );
     double       t = 0;
-    start( system );
+    ChStateDelta a = speedsAfter( system, dt );
     system.StateGather( x, v, t );
-    system.StateGatherAcceleration( first );
-    v += dt * first;
-    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
-    start( system );
-    system.StateGatherAcceleration( second );
-    v -= dt * second;
-    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    a -= v;
+    a *= 1 / dt;
+    system.StateScatterAcceleration( a );
 }
 
 // How fast each friction device's slip speeds up with these torques between its
@@ -727,7 +754,7 @@ static ChVectorDynamic<> slipRates( ChSystem &system, const std::vector<StickSli
         frictions[i]->mode  = 1;
         frictions[i]->limit = torques( i );
     }
-    start( system );
+    findAccelerations( system );
     ChState      x( system.GetNumCoordsPosLevel(), &system ), later( system.GetNumCoordsPosLevel(), &system );
     ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
     ChStateDelta a( system.GetNumCoordsVelLevel(), &system );
@@ -749,11 +776,168 @@ static ChVectorDynamic<> slipRates( ChSystem &system, const std::vector<StickSli
     return rates;
 }
 
+// Find the torque that each device that holds takes to keep its slip as it is.
+// The slips' rates are linear in the torques.
+static void solveHeld( ChSystem &system, const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, const std::vector<int> &modes,
+                       ChVectorDynamic<> &torques )
+{
+    ChVectorDynamic<>   rates = slipRates( system, frictions, torques );
+    std::vector<size_t> held;
+    for ( size_t i = 0 ; i < frictions.size() ; i++ )
+    {
+        if ( modes[i] == 0 && limits[i] > 0 ) held.push_back( i );
+    }
+    if ( held.empty() ) return;
+    ChMatrixDynamic<> response( held.size(), held.size() );
+    ChVectorDynamic<> wanted( held.size() );
+    for ( size_t j = 0 ; j < held.size() ; j++ )
+    {
+        ChVectorDynamic<> more = torques;
+        more( held[j] ) += limits[held[j]];
+        ChVectorDynamic<> with = slipRates( system, frictions, more );
+        for ( size_t i = 0 ; i < held.size() ; i++ ) response( i, j ) = with( held[i] ) - rates( held[i] );
+        wanted( j ) = -rates( held[j] );
+    }
+    ChVectorDynamic<> change = response.completeOrthogonalDecomposition().solve( wanted );    // the least, when two hold the same thing
+    for ( size_t j = 0 ; j < held.size() ; j++ ) torques( held[j] ) += change( j ) * limits[held[j]];
+    slipRates( system, frictions, torques );
+}
+
+// Find the torque that each friction device takes now. One that holds takes what
+// keeps its slip at zero, unless that is beyond its limit, and then it slips. The
+// accelerations that go with them are left in the system.
+static void hold( ChSystem &system, const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, std::vector<int> &modes,
+                  ChVectorDynamic<> &torques )
+{
+    size_t n = frictions.size();
+    for ( ;; )
+    {
+        for ( size_t i = 0 ; i < n ; i++ ) torques( i ) = modes[i] * limits[i];
+        solveHeld( system, frictions, limits, modes, torques );
+        size_t worst  = n;
+        double excess = 1;
+        for ( size_t i = 0 ; i < n ; i++ )
+        {
+            if ( modes[i] != 0 || limits[i] == 0 || fabs( torques( i ) ) <= excess * limits[i] ) continue;
+            excess = fabs( torques( i ) ) / limits[i];
+            worst  = i;
+        }
+        if ( worst == n ) return;
+        modes[worst] = torques( worst ) > 0 ? 1 : -1;
+    }
+}
+
+// Change every speed by this much.
+static void addSpeeds( ChSystem &system, const ChStateDelta &change )
+{
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    double       t = 0;
+    system.StateGather( x, v, t );
+    v += change;
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+}
+
+// How much the speeds change in a moment dt. An implicit step follows a force that
+// depends on a speed, as a converter's does, however light the part it acts on.
+static ChStateDelta speedChange( ChSystem &system, double dt, bool implicit )
+{
+    ChState           x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta      v( system.GetNumCoordsVelLevel(), &system ), change( system.GetNumCoordsVelLevel(), &system );
+    ChVectorDynamic<> impulse   = ChVectorDynamic<>::Zero( system.GetNumCoordsVelLevel() );
+    ChVectorDynamic<> none      = ChVectorDynamic<>::Zero( system.GetNumConstraints() );
+    ChVectorDynamic<> reactions = none;
+    double            t         = 0;
+    system.StateGather( x, v, t );
+    system.LoadResidual_F( impulse, dt );
+    system.StateSolveCorrection( change, reactions, impulse, none, 1, implicit ? -dt : 0, 0, x, v, t, true, UpdateFlags::UPDATE_ALL_NO_VISUAL, true, true );
+    return change;
+}
+
+// Each device's slip speed.
+static ChVectorDynamic<> slipSpeeds( const std::vector<StickSlip *> &frictions )
+{
+    ChVectorDynamic<> speeds( frictions.size() );
+    for ( size_t i = 0 ; i < frictions.size() ; i++ ) speeds( i ) = frictions[i]->speed;
+    return speeds;
+}
+
+// Set each device to what was found: its mode, its limit, and a spring that already
+// carries the torque that holds it.
+static void setDevices( const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, const std::vector<int> &modes,
+                        const ChVectorDynamic<> &torques )
+{
+    for ( size_t i = 0 ; i < frictions.size() ; i++ )
+    {
+        StickSlip &f = *frictions[i];
+        f.mode   = modes[i];
+        f.limit  = limits[i];
+        f.anchor = modes[i] == 0 && limits[i] > 0 ? f.angle - ( torques( i ) - f.damping * f.speed ) / f.stiffness : f.angle;
+    }
+}
+
+// A shaft with no inertia of its own, as a converter's turbine, reaches at once the
+// speed at which the torques on it balance, or that of a device that grips it (U29).
+// Follow it there in steps too short to matter to anything else.
+static void settle( ChSystem &system, const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, std::vector<int> &modes,
+                    ChVectorDynamic<> &torques )
+{
+    const double dt = 1e-6;
+    size_t       n  = frictions.size();
+    for ( int pass = 0 ; pass < 50 ; pass++ )
+    {
+        setDevices( frictions, limits, modes, torques );
+        system.Update();
+        ChVectorDynamic<> before = slipSpeeds( frictions );
+        ChStateDelta      plain  = speedChange( system, dt, false );
+        ChStateDelta      change = speedChange( system, dt, true );
+        addSpeeds( system, plain );
+        ChVectorDynamic<> rough = slipSpeeds( frictions );
+        change -= plain;
+        addSpeeds( system, change );
+        ChVectorDynamic<> after = slipSpeeds( frictions );
+        change += plain;
+
+        size_t first   = n;                  // the first slip to end on the way, if any
+        double part    = 1;
+        bool   settled = true;
+        for ( size_t i = 0 ; i < n ; i++ )
+        {
+            if ( modes[i] == 0 || limits[i] == 0 ) continue;
+            if ( fabs( after( i ) - rough( i ) ) > 0.01 ) settled = false;    // rad/s: still on its way
+            if ( modes[i] * before( i ) <= 0 || modes[i] * after( i ) >= 0 ) continue;
+            double here = before( i ) / ( before( i ) - after( i ) );
+            if ( here >= part ) continue;
+            part  = here;
+            first = i;
+        }
+        change *= -1;
+        if ( settled && first == n )         // nothing light is on its way: take the step back
+        {
+            addSpeeds( system, change );
+            hold( system, frictions, limits, modes, torques );
+            return;
+        }
+        change *= 1 - part;
+        addSpeeds( system, change );
+        if ( first != n ) modes[first] = 0;
+        hold( system, frictions, limits, modes, torques );
+    }
+}
+// Which devices slip, by their speeds now: one that its damping could stop holds.
+static void slipping( const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, std::vector<int> &modes )
+{
+    for ( size_t i = 0 ; i < frictions.size() ; i++ )
+    {
+        const StickSlip &f = *frictions[i];
+        modes[i] = f.damping * fabs( f.speed ) <= limits[i] ? 0 : f.speed > 0 ? 1 : -1;
+    }
+}
+
 // A sample has changed something, so the accelerations jump. Find them again:
 // HHT reads them, and with the old ones the change comes half a step late (U28).
-// A friction device that isn't slipping takes at once the torque that holds it
-// now, unless that is beyond its limit, and then it slips. Its spring would
-// otherwise jolt it on its way from the old torque to the new one.
+// A device that holds takes its new torque at once. Its spring would otherwise
+// jolt it on its way from the old torque to the new one.
 static void restart( ChSystem &system, const Model *model )
 {
     std::vector<StickSlip *> frictions = Model_frictions( model );
@@ -764,64 +948,20 @@ static void restart( ChSystem &system, const Model *model )
     system.Update();                         // the new commands and gears
     for ( size_t i = 0 ; i < n ; i++ )
     {
-        StickSlip &f = *frictions[i];
-        limits[i]    = f.limit;
-        modes[i]     = f.damping * fabs( f.speed ) <= f.limit ? 0 : f.speed > 0 ? 1 : -1;
-        torques( i ) = modes[i] * limits[i];
-        f.mode       = 1;
-        f.limit      = torques( i );
-        f.frozen     = true;
+        limits[i]            = frictions[i]->limit;
+        frictions[i]->frozen = true;
     }
-    cleanVelocities( system );
-    for ( ;; )
-    {
-        ChVectorDynamic<>   rates = slipRates( system, frictions, torques );
-        std::vector<size_t> held;
-        for ( size_t i = 0 ; i < n ; i++ )
-        {
-            if ( modes[i] == 0 && limits[i] > 0 ) held.push_back( i );
-        }
-        if ( held.empty() ) break;
+    slipping( frictions, limits, modes );
 
-        // The slips' rates are linear in the torques: find those that keep them at zero.
-        ChMatrixDynamic<> response( held.size(), held.size() );
-        ChVectorDynamic<> wanted( held.size() );
-        for ( size_t j = 0 ; j < held.size() ; j++ )
-        {
-            ChVectorDynamic<> more = torques;
-            more( held[j] ) += limits[held[j]];
-            ChVectorDynamic<> with = slipRates( system, frictions, more );
-            for ( size_t i = 0 ; i < held.size() ; i++ ) response( i, j ) = with( held[i] ) - rates( held[i] );
-            wanted( j ) = -rates( held[j] );
-        }
-        ChVectorDynamic<> change = response.completeOrthogonalDecomposition().solve( wanted );    // the least, when two hold the same thing
-        size_t            worst  = n;
-        double            excess = 1;
-        for ( size_t j = 0 ; j < held.size() ; j++ )
-        {
-            size_t i = held[j];
-            torques( i ) += change( j ) * limits[i];
-            if ( fabs( torques( i ) ) <= excess * limits[i] ) continue;
-            excess = fabs( torques( i ) ) / limits[i];
-            worst  = i;
-        }
-        if ( worst == n )
-        {
-            slipRates( system, frictions, torques );
-            break;
-        }
-        modes[worst]     = torques( worst ) > 0 ? 1 : -1;
-        torques( worst ) = modes[worst] * limits[worst];
-    }
+    cleanVelocities( system );
+    hold( system, frictions, limits, modes, torques );
+    settle( system, frictions, limits, modes, torques );
+    setDevices( frictions, limits, modes, torques );
     for ( size_t i = 0 ; i < n ; i++ )
     {
-        StickSlip &f = *frictions[i];
-        f.frozen = false;
-        f.mode   = modes[i];
-        f.flips  = 0;
-        f.limit  = limits[i];
-        f.time   = system.GetChTime();
-        f.anchor = modes[i] == 0 && limits[i] > 0 ? f.angle - ( torques( i ) - f.damping * f.speed ) / f.stiffness : f.angle;
+        frictions[i]->frozen = false;
+        frictions[i]->flips  = 0;
+        frictions[i]->time   = system.GetChTime();
     }
 }
 

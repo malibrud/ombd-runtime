@@ -1,0 +1,19 @@
+system 0 speedHold axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.81)
+body 1 bWheel system 0 mass 40 cg (0 0 0) inertia (1.8 0 0) (0 1 0) (0 0 1)
+body 2 engine.case system 0 mass 100 cg (0.5 0 0) inertia (5 0 0) (0 5 0) (0 0 5)
+joint 0 lock lock world -> engine.case origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 1 jBearing revolute world -> bWheel origin (0 0 0) x (0 1 0) y (0 0 1) z (1 0 0)
+rotor 0 engine.crank axis (1 0 0) inertia 0.2
+tie rotor 0 to bWheel
+map 0 engineTorque linear clamp in [0 1] in [0 628.3185307179587] out [-40 -40 ; 160 160]
+engine engine rotor 0 case engine.case torque map 0 of (throttle, spin) throttle #3
+signal 1 engine_speed = spin of rotor 0 in engine.case : scalar T-1 A
+signal 2 = 157.07963267948966 : scalar T-1 A
+signal 3 = governor.output continuous(#1, #2) : scalar 1
+pid governor continuous input #1 setpoint #2 kp 0.09549296585513721 ki 0.19098593171027442 kd 0 limits [0 1]
+output engine_speed <- #1
+output engine.throttle <- #3
+horizon 5
+output period 0.01

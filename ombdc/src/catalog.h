@@ -25,6 +25,7 @@ enum ValueSpace
     VALUE_CLUTCH,                // a block of a clutch's properties (§4.5, D74); `lockup: { capacity: …; }`
     VALUE_BASIS,                 // the unit basis of a port (§3.9, D79); `speed: rpm;`
     VALUE_STATE,                 // one of an fsm's own states (§4.7, D150); `initial: open;`
+    VALUE_RANGE,                 // `lo .. hi`, in the basis of a pid's output (§4.7, D79); `limits: 0 .. 1;`
 };
 
 // The value types (§3.4), and the discrete ones (§3.8, D59).
@@ -147,8 +148,8 @@ struct BuiltinValue
 // are required, and the type has only the line form (D152).
 //
 // A component is an element with ports that is no connector (§4.5). A brake is
-// a connector with one port, its command (§4.4). A controller, `fsm` or
-// `shift_logic`, is a component with signal ports alone and no housing (§4.7).
+// a connector with one port, its command (§4.4). A controller, `fsm`, `shift_logic`
+// or `pid`, is a component with signal ports alone and no housing (§4.7).
 // Its ports come from its text, so each one gets a copy of its type's entry
 // with ports of its own, which the loader makes; the entry's properties are shared.
 struct ElementInfo
@@ -179,6 +180,7 @@ extern const ElementInfo Catalog_map;          // §4.6: its axis lines are chec
 extern const ElementInfo Catalog_clutch;       // §4.5: a `lockup:` block has its properties (D74)
 extern const ElementInfo Catalog_fsm;          // §4.7: without its ports; its `inputs`, `outputs` and `states` are blocks, not properties
 extern const ElementInfo Catalog_shiftLogic;   // §4.7: without its ports, too
+extern const ElementInfo Catalog_pid;          // the same
 
 // The built-in names (§4.1, D144) and the built-in types (§4).
 extern const BuiltinValue Catalog_builtinValues[];
@@ -200,6 +202,9 @@ const PortInfo *ElementInfo_findPort( const ElementInfo *element, const char *na
 // The property of `element` with this name, or NULL.
 const PropertyInfo *ElementInfo_findProperty( const ElementInfo *element, const char *name, uint32_t length );
 
+// Does this port take a signal, bound with `<-`?
+bool PortInfo_isInput( const PortInfo *port );
+
 // Does any property of `element` belong to its law? A type with none can't
 // be a shared definition (D152).
 bool ElementInfo_hasLaw( const ElementInfo *element );
@@ -207,6 +212,7 @@ bool ElementInfo_hasLaw( const ElementInfo *element );
 // Is `element` this controller's type, or one controller's own copy of it?
 bool ElementInfo_isFsm( const ElementInfo *element );
 bool ElementInfo_isShiftLogic( const ElementInfo *element );
+bool ElementInfo_isPid( const ElementInfo *element );
 bool ElementInfo_isController( const ElementInfo *element );
 
 // The built-in value with this name, or NULL.

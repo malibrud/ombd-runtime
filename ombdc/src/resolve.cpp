@@ -1670,30 +1670,54 @@ static bool tryBindFsm( Loader *l, uint32_t s, uint32_t value )
     return true;
 }
 
-// A shift_logic's ports: the speed it reads, in its `speed:` basis, and the gear it picks (§4.7).
-static bool tryBindShiftLogic( Loader *l, uint32_t s, uint32_t value )
+// The unit basis that a controller's property `name` states, or 0 when it has
+// none (§3.9, D79). `example` shows how one is written.
+static bool tryFindBasis( Loader *l, uint32_t unit, uint32_t value, const char *name, const char *example, uint32_t *basis )
 {
-    uint32_t unit  = l->model->symbols[ s ].unit;
     uint32_t rest  = Loader_next( l, unit, Loader_child( l, unit, value ) );
     bool     block = Loader_kind( l, unit, value ) == NODE_TYPED_BLOCK;
-    uint32_t basis = 0;
+    *basis = 0;
     for ( uint32_t p = block ? Loader_child( l, unit, rest ) : rest ; p != 0 ; p = Loader_next( l, unit, p ) )
     {
         const NodeInfo *info = Loader_info( l, unit, p );
-        if ( info->role != ROLE_PROPERTY || info->property->space != VALUE_BASIS ) continue;
-        basis = block ? Loader_plainValue( l, unit, p ) : Loader_next( l, unit, Loader_child( l, unit, p ) );
-        if ( Loader_isBasis( l, unit, basis ) ) continue;
-        return Loader_failAt( l, unit, Loader_at( l, unit, basis ), "'speed:' takes the units of the speed it reads, as in 'speed: rpm;' (§4.7, D79)" );
+        if ( info->role != ROLE_PROPERTY || info->property->space != VALUE_BASIS || strcmp( info->property->name, name ) != 0 ) continue;
+        *basis = block ? Loader_plainValue( l, unit, p ) : Loader_next( l, unit, Loader_child( l, unit, p ) );
+        if ( Loader_isBasis( l, unit, *basis ) ) continue;
+        return Loader_failAt( l, unit, Loader_at( l, unit, *basis ), "'%s:' takes %s (§4.7, D79)", name, example );
     }
+    return true;
+}
 
+// A shift_logic's ports: the speed it reads, in its `speed:` basis, and the gear it picks (§4.7).
+static bool tryBindShiftLogic( Loader *l, uint32_t s, uint32_t value )
+{
     PortInfo       ports[2]   = {};
     const uint32_t lengths[2] = { 5, 4 };
+    if ( !tryFindBasis( l, l->model->symbols[ s ].unit, value, "speed", "the units of the speed it reads, as in 'speed: rpm;'", &ports[0].node ) ) return false;
     ports[0].name = "speed";
     ports[0].kind = PORT_SIGNAL;
-    ports[0].node = basis;
     ports[1].name = "gear";
     ports[1].kind = PORT_GEAR_OUTPUT;
     Loader_setPorts( l, s, ports, lengths, 2 );
+    return true;
+}
+
+// A pid's ports: `input` and `setpoint` share one basis, and `output` has its own (§4.7, D79).
+static bool tryBindPid( Loader *l, uint32_t s, uint32_t value )
+{
+    uint32_t       unit       = l->model->symbols[ s ].unit;
+    PortInfo       ports[3]   = {};
+    const uint32_t lengths[3] = { 5, 8, 6 };
+    if ( !tryFindBasis( l, unit, value, "input", "units, as in 'input: rpm;'; leave it out for a dimensionless one", &ports[0].node ) ) return false;
+    if ( !tryFindBasis( l, unit, value, "output", "units, as in 'output: N;'; leave it out for a dimensionless one", &ports[2].node ) ) return false;
+    ports[0].name = "input";
+    ports[0].kind = PORT_SIGNAL;
+    ports[1].name = "setpoint";
+    ports[1].kind = PORT_SIGNAL;
+    ports[1].node = ports[0].node;
+    ports[2].name = "output";
+    ports[2].kind = PORT_OUTPUT;
+    Loader_setPorts( l, s, ports, lengths, 3 );
     return true;
 }
 
@@ -1775,7 +1799,10 @@ static bool tryClassifyColon( Loader *l, uint32_t s )
     }
 
     // A component's housing is a body, and a body stands in a system (§3.2).
-    if ( ( element->portCount > 0 || ElementInfo_isController( element ) ) && m->scopes[ scope ].kind != SCOPE_SYSTEM )
+    // A controller has none, so an experiment may have its own (D36, D71).
+    ScopeKind where = m->scopes[ scope ].kind;
+    if ( ( element->portCount > 0 || ElementInfo_isController( element ) ) && where != SCOPE_SYSTEM
+         && !( where == SCOPE_SIMULATION && ElementInfo_isController( element ) ) )
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, key ), "not implemented yet: a component declared anywhere but in a system" );
     }
@@ -1787,6 +1814,7 @@ static bool tryClassifyColon( Loader *l, uint32_t s )
     if ( !tryBindValue( l, unit, value, element, mode, NULL ) ) return false;
     if ( ElementInfo_isFsm( element ) )        return tryBindFsm( l, s, value );
     if ( ElementInfo_isShiftLogic( element ) ) return tryBindShiftLogic( l, s, value );
+    if ( ElementInfo_isPid( element ) )        return tryBindPid( l, s, value );
     return element->portCount == 0 || tryDeclareCase( l, s );
 }
 
@@ -2782,7 +2810,7 @@ void Model_free( Model *model )
     {
         const ElementInfo *type = model->symbols[ s ].type;
         bool               own  = model->symbols[ s ].kind == SYM_INSTANCE && type != NULL && ElementInfo_isController( type );
-        if ( own && type != &Catalog_fsm && type != &Catalog_shiftLogic ) free( (void *)type );  // made by Loader_setPorts
+        if ( own && type != &Catalog_fsm && type != &Catalog_shiftLogic && type != &Catalog_pid ) free( (void *)type );  // made by Loader_setPorts
 
         uint32_t body = model->symbols[ s ].caseBody;
         if ( body != 0 ) free( (void *)model->symbols[ body ].name );   // made by tryDeclareCase
@@ -2813,6 +2841,37 @@ const PortInfo *Model_findPort( const Model *model, uint32_t unit, uint32_t acce
     const Token *name = &u->tokens.data[ u->ast.nodes[ u->ast.nodes[ base ].next ].token ];
     *component = info->symbol;
     return ElementInfo_findPort( s->type, u->source.text + name->offset, name->len );
+}
+
+bool Model_isContinuous( const Model *model, uint32_t controller )
+{
+    const Unit  *u     = &model->units[ model->symbols[ controller ].unit ];
+    uint32_t     value = Model_propertyValue( model, model->symbols[ controller ].unit, Model_findProperty( model, controller, "update" ) );
+    const Node  *n     = &u->ast.nodes[ value ];
+    const Token *t     = &u->tokens.data[ n->token ];
+    return n->kind == NODE_NAME && t->len == 10 && memcmp( u->source.text + t->offset, "continuous", 10 ) == 0;
+}
+
+uint32_t Model_findDriver( const Model *model, uint32_t symbol, const PortInfo *port, uint32_t *unit )
+{
+    for ( uint32_t u = 0 ; u < model->unitCount ; u++ )
+    {
+        const Unit *text = &model->units[u];
+        for ( uint32_t i = 0 ; i < text->ast.count ; i++ )
+        {
+            if ( text->ast.nodes[i].kind != NODE_DRIVE ) continue;
+            uint32_t target = text->ast.nodes[i].child;
+            uint32_t found  = 0;
+            if ( port != NULL )
+            {
+                if ( Model_findPort( model, u, target, &found ) != port || found != symbol ) continue;
+            }
+            else if ( text->ast.nodes[ target ].kind != NODE_NAME || text->info[ target ].symbol != symbol ) continue;
+            *unit = u;
+            return i;
+        }
+    }
+    return 0;
 }
 
 uint32_t Model_findProperty( const Model *model, uint32_t element, const char *name )

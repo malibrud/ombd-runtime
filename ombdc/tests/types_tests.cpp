@@ -697,7 +697,6 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m, kg, s;\ng: " TEST_GEARBOX "\ng.input <- 1;\n}", 4, 1,  "'g.input' is a rotational port, and '<-' binds only a signal input (§3.7)" },
     { "system s {\nunits: m, kg, s;\n" TEST_TORQUE_MAP "\ne: " TEST_ENGINE "\ne.throttle <- 1 m;\n}", 5, 15, "'e.throttle' takes a scalar of dimension 1, and this is a scalar of dimension L" },
     { "system s {\nu: open;\nu <- 1;\n}",                      3, 1,  "'u' is marked 'open' and also bound in the same scope (§3.8, D80)" },
-    { "system s {\nu: open;\n}\nsimulation {\nu <- 1;\n}",     5, 1,  "not implemented yet: binding the open signal 'u'" },
 
     // not implemented yet
     { "system s {\nunits: m;\ny = 1 m;\nx = (y, 0, 0);\n}",        4, 6,  "not implemented yet: an entry with a dimension" },
@@ -747,6 +746,24 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m, kg;\ng: transmission { ratios: { 1: 4; 2: 2; R: -3; } axis: [1, 0, 0]; case: { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nc: shift_logic { speed: rpm; up: [10]; down: [5]; update: 10 Hz; }\ng.gear <- c.gear;\n}", 5, 11, "'g' changes gear during the run, so it needs a 'capacity:', the most torque it passes at its input: a new gear slips at that until the speeds fit it (§4.5, D232)" },
     { "system s {\nunits: m, kg;\ng: transmission { ratios: { 1: 4; 2: 2; R: -3; } axis: [1, 0, 0]; case: { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nc: shift_logic { speed: rpm; up: [10]; down: [5]; update: 10 Hz; }\ng.gear <- c.speed;\n}", 5, 11, "not implemented yet: reading 'c.speed', a signal input" },
     { "system s {\nunits: m, kg;\ng: transmission { ratios: { 1: 4; 2: 2; R: -3; } axis: [1, 0, 0]; case: { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nf: fsm { inputs { x; w: rpm; on: bool; } outputs { y: bool; z: mm; } update: 10 Hz; initial: a; states { a { y: true; z: 1;  } b { y: false; z: 2 cm; } } }\ng.gear <- f.y;\n}", 5, 11, "not implemented yet: a gear that is neither one of the labels of 'g', written out, nor a shift_logic's" },
+
+    // a pid's bases, gains and limits (§4.7, D79, D235, D236), and an open signal that the experiment binds (D80)
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1 m; ki: 2; kd: 0; update: 10 Hz; }\n}", 4, 14, "'kp' takes dimension 1, and this has dimension L (§3.5)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nq: open;\nc: pid { kp: q; ki: 2; kd: 0; update: 10 Hz; }\n}", 5, 14, "'kp:' takes a constant, known before the run (§4.7)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0.1; update: continuous; }\n}", 4, 28, "a 'continuous' pid has no samples to take a slope from, so its 'kd:' is 0; sample it, as with 'update: 100 Hz;', or drop the derivative (§4.7, D236)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; limits: 3; update: 10 Hz; }\n}", 4, 39, "'limits:' takes a range, as in '0 .. 1' (§4.7)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; limits: 2 .. 1; update: 10 Hz; }\n}", 4, 39, "'limits:' runs from the lower limit to the higher, and this runs from 2 to 1 (§4.7)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; limits: 1 .. 1; update: 10 Hz; }\n}", 4, 39, "'limits:' runs from the lower limit to the higher, and this runs from 1 to 1 (§4.7)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; limits: 0 .. 1 m; output: N; update: 10 Hz; }\n}", 4, 44, "'limits:' is in the 'output:' basis, which has dimension L M T-2, and this has dimension L (§4.7, D79)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nq: open;\nc: pid { kp: 1; ki: 2; kd: 0; limits: 0 .. q; update: 10 Hz; }\n}", 5, 44, "'limits:' takes constants, known before the run (§4.7)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 3; }\n}", 4, 39, "'update' takes a frequency or a period, as in '50 Hz' or '20 ms', and this has dimension 1 (D77)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; input: rpm; update: 10 Hz; }\nc.input <- 1 m;\nc.setpoint <- 1 rpm;\n}", 5, 12, "'c.input' takes a scalar of dimension T-1 A, and this is a scalar of dimension L (§3.7, §4.5)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; input: rpm; update: 10 Hz; }\nc.input <- 1 rpm;\nc.setpoint <- 1;\n}", 6, 15, "this value must carry a unit: a value of dimension T-1 A takes no default (D147)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nx = c.output + 1 m;\n}", 5, 14, "the units of '+' must agree, and these are 1 and L (§3.4)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nc.output <- 1;\n}", 5, 1, "'c.output' is an output, and '<-' binds only a signal input (§3.7)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nx = c.input;\n}", 5, 5, "not implemented yet: reading 'c.input', a signal input" },
+    { "system s {\nu: open;\n}\nsimulation {\nu <- 1 m;\n}", 5, 6, "the open signal 'u' takes a dimensionless scalar, and this is a scalar of dimension L (§3.8, D80, D217)" },
+    { "system s {\nu: open;\n}\nsimulation {\nu <- [1, 2, 3];\n}", 5, 6, "the open signal 'u' takes a dimensionless scalar, and this is a list[3] of dimension 1 (§3.8, D80, D217)" },
 };
 
 static void test_typeErrorCases( void )
@@ -856,5 +873,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenTypes( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenTypes( examplesDir, goldenDir, "AutoShift" );
+    test_goldenTypes( examplesDir, goldenDir, "SpeedHold" );
     ut_endModule();
 }

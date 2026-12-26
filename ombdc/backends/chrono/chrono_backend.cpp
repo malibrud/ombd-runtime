@@ -68,6 +68,13 @@ static bool ChronoEmit_hasOneDof( IrJointKind kind )
     return kind == IR_JOINT_REVOLUTE || kind == IR_JOINT_PRISMATIC;
 }
 
+// Controllers come in two sorts: those that sample, which split the steps, and
+// the continuous pids, whose integrals are part of the system's state (D70).
+static bool ChronoEmit_isContinuous( const IrController *c )
+{
+    return c->period == 0;
+}
+
 bool tryCheckChrono( const IrModel *ir, BackendError *error )
 {
     for ( uint32_t i = 1 ; i < ir->bodyCount ; i++ )
@@ -129,7 +136,7 @@ bool tryCheckChrono( const IrModel *ir, BackendError *error )
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
     {
         const IrController *c = &ir->controllers[i];
-        if ( c->period < 1e-6 ) return ChronoEmit_fail( error, "'%.*s' updates more often than once a microsecond", (int)c->length, c->name );
+        if ( !ChronoEmit_isContinuous( c ) && c->period < 1e-6 ) return ChronoEmit_fail( error, "'%.*s' updates more often than once a microsecond", (int)c->length, c->name );
     }
     return true;
 }
@@ -475,6 +482,36 @@ static const IrDriver *ChronoEmit_motionDriver( const IrModel *ir )
 
 // The outputs dataset's columns: a point or vector output is three.
 // A scalar, a bool as 0 or 1, or a gear as its number.
+static uint32_t ChronoEmit_continuous( const IrModel *ir )
+{
+    uint32_t count = 0;
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ ) count += ChronoEmit_isContinuous( &ir->controllers[i] ) ? 1 : 0;
+    return count;
+}
+
+static uint32_t ChronoEmit_sampled( const IrModel *ir )
+{
+    return ir->controllerCount - ChronoEmit_continuous( ir );
+}
+
+static bool ChronoEmit_hasController( const IrModel *ir, IrControllerKind kind )
+{
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        if ( ir->controllers[i].kind == kind ) return true;
+    }
+    return false;
+}
+
+static bool ChronoEmit_hasSampledPid( const IrModel *ir )
+{
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        if ( ir->controllers[i].kind == IR_CONTROLLER_PID && !ChronoEmit_isContinuous( &ir->controllers[i] ) ) return true;
+    }
+    return false;
+}
+
 static bool ChronoEmit_isScalar( ValueType type )
 {
     return type != TYPE_POINT && type != TYPE_VECTOR;
@@ -695,6 +732,12 @@ static const char chronoTextConfigureFriction[] =
     "\n"
     "    // A brake or clutch may turn from sticking to slipping between two iterations,\n"
     "    // and its slope with it, so each iteration needs a fresh Jacobian (U27).\n"
+    "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n";
+
+static const char chronoTextConfigurePid[] =
+    "\n"
+    "    // A continuous pid may reach its limit between two iterations, and its slope\n"
+    "    // changes with it, so each iteration needs a fresh Jacobian (U29).\n"
     "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n";
 
 static const char chronoTextMap[] =
@@ -1217,6 +1260,135 @@ static const char chronoTextShift[] =
     "    return gear;\n"
     "}\n";
 
+static const char chronoTextPidState[] =
+    "// What a sampled pid holds between its samples.\n"
+    "struct PidState\n"
+    "{\n"
+    "    double output;\n"
+    "    double integral  = 0;\n"
+    "    double error     = 0;                    // at the last sample\n"
+    "    double inputs[5] = {};                   // the last ones, newest first\n"
+    "    int    count     = 0;                    // how many of them there are\n"
+    "\n"
+    "    explicit PidState( double held ) : output( held ) {}\n"
+    "};\n";
+
+static const char chronoTextPid[] =
+    "// A pid's gains and limits, in SI (D79, D235).\n"
+    "struct PidGains\n"
+    "{\n"
+    "    double kp, ki, kd;\n"
+    "    double low, high;\n"
+    "};\n"
+    "\n"
+    "double Pid_limit( const PidGains &g, double output )\n"
+    "{\n"
+    "    return output > g.high ? g.high : output < g.low ? g.low : output;\n"
+    "}\n";
+
+static const char chronoTextPidSample[] =
+    "// The slope at the newest of up to five inputs: that of the parabola fitted to\n"
+    "// them by least squares, or of the line through two (D236).\n"
+    "double Pid_slope( const double inputs[5], int count, double period )\n"
+    "{\n"
+    "    static const double weights[6][5] =      // newest first; each row is over its divisor\n"
+    "    {\n"
+    "        {}, {}, { 1, -1 }, { 3, -4, 1 }, { 21, -13, -17, 9 }, { 54, -13, -40, -27, 26 },\n"
+    "    };\n"
+    "    static const double divisors[6] = { 1, 1, 1, 2, 20, 70 };\n"
+    "    double sum = 0;\n"
+    "    for ( int i = 0 ; i < count ; i++ ) sum += weights[count][i] * inputs[i];\n"
+    "    return sum / ( divisors[count] * period );\n"
+    "}\n"
+    "\n"
+    "// One sample of a pid (D235). The integral grows by the mean of this error and\n"
+    "// the last, but not while the output is at a limit and that would push it further past.\n"
+    "// Says whether the output changed.\n"
+    "bool Pid_take( const PidGains &g, double period, double input, double setpoint, PidState *p )\n"
+    "{\n"
+    "    double error  = setpoint - input;\n"
+    "    double growth = p->count > 0 ? g.ki * period * ( error + p->error ) / 2 : 0;\n"
+    "    p->error = error;\n"
+    "    for ( int i = 4 ; i > 0 ; i-- ) p->inputs[i] = p->inputs[i - 1];\n"
+    "    p->inputs[0] = input;\n"
+    "    if ( p->count < 5 ) p->count++;\n"
+    "\n"
+    "    double rest   = g.kp * error - g.kd * Pid_slope( p->inputs, p->count, period );\n"
+    "    double output = rest + p->integral;\n"
+    "    bool   paused = ( output >= g.high && growth > 0 ) || ( output <= g.low && growth < 0 );\n"
+    "    if ( !paused ) p->integral += growth;\n"
+    "    double was = p->output;\n"
+    "    p->output = Pid_limit( g, rest + p->integral );\n"
+    "    return p->output != was;\n"
+    "}\n";
+
+static const char chronoTextPidLoad[] =
+    "// A continuous pid's integral, solved along with the motion (D70, D235). It's the\n"
+    "// speed of a shaft of unit inertia that is no part of the driveline, so this\n"
+    "// torque is the rate that it grows at: ki times the error, but not while the\n"
+    "// output is at a limit and that would push it further past.\n"
+    "struct PidLoad : public ChLoadCustom\n"
+    "{\n"
+    "    enum Mode\n"
+    "    {\n"
+    "        GROWS,\n"
+    "        AT_LIMIT,                            // it grows just enough to keep the output there\n"
+    "        PAUSED,                              // the output would be past the limit without it\n"
+    "    };\n"
+    "\n"
+    "    const Model    *model;\n"
+    "    const PidGains &gains;\n"
+    "    double ( *errorNow )( const Model *model, double t );\n"
+    "    Mode   mode  = GROWS;\n"
+    "    int    flips = 0;                        // the mode's changes in this step\n"
+    "    double time  = 0;\n"
+    "    double rate  = 0;                        // ki times the error\n"
+    "    double full  = 0;                        // the integral that puts the output at the limit\n"
+    "\n"
+    "    PidLoad( const Model *m, std::shared_ptr<ChShaft> integral, const PidGains &g, double ( *error )( const Model *, double ) )\n"
+    "        : ChLoadCustom( integral ), model( m ), gains( g ), errorNow( error )\n"
+    "    {\n"
+    "    }\n"
+    "    PidLoad *Clone() const override { return new PidLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }     // at a limit, the rate depends steeply on the integral\n"
+    "\n"
+    "    // Within 1e-6 s of the limit's own value.\n"
+    "    double pull( double integral ) const { return ( full - integral ) / 1e-6; }\n"
+    "\n"
+    "    // Each of HHT's iterations gives a new state. Choose the mode there, once, so\n"
+    "    // that its Jacobian and its rate agree on it.\n"
+    "    void Update( double t, UpdateFlags flags ) override\n"
+    "    {\n"
+    "        double error    = errorNow( model, t );\n"
+    "        double integral = std::dynamic_pointer_cast<ChShaft>( loadable )->GetPosDt();\n"
+    "        rate = gains.ki * error;\n"
+    "        double side = rate < 0 ? -1 : 1;\n"
+    "        full = ( rate < 0 ? gains.low : gains.high ) - gains.kp * error;\n"
+    "        if ( fabs( t - time ) > 1e-9 )       // a new step\n"
+    "        {\n"
+    "            flips = 0;\n"
+    "            time  = t;\n"
+    "        }\n"
+    "        if ( flips < 8 )                     // enough to settle, and it can't cycle for ever\n"
+    "        {\n"
+    "            Mode   was   = mode;\n"
+    "            double past  = side * ( integral - full );\n"
+    "            double needs = side * pull( integral );\n"
+    "            if      ( mode == GROWS && past > 0 )   mode = AT_LIMIT;\n"
+    "            else if ( mode == PAUSED && past < 0 )  mode = AT_LIMIT;\n"
+    "            else if ( mode == AT_LIMIT )            mode = needs < 0 ? PAUSED : needs > side * rate ? GROWS : AT_LIMIT;\n"
+    "            if ( mode != was ) flips++;\n"
+    "        }\n"
+    "        ChLoadCustom::Update( t, flags );\n"
+    "    }\n"
+    "\n"
+    "    void ComputeQ( ChState *, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        double integral = w != nullptr ? ( *w )( 0 ) : std::dynamic_pointer_cast<ChShaft>( loadable )->GetPosDt();\n"
+    "        load_Q( 0 ) = mode == GROWS ? rate : mode == PAUSED ? 0 : pull( integral );\n"
+    "    }\n"
+    "};\n";
+
 static const char chronoTextDue[] =
     "// Is a controller's next sample due? Samples are at 0, period, 2 period, ... Two\n"
     "// times within this many seconds are the same instant, as steps add up inexactly.\n"
@@ -1257,27 +1429,54 @@ static const char chronoTextStart[] =
     "}\n";
 
 static const char chronoTextCleanVelocities[] =
-    "// Put the velocities exactly on the constraints. start()'s finite difference puts\n"
-    "// right any error of theirs within its 1e-6 s: a false acceleration, which the next\n"
-    "// steps would turn into a larger error. A second pass, from clean velocities, has\n"
-    "// none, so the two passes' difference is the error.\n"
+    "// The speeds a moment dt from now, under the forces now and on the constraints as\n"
+    "// they will be then. It solves for them directly. start()'s way takes a small\n"
+    "// implicit step, which damps a part with almost no inertia (U29).\n"
+    "static ChStateDelta speedsAfter( ChSystem &system, double dt )\n"
+    "{\n"
+    "    system.Setup();\n"
+    "    system.Update();\n"
+    "    ChState           x( system.GetNumCoordsPosLevel(), &system ), later( system.GetNumCoordsPosLevel(), &system );\n"
+    "    ChStateDelta      v( system.GetNumCoordsVelLevel(), &system ), speeds( system.GetNumCoordsVelLevel(), &system );\n"
+    "    ChVectorDynamic<> momentum  = ChVectorDynamic<>::Zero( system.GetNumCoordsVelLevel() );\n"
+    "    ChVectorDynamic<> none      = ChVectorDynamic<>::Zero( system.GetNumConstraints() );\n"
+    "    ChVectorDynamic<> reactions = none;\n"
+    "    double            t         = 0;\n"
+    "    system.StateGather( x, v, t );\n"
+    "    system.LoadResidual_Mv( momentum, v, 1 );\n"
+    "    system.LoadResidual_F( momentum, dt );\n"
+    "    ChStateDelta moved = v;\n"
+    "    moved *= dt;\n"
+    "    system.StateIncrementX( later, x, moved );\n"
+    "    system.StateSolveCorrection( speeds, reactions, momentum, none, 1, 0, 0, later, v, t, true, UpdateFlags::UPDATE_ALL_NO_VISUAL, true, true );\n"
+    "    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
+    "    return speeds;\n"
+    "}\n"
+    "\n"
+    "// Put the velocities exactly on the constraints. HHT leaves a small error, which\n"
+    "// would otherwise read as a large acceleration.\n"
     "static void cleanVelocities( ChSystem &system )\n"
+    "{\n"
+    "    ChState      x( system.GetNumCoordsPosLevel(), &system );\n"
+    "    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );\n"
+    "    double       t     = 0;\n"
+    "    ChStateDelta clean = speedsAfter( system, 0 );\n"
+    "    system.StateGather( x, v, t );\n"
+    "    system.StateScatter( x, clean, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
+    "}\n"
+    "\n"
+    "// Find the accelerations now, and leave them in the system.\n"
+    "static void findAccelerations( ChSystem &system )\n"
     "{\n"
     "    const double dt = 1e-6;\n"
     "    ChState      x( system.GetNumCoordsPosLevel(), &system );\n"
     "    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );\n"
-    "    ChStateDelta first( system.GetNumCoordsVelLevel(), &system );\n"
-    "    ChStateDelta second( system.GetNumCoordsVelLevel(), &system );\n"
     "    double       t = 0;\n"
-    "    start( system );\n"
+    "    ChStateDelta a = speedsAfter( system, dt );\n"
     "    system.StateGather( x, v, t );\n"
-    "    system.StateGatherAcceleration( first );\n"
-    "    v += dt * first;\n"
-    "    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
-    "    start( system );\n"
-    "    system.StateGatherAcceleration( second );\n"
-    "    v -= dt * second;\n"
-    "    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
+    "    a -= v;\n"
+    "    a *= 1 / dt;\n"
+    "    system.StateScatterAcceleration( a );\n"
     "}\n";
 
 static const char chronoTextRestart[] =
@@ -1287,7 +1486,7 @@ static const char chronoTextRestart[] =
     "{\n"
     "    system.Update();                         // the new outputs\n"
     "    cleanVelocities( system );\n"
-    "    start( system );\n"
+    "    findAccelerations( system );\n"
     "}\n";
 
 static const char chronoTextRestartFriction[] =
@@ -1301,7 +1500,7 @@ static const char chronoTextRestartFriction[] =
     "        frictions[i]->mode  = 1;\n"
     "        frictions[i]->limit = torques( i );\n"
     "    }\n"
-    "    start( system );\n"
+    "    findAccelerations( system );\n"
     "    ChState      x( system.GetNumCoordsPosLevel(), &system ), later( system.GetNumCoordsPosLevel(), &system );\n"
     "    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );\n"
     "    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );\n"
@@ -1323,11 +1522,168 @@ static const char chronoTextRestartFriction[] =
     "    return rates;\n"
     "}\n"
     "\n"
+    "// Find the torque that each device that holds takes to keep its slip as it is.\n"
+    "// The slips' rates are linear in the torques.\n"
+    "static void solveHeld( ChSystem &system, const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, const std::vector<int> &modes,\n"
+    "                       ChVectorDynamic<> &torques )\n"
+    "{\n"
+    "    ChVectorDynamic<>   rates = slipRates( system, frictions, torques );\n"
+    "    std::vector<size_t> held;\n"
+    "    for ( size_t i = 0 ; i < frictions.size() ; i++ )\n"
+    "    {\n"
+    "        if ( modes[i] == 0 && limits[i] > 0 ) held.push_back( i );\n"
+    "    }\n"
+    "    if ( held.empty() ) return;\n"
+    "    ChMatrixDynamic<> response( held.size(), held.size() );\n"
+    "    ChVectorDynamic<> wanted( held.size() );\n"
+    "    for ( size_t j = 0 ; j < held.size() ; j++ )\n"
+    "    {\n"
+    "        ChVectorDynamic<> more = torques;\n"
+    "        more( held[j] ) += limits[held[j]];\n"
+    "        ChVectorDynamic<> with = slipRates( system, frictions, more );\n"
+    "        for ( size_t i = 0 ; i < held.size() ; i++ ) response( i, j ) = with( held[i] ) - rates( held[i] );\n"
+    "        wanted( j ) = -rates( held[j] );\n"
+    "    }\n"
+    "    ChVectorDynamic<> change = response.completeOrthogonalDecomposition().solve( wanted );    // the least, when two hold the same thing\n"
+    "    for ( size_t j = 0 ; j < held.size() ; j++ ) torques( held[j] ) += change( j ) * limits[held[j]];\n"
+    "    slipRates( system, frictions, torques );\n"
+    "}\n"
+    "\n"
+    "// Find the torque that each friction device takes now. One that holds takes what\n"
+    "// keeps its slip at zero, unless that is beyond its limit, and then it slips. The\n"
+    "// accelerations that go with them are left in the system.\n"
+    "static void hold( ChSystem &system, const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, std::vector<int> &modes,\n"
+    "                  ChVectorDynamic<> &torques )\n"
+    "{\n"
+    "    size_t n = frictions.size();\n"
+    "    for ( ;; )\n"
+    "    {\n"
+    "        for ( size_t i = 0 ; i < n ; i++ ) torques( i ) = modes[i] * limits[i];\n"
+    "        solveHeld( system, frictions, limits, modes, torques );\n"
+    "        size_t worst  = n;\n"
+    "        double excess = 1;\n"
+    "        for ( size_t i = 0 ; i < n ; i++ )\n"
+    "        {\n"
+    "            if ( modes[i] != 0 || limits[i] == 0 || fabs( torques( i ) ) <= excess * limits[i] ) continue;\n"
+    "            excess = fabs( torques( i ) ) / limits[i];\n"
+    "            worst  = i;\n"
+    "        }\n"
+    "        if ( worst == n ) return;\n"
+    "        modes[worst] = torques( worst ) > 0 ? 1 : -1;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "// Change every speed by this much.\n"
+    "static void addSpeeds( ChSystem &system, const ChStateDelta &change )\n"
+    "{\n"
+    "    ChState      x( system.GetNumCoordsPosLevel(), &system );\n"
+    "    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );\n"
+    "    double       t = 0;\n"
+    "    system.StateGather( x, v, t );\n"
+    "    v += change;\n"
+    "    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
+    "}\n"
+    "\n"
+    "// How much the speeds change in a moment dt. An implicit step follows a force that\n"
+    "// depends on a speed, as a converter's does, however light the part it acts on.\n"
+    "static ChStateDelta speedChange( ChSystem &system, double dt, bool implicit )\n"
+    "{\n"
+    "    ChState           x( system.GetNumCoordsPosLevel(), &system );\n"
+    "    ChStateDelta      v( system.GetNumCoordsVelLevel(), &system ), change( system.GetNumCoordsVelLevel(), &system );\n"
+    "    ChVectorDynamic<> impulse   = ChVectorDynamic<>::Zero( system.GetNumCoordsVelLevel() );\n"
+    "    ChVectorDynamic<> none      = ChVectorDynamic<>::Zero( system.GetNumConstraints() );\n"
+    "    ChVectorDynamic<> reactions = none;\n"
+    "    double            t         = 0;\n"
+    "    system.StateGather( x, v, t );\n"
+    "    system.LoadResidual_F( impulse, dt );\n"
+    "    system.StateSolveCorrection( change, reactions, impulse, none, 1, implicit ? -dt : 0, 0, x, v, t, true, UpdateFlags::UPDATE_ALL_NO_VISUAL, true, true );\n"
+    "    return change;\n"
+    "}\n"
+    "\n"
+    "// Each device's slip speed.\n"
+    "static ChVectorDynamic<> slipSpeeds( const std::vector<StickSlip *> &frictions )\n"
+    "{\n"
+    "    ChVectorDynamic<> speeds( frictions.size() );\n"
+    "    for ( size_t i = 0 ; i < frictions.size() ; i++ ) speeds( i ) = frictions[i]->speed;\n"
+    "    return speeds;\n"
+    "}\n"
+    "\n"
+    "// Set each device to what was found: its mode, its limit, and a spring that already\n"
+    "// carries the torque that holds it.\n"
+    "static void setDevices( const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, const std::vector<int> &modes,\n"
+    "                        const ChVectorDynamic<> &torques )\n"
+    "{\n"
+    "    for ( size_t i = 0 ; i < frictions.size() ; i++ )\n"
+    "    {\n"
+    "        StickSlip &f = *frictions[i];\n"
+    "        f.mode   = modes[i];\n"
+    "        f.limit  = limits[i];\n"
+    "        f.anchor = modes[i] == 0 && limits[i] > 0 ? f.angle - ( torques( i ) - f.damping * f.speed ) / f.stiffness : f.angle;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "// A shaft with no inertia of its own, as a converter's turbine, reaches at once the\n"
+    "// speed at which the torques on it balance, or that of a device that grips it (U29).\n"
+    "// Follow it there in steps too short to matter to anything else.\n"
+    "static void settle( ChSystem &system, const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, std::vector<int> &modes,\n"
+    "                    ChVectorDynamic<> &torques )\n"
+    "{\n"
+    "    const double dt = 1e-6;\n"
+    "    size_t       n  = frictions.size();\n"
+    "    for ( int pass = 0 ; pass < 50 ; pass++ )\n"
+    "    {\n"
+    "        setDevices( frictions, limits, modes, torques );\n"
+    "        system.Update();\n"
+    "        ChVectorDynamic<> before = slipSpeeds( frictions );\n"
+    "        ChStateDelta      plain  = speedChange( system, dt, false );\n"
+    "        ChStateDelta      change = speedChange( system, dt, true );\n"
+    "        addSpeeds( system, plain );\n"
+    "        ChVectorDynamic<> rough = slipSpeeds( frictions );\n"
+    "        change -= plain;\n"
+    "        addSpeeds( system, change );\n"
+    "        ChVectorDynamic<> after = slipSpeeds( frictions );\n"
+    "        change += plain;\n"
+    "\n"
+    "        size_t first   = n;                  // the first slip to end on the way, if any\n"
+    "        double part    = 1;\n"
+    "        bool   settled = true;\n"
+    "        for ( size_t i = 0 ; i < n ; i++ )\n"
+    "        {\n"
+    "            if ( modes[i] == 0 || limits[i] == 0 ) continue;\n"
+    "            if ( fabs( after( i ) - rough( i ) ) > 0.01 ) settled = false;    // rad/s: still on its way\n"
+    "            if ( modes[i] * before( i ) <= 0 || modes[i] * after( i ) >= 0 ) continue;\n"
+    "            double here = before( i ) / ( before( i ) - after( i ) );\n"
+    "            if ( here >= part ) continue;\n"
+    "            part  = here;\n"
+    "            first = i;\n"
+    "        }\n"
+    "        change *= -1;\n"
+    "        if ( settled && first == n )         // nothing light is on its way: take the step back\n"
+    "        {\n"
+    "            addSpeeds( system, change );\n"
+    "            hold( system, frictions, limits, modes, torques );\n"
+    "            return;\n"
+    "        }\n"
+    "        change *= 1 - part;\n"
+    "        addSpeeds( system, change );\n"
+    "        if ( first != n ) modes[first] = 0;\n"
+    "        hold( system, frictions, limits, modes, torques );\n"
+    "    }\n"
+    "}\n"
+    "// Which devices slip, by their speeds now: one that its damping could stop holds.\n"
+    "static void slipping( const std::vector<StickSlip *> &frictions, const std::vector<double> &limits, std::vector<int> &modes )\n"
+    "{\n"
+    "    for ( size_t i = 0 ; i < frictions.size() ; i++ )\n"
+    "    {\n"
+    "        const StickSlip &f = *frictions[i];\n"
+    "        modes[i] = f.damping * fabs( f.speed ) <= limits[i] ? 0 : f.speed > 0 ? 1 : -1;\n"
+    "    }\n"
+    "}\n"
+    "\n"
     "// A sample has changed something, so the accelerations jump. Find them again:\n"
     "// HHT reads them, and with the old ones the change comes half a step late (U28).\n"
-    "// A friction device that isn't slipping takes at once the torque that holds it\n"
-    "// now, unless that is beyond its limit, and then it slips. Its spring would\n"
-    "// otherwise jolt it on its way from the old torque to the new one.\n"
+    "// A device that holds takes its new torque at once. Its spring would otherwise\n"
+    "// jolt it on its way from the old torque to the new one.\n"
     "static void restart( ChSystem &system, const Model *model )\n"
     "{\n"
     "    std::vector<StickSlip *> frictions = Model_frictions( model );\n"
@@ -1338,64 +1694,20 @@ static const char chronoTextRestartFriction[] =
     "    system.Update();                         // the new commands and gears\n"
     "    for ( size_t i = 0 ; i < n ; i++ )\n"
     "    {\n"
-    "        StickSlip &f = *frictions[i];\n"
-    "        limits[i]    = f.limit;\n"
-    "        modes[i]     = f.damping * fabs( f.speed ) <= f.limit ? 0 : f.speed > 0 ? 1 : -1;\n"
-    "        torques( i ) = modes[i] * limits[i];\n"
-    "        f.mode       = 1;\n"
-    "        f.limit      = torques( i );\n"
-    "        f.frozen     = true;\n"
+    "        limits[i]            = frictions[i]->limit;\n"
+    "        frictions[i]->frozen = true;\n"
     "    }\n"
-    "    cleanVelocities( system );\n"
-    "    for ( ;; )\n"
-    "    {\n"
-    "        ChVectorDynamic<>   rates = slipRates( system, frictions, torques );\n"
-    "        std::vector<size_t> held;\n"
-    "        for ( size_t i = 0 ; i < n ; i++ )\n"
-    "        {\n"
-    "            if ( modes[i] == 0 && limits[i] > 0 ) held.push_back( i );\n"
-    "        }\n"
-    "        if ( held.empty() ) break;\n"
+    "    slipping( frictions, limits, modes );\n"
     "\n"
-    "        // The slips' rates are linear in the torques: find those that keep them at zero.\n"
-    "        ChMatrixDynamic<> response( held.size(), held.size() );\n"
-    "        ChVectorDynamic<> wanted( held.size() );\n"
-    "        for ( size_t j = 0 ; j < held.size() ; j++ )\n"
-    "        {\n"
-    "            ChVectorDynamic<> more = torques;\n"
-    "            more( held[j] ) += limits[held[j]];\n"
-    "            ChVectorDynamic<> with = slipRates( system, frictions, more );\n"
-    "            for ( size_t i = 0 ; i < held.size() ; i++ ) response( i, j ) = with( held[i] ) - rates( held[i] );\n"
-    "            wanted( j ) = -rates( held[j] );\n"
-    "        }\n"
-    "        ChVectorDynamic<> change = response.completeOrthogonalDecomposition().solve( wanted );    // the least, when two hold the same thing\n"
-    "        size_t            worst  = n;\n"
-    "        double            excess = 1;\n"
-    "        for ( size_t j = 0 ; j < held.size() ; j++ )\n"
-    "        {\n"
-    "            size_t i = held[j];\n"
-    "            torques( i ) += change( j ) * limits[i];\n"
-    "            if ( fabs( torques( i ) ) <= excess * limits[i] ) continue;\n"
-    "            excess = fabs( torques( i ) ) / limits[i];\n"
-    "            worst  = i;\n"
-    "        }\n"
-    "        if ( worst == n )\n"
-    "        {\n"
-    "            slipRates( system, frictions, torques );\n"
-    "            break;\n"
-    "        }\n"
-    "        modes[worst]     = torques( worst ) > 0 ? 1 : -1;\n"
-    "        torques( worst ) = modes[worst] * limits[worst];\n"
-    "    }\n"
+    "    cleanVelocities( system );\n"
+    "    hold( system, frictions, limits, modes, torques );\n"
+    "    settle( system, frictions, limits, modes, torques );\n"
+    "    setDevices( frictions, limits, modes, torques );\n"
     "    for ( size_t i = 0 ; i < n ; i++ )\n"
     "    {\n"
-    "        StickSlip &f = *frictions[i];\n"
-    "        f.frozen = false;\n"
-    "        f.mode   = modes[i];\n"
-    "        f.flips  = 0;\n"
-    "        f.limit  = limits[i];\n"
-    "        f.time   = system.GetChTime();\n"
-    "        f.anchor = modes[i] == 0 && limits[i] > 0 ? f.angle - ( torques( i ) - f.damping * f.speed ) / f.stiffness : f.angle;\n"
+    "        frictions[i]->frozen = false;\n"
+    "        frictions[i]->flips  = 0;\n"
+    "        frictions[i]->time   = system.GetChTime();\n"
     "    }\n"
     "}\n";
 
@@ -1515,7 +1827,16 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
         while ( s->output >= ir->controllers[i].firstOutput + ir->controllers[i].outputCount ) i++;
         const char *member = ChronoNames_controller( names, i );
         if ( ir->controllers[i].kind == IR_CONTROLLER_SHIFT ) ChronoEmit_append( w, "model->%s", member );
+        else if ( ir->controllers[i].kind == IR_CONTROLLER_PID ) ChronoEmit_append( w, "model->%s.output", member );
         else ChronoEmit_append( w, "Fsm_%u_outputs[model->%s][%u]", i, member, s->output - ir->controllers[i].firstOutput );
+        break;
+    }
+
+    case IR_SIGNAL_CONTINUOUS:
+    {
+        uint32_t i = 0;
+        while ( s->output >= ir->controllers[i].firstOutput + ir->controllers[i].outputCount ) i++;
+        ChronoEmit_append( w, "Pid_limit( Pid_%u, Pid_%u.kp * ( s->s%u - s->s%u ) + model->%s->GetPosDt() )", i, i, s->b, s->a, ChronoNames_controller( names, i ) );
         break;
     }
 
@@ -1569,10 +1890,40 @@ static void ChronoEmit_fsmOutputs( ChronoWriter *w, const IrModel *ir )
     }
 }
 
+static void ChronoEmit_bound( ChronoWriter *w, const IrController *c, uint32_t i )
+{
+    if ( c->limited ) ChronoEmit_number( w, c->limits[i] );
+    else              ChronoEmit_append( w, i == 0 ? "-INFINITY" : "INFINITY" );
+}
+
+// Each pid's gains and limits.
+static void ChronoEmit_pidGains( ChronoWriter *w, const IrModel *ir )
+{
+    if ( !ChronoEmit_hasController( ir, IR_CONTROLLER_PID ) ) return;
+    ChronoEmit_append( w, "\n%s", chronoTextPid );
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        const IrController *c = &ir->controllers[i];
+        if ( c->kind != IR_CONTROLLER_PID ) continue;
+        ChronoEmit_append( w, "\n// %.*s: kp, ki, kd and its limits\nconst PidGains Pid_%u = { ", (int)c->length, c->name, i );
+        const double gains[3] = { c->kp, c->ki, c->kd };
+        for ( uint32_t k = 0 ; k < 3 ; k++ )
+        {
+            ChronoEmit_number( w, gains[k] );
+            ChronoEmit_append( w, ", " );
+        }
+        ChronoEmit_bound( w, c, 0 );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_bound( w, c, 1 );
+        ChronoEmit_append( w, " };\n" );
+    }
+}
+
 // The graph and the drivers, inside the source's anonymous namespace.
 static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
 {
     ChronoEmit_fsmOutputs( w, ir );
+    ChronoEmit_pidGains( w, ir );
     ChronoEmit_append( w, "\n// The signal graph (U17): one member per node, evaluated in index order.\n"
                           "struct Signals\n"
                           "{\n"
@@ -1687,15 +2038,6 @@ static uint32_t ChronoEmit_slippingGears( const IrModel *ir )
     return count;
 }
 
-static bool ChronoEmit_hasController( const IrModel *ir, IrControllerKind kind )
-{
-    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
-    {
-        if ( ir->controllers[i].kind == kind ) return true;
-    }
-    return false;
-}
-
 static void ChronoEmit_guard( ChronoWriter *w, const IrModel *ir, uint32_t index )
 {
     static const char *comparisons[] = { "<", ">", "<=", ">=", "==", "!=" };
@@ -1738,6 +2080,7 @@ static void ChronoEmit_guard( ChronoWriter *w, const IrModel *ir, uint32_t index
 static void ChronoEmit_controller( ChronoWriter *w, const IrModel *ir, uint32_t i )
 {
     const IrController *c = &ir->controllers[i];
+    if ( c->kind == IR_CONTROLLER_PID ) return;                  // Pid_take has its law
     if ( c->kind == IR_CONTROLLER_SHIFT )
     {
         ChronoEmit_append( w, "\n// %.*s: its speed is #%u; the thresholds are SI\n"
@@ -1799,12 +2142,33 @@ static void ChronoEmit_controller( ChronoWriter *w, const IrModel *ir, uint32_t 
                           "}\n" );
 }
 
-// The controllers' laws and their sampling, inside the source's anonymous namespace.
+// The continuous pids' integrals, inside the source's anonymous namespace.
+static void ChronoEmit_pidLoads( ChronoWriter *w, const IrModel *ir )
+{
+    ChronoEmit_append( w, "\n%s", chronoTextPidLoad );
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        const IrController     *c     = &ir->controllers[i];
+        const IrControllerPort *ports = &ir->controllerInputs[ c->firstInput ];
+        if ( !ChronoEmit_isContinuous( c ) ) continue;
+        ChronoEmit_append( w, "\n// %.*s's error: its setpoint #%u less its input #%u\n"
+                              "double Pid_%u_error( const Model *model, double t )\n"
+                              "{\n"
+                              "    Signals s;\n"
+                              "    Signals_evaluate( model, t, &s );\n"
+                              "    return s.s%u - s.s%u;\n"
+                              "}\n", (int)c->length, c->name, ports[1].signal, ports[0].signal, i, ports[1].signal, ports[0].signal );
+    }
+}
+
+// The sampled controllers' laws and their sampling, inside the source's anonymous
+// namespace. `due` and `samples` count the sampled ones alone.
 static void ChronoEmit_controllers( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
 {
     const char *samples = names->members[ names->samples ];
     if ( ChronoEmit_hasController( ir, IR_CONTROLLER_FSM ) )   ChronoEmit_append( w, "\n%s", chronoTextFsm );
     if ( ChronoEmit_hasController( ir, IR_CONTROLLER_SHIFT ) ) ChronoEmit_append( w, "\n%s", chronoTextShift );
+    if ( ChronoEmit_hasSampledPid( ir ) )                      ChronoEmit_append( w, "\n%s", chronoTextPidSample );
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ ) ChronoEmit_controller( w, ir, i );
 
     ChronoEmit_append( w, "\n%s\n"
@@ -1813,27 +2177,41 @@ static void ChronoEmit_controllers( ChronoWriter *w, const IrModel *ir, const Ch
                           "bool Controllers_sample( Model *model, double t )\n"
                           "{\n"
                           "    bool due[%u];\n"
-                          "    bool any = false;\n", chronoTextDue, ir->controllerCount );
+                          "    bool any = false;\n", chronoTextDue, ChronoEmit_sampled( ir ) );
+    uint32_t k = 0;
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
     {
-        ChronoEmit_append( w, "    due[%u] = Sample_isDue( &model->%s[%u], ", i, samples, i );
+        if ( ChronoEmit_isContinuous( &ir->controllers[i] ) ) continue;
+        ChronoEmit_append( w, "    due[%u] = Sample_isDue( &model->%s[%u], ", k, samples, k );
         ChronoEmit_number( w, ir->controllers[i].period );
-        ChronoEmit_append( w, ", t );\n    any = any || due[%u];\n", i );
+        ChronoEmit_append( w, ", t );\n    any = any || due[%u];\n", k );
+        k++;
     }
     ChronoEmit_append( w, "    if ( !any ) return false;\n"
                           "\n"
                           "    Signals s;\n"
                           "    Signals_evaluate( model, t, &s );\n"
                           "    bool changed = false;\n" );
+    k = 0;
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
     {
-        const char *member = ChronoNames_controller( names, i );
+        const IrController *c      = &ir->controllers[i];
+        const char         *member = ChronoNames_controller( names, i );
+        if ( ChronoEmit_isContinuous( c ) ) continue;
+        if ( c->kind == IR_CONTROLLER_PID )
+        {
+            const IrControllerPort *ports = &ir->controllerInputs[ c->firstInput ];
+            ChronoEmit_append( w, "    if ( due[%u] && Pid_take( Pid_%u, ", k++, i );
+            ChronoEmit_number( w, c->period );
+            ChronoEmit_append( w, ", s.s%u, s.s%u, &model->%s ) ) changed = true;\n", ports[0].signal, ports[1].signal, member );
+            continue;
+        }
         ChronoEmit_append( w, "    if ( due[%u] )\n"
                               "    {\n"
                               "        int next = Controller_%u( s, model->%s%s );\n"
                               "        changed  = changed || next != model->%s;\n"
                               "        model->%s = next;\n"
-                              "    }\n", i, i, member, ir->controllers[i].kind == IR_CONTROLLER_FSM ? ", t" : "", member, member );
+                              "    }\n", k++, i, member, c->kind == IR_CONTROLLER_FSM ? ", t" : "", member, member );
     }
     ChronoEmit_append( w, "    return changed;\n"
                           "}\n"
@@ -1842,9 +2220,11 @@ static void ChronoEmit_controllers( ChronoWriter *w, const IrModel *ir, const Ch
                           "double Controllers_next( const Model *model )\n"
                           "{\n"
                           "    double next = INFINITY;\n" );
+    k = 0;
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
     {
-        ChronoEmit_append( w, "    next = fmin( next, (double)model->%s[%u] * ", samples, i );
+        if ( ChronoEmit_isContinuous( &ir->controllers[i] ) ) continue;
+        ChronoEmit_append( w, "    next = fmin( next, (double)model->%s[%u] * ", samples, k++ );
         ChronoEmit_number( w, ir->controllers[i].period );
         ChronoEmit_append( w, " );\n" );
     }
@@ -1949,7 +2329,8 @@ static bool ChronoEmit_hasFriction( const IrModel *ir )
 // Does the model need the ChLoadContainer?
 static bool ChronoEmit_hasLoads( const IrModel *ir )
 {
-    return ir->engineCount > 0 || ir->converterCount > 0 || ChronoEmit_hasFriction( ir ) || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
+    return ir->engineCount > 0 || ir->converterCount > 0 || ChronoEmit_hasFriction( ir ) || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING )
+        || ChronoEmit_continuous( ir ) > 0;
 }
 
 static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
@@ -1970,7 +2351,7 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "//     %s::configureSolver( system );   // optional: the reference settings (U14)\n"
                           "//     %s::start( system );             // the starting state, before the first step\n"
                           "//     %s\n",
-                       ns, sources, ns, ns, ns, ns, ir->controllerCount > 0 ? "step( system, &model, h );       // not DoStepDynamics: the controllers' samples split it" : "system.DoStepDynamics( h );" );
+                       ns, sources, ns, ns, ns, ns, ChronoEmit_sampled( ir ) > 0 ? "step( system, &model, h );       // not DoStepDynamics: the controllers' samples split it" : "system.DoStepDynamics( h );" );
     if ( columns > 0 ) ChronoEmit_append( w, "//     %s::outputs( &model, system.GetChTime(), values );\n", ns );
     ChronoEmit_append( w, "\n"
                           "#pragma once\n"
@@ -1985,7 +2366,7 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
     }
     if ( ChronoEmit_hasForce( ir, IR_FORCE_TSDA ) ) ChronoEmit_append( w, "#include \"chrono/physics/ChLinkTSDA.h\"\n" );
     if ( loads ) ChronoEmit_append( w, "#include \"chrono/physics/ChLoad.h\"\n#include \"chrono/physics/ChLoadContainer.h\"\n" );
-    if ( ir->rotorCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaft.h\"\n" );
+    if ( ir->rotorCount > 0 || ChronoEmit_continuous( ir ) > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaft.h\"\n" );
     if ( ir->tieCount > 0 || ir->differentialCount > 0 || ChronoEmit_slippingGears( ir ) > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftBodyConstraint.h\"\n" );
     if ( ir->gearCount > ChronoEmit_slippingGears( ir ) ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftsGearbox.h\"\n" );
     if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "#include \"chrono/physics/ChShaftsPlanetary.h\"\n" );
@@ -1994,6 +2375,7 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "namespace %s {\n"
                           "\n", ns );
     if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "%s\n", chronoTextDifferential );
+    if ( ChronoEmit_hasSampledPid( ir ) ) ChronoEmit_append( w, "%s\n", chronoTextPidState );
     ChronoEmit_append( w, "// The model's parts, by their names in %s. build() fills it.\n"
                           "struct Model\n"
                           "{\n"
@@ -2085,10 +2467,19 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
     }
     if ( loads ) ChronoEmit_append( w, "\n    // What holds the generated loads.\n    std::shared_ptr<chrono::ChLoadContainer> %s;\n", names->members[ names->loads ] );
 
-    if ( ir->controllerCount > 0 ) ChronoEmit_append( w, "\n    // Controllers: what each holds between its samples, and how many it has taken.\n" );
+    if ( ChronoEmit_sampled( ir ) > 0 ) ChronoEmit_append( w, "\n    // Controllers: what each holds between its samples, and how many it has taken.\n" );
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
     {
         const IrController *c = &ir->controllers[i];
+        if ( ChronoEmit_isContinuous( c ) ) continue;
+        if ( c->kind == IR_CONTROLLER_PID )                      // before its first sample its output is 0, held to its limits
+        {
+            double held = c->limited ? fmax( c->limits[0], fmin( c->limits[1], 0 ) ) : 0;
+            ChronoEmit_append( w, "    PidState %s = PidState( ", ChronoNames_controller( names, i ) );
+            ChronoEmit_number( w, held );
+            ChronoEmit_append( w, " );  // a pid\n" );
+            continue;
+        }
         ChronoEmit_append( w, "    int %s = %u;  // ", ChronoNames_controller( names, i ), c->kind == IR_CONTROLLER_FSM ? c->initial : 1 );
         if ( c->kind == IR_CONTROLLER_SHIFT ) ChronoEmit_append( w, "its gear" );
         else                                  ChronoEmit_append( w, "its state:" );
@@ -2099,7 +2490,12 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
         }
         ChronoEmit_append( w, "\n" );
     }
-    if ( ir->controllerCount > 0 ) ChronoEmit_append( w, "    long long %s[%u] = {};\n", names->members[ names->samples ], ir->controllerCount );
+    if ( ChronoEmit_sampled( ir ) > 0 ) ChronoEmit_append( w, "    long long %s[%u] = {};\n", names->members[ names->samples ], ChronoEmit_sampled( ir ) );
+    if ( ChronoEmit_continuous( ir ) > 0 ) ChronoEmit_append( w, "\n    // Continuous pids: the integral of each is the speed of a shaft that is no part of the driveline.\n" );
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        if ( ChronoEmit_isContinuous( &ir->controllers[i] ) ) ChronoEmit_append( w, "    std::shared_ptr<chrono::ChShaft> %s;\n", ChronoNames_controller( names, i ) );
+    }
 
     if ( ir->inputCount == 0 )
     {
@@ -2142,14 +2538,16 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "void start( chrono::ChSystem &system );\n", ir->brakeCount > 0 && ir->rotorCount > 0 ? ", force elements, driveline and brakes" : ir->rotorCount > 0 ? ", force elements and driveline"
                        : ir->brakeCount > 0 ? ", force elements and brakes" : " and force elements",
                        ChronoEmit_hasFriction( ir ) ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
-                                                      "// or a brake or clutch may fail to converge as it starts to slip (U27).\n" : "" );
+                                                      "// or a brake or clutch may fail to converge as it starts to slip (U27).\n"
+                     : ChronoEmit_continuous( ir ) > 0 ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
+                                                         "// or a continuous pid may fail to converge as it reaches its limit (U29).\n" : "" );
     if ( columns > 0 )
     {
         ChronoEmit_append( w, "\n"
                               "// The outputs at time t, for the system's current state: outputCount values.\n"
                               "void outputs( const Model *model, double t, double values[] );\n" );
     }
-    if ( ir->controllerCount > 0 )
+    if ( ChronoEmit_sampled( ir ) > 0 )
     {
         ChronoEmit_append( w, "\n"
                               "// Advance the system by h, instead of DoStepDynamics. A step that a controller's\n"
@@ -2483,6 +2881,29 @@ static void ChronoEmit_brakes( ChronoWriter *w, const IrModel *ir, const ChronoN
     }
 }
 
+// The continuous pids' integrals, in build().
+static void ChronoEmit_integrals( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
+{
+    const char *loads = names->members[ names->loads ];
+    bool        made  = ir->brakeCount > 0 || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ir->engineCount > 0 || ir->converterCount > 0
+                     || ir->clutchCount > 0 || ChronoEmit_slippingGears( ir ) > 0;
+    if ( !made ) ChronoEmit_loads( w, names );
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        const IrController *c      = &ir->controllers[i];
+        const char         *member = ChronoNames_controller( names, i );
+        if ( !ChronoEmit_isContinuous( c ) ) continue;
+        ChronoEmit_append( w, "\n    // %.*s: its integral is this shaft's speed\n"
+                              "    model->%s = chrono_types::make_shared<ChShaft>();\n"
+                              "    model->%s->SetName( ", (int)c->length, c->name, member, member );
+        ChronoEmit_string( w, c->name, c->length, "" );
+        ChronoEmit_append( w, " );\n"
+                              "    model->%s->SetInertia( 1 );\n"
+                              "    system.AddShaft( model->%s );\n"
+                              "    model->%s->Add( chrono_types::make_shared<PidLoad>( model, model->%s, Pid_%u, Pid_%u_error ) );\n", member, member, loads, member, i, i );
+    }
+}
+
 // step(), which stops at each controller's samples.
 static void ChronoEmit_step( ChronoWriter *w, const IrModel *ir )
 {
@@ -2513,7 +2934,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
 {
     const char *ns      = names->space;
     bool        graph   = ir->driverCount > 0 || ir->outputCount > 0 || ir->engineCount > 0 || ChronoEmit_hasFriction( ir ) || ir->controllerCount > 0;
-    bool        lists   = ir->controllerCount > 0 && ChronoEmit_hasFriction( ir );   // of the friction devices
+    bool        lists   = ChronoEmit_sampled( ir ) > 0 && ChronoEmit_hasFriction( ir );   // of the friction devices
     bool        dofs    = ChronoEmit_hasDofSignal( ir );
     bool        mounts  = ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
     uint32_t    columns = ChronoEmit_outputColumns( ir );
@@ -2550,7 +2971,8 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
         if ( ir->converterCount > 0 ) ChronoEmit_converterLaws( w, ir );
         if ( ChronoEmit_hasFriction( ir ) ) ChronoEmit_frictionLaws( w, ir );
         if ( lists ) ChronoEmit_frictions( w, ir, names );
-        if ( ir->controllerCount > 0 ) ChronoEmit_controllers( w, ir, names );
+        if ( ChronoEmit_continuous( ir ) > 0 ) ChronoEmit_pidLoads( w, ir );
+        if ( ChronoEmit_sampled( ir ) > 0 ) ChronoEmit_controllers( w, ir, names );
         ChronoEmit_append( w, "\n}  // namespace\n" );
     }
 
@@ -2619,7 +3041,9 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoEmit_force( w, ir, names, i );
     if ( ir->rotorCount > 0 ) ChronoEmit_driveline( w, ir, names );
     if ( ir->brakeCount > 0 ) ChronoEmit_brakes( w, ir, names );
-    ChronoEmit_append( w, "}\n\n%s%s}\n\n", chronoTextConfigureSolver, ChronoEmit_hasFriction( ir ) ? chronoTextConfigureFriction : "" );
+    if ( ChronoEmit_continuous( ir ) > 0 ) ChronoEmit_integrals( w, ir, names );
+    ChronoEmit_append( w, "}\n\n%s%s}\n\n", chronoTextConfigureSolver, ChronoEmit_hasFriction( ir ) ? chronoTextConfigureFriction
+                                                                        : ChronoEmit_continuous( ir ) > 0 ? chronoTextConfigurePid : "" );
 
     const IrDriver *motion = ChronoEmit_motionDriver( ir );
     if ( motion == NULL )
@@ -2638,7 +3062,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                               "}\n",
                            (int)j->length, j->name, j->type->dofs[ motion->dof ].name, ChronoEmit_levelName( j, motion ) );
     }
-    if ( ir->controllerCount > 0 ) ChronoEmit_step( w, ir );
+    if ( ChronoEmit_sampled( ir ) > 0 ) ChronoEmit_step( w, ir );
     ChronoEmit_append( w, "\n}  // namespace %s\n", ns );
 }
 
@@ -2874,7 +3298,7 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
         ChronoEmit_append( w, "    instance->model.%s = values[%u];\n", ChronoNames_input( names, i ), i );
     }
     char advance[2 * CHRONO_NAME_SIZE] = "instance->system.DoStepDynamics( h )";
-    if ( ir->controllerCount > 0 ) snprintf( advance, sizeof( advance ), "%s::step( instance->system, &instance->model, h )", ns );
+    if ( ChronoEmit_sampled( ir ) > 0 ) snprintf( advance, sizeof( advance ), "%s::step( instance->system, &instance->model, h )", ns );
     ChronoEmit_append( w, "    return OMBD_OK;\n"
                           "}\n"
                           "\n"

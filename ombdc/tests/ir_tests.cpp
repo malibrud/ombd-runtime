@@ -234,6 +234,47 @@ static IrCase irCases[] =
       "signal 1 = l.gear held : gear 1\n"
       "shift_logic l period 0.02 speed #2 up [6.283185307179586] down [3.141592653589793]" },
 
+    // two pids (D235): gains and limits go from their bases to SI, a sampled one's output is held, and a continuous one's comes after what it reads. An input
+    // may be recorded
+    { "system s { units: m, kg, s; axes: FLU;\n"
+      "c: pid { input: rpm; output: kN; kp: 3; ki: 0.5; kd: 0.25; limits: -1 .. 2000 N; update: 10 ms; }\n"
+      "d: pid { kp: 2; ki: 1; kd: 0; update: continuous; }\n"
+      "u: open;\n"
+      "c.setpoint <- 30 rpm;\n"
+      "c.input <- 60 rpm;\n"
+      "d.setpoint <- u;\n"
+      "d.input <- time / 1 s;\n"
+      "}\n"
+      "simulation { outputs { update: 1 s; c.output; d.output; d.input; } }",
+      "input u #1\n"
+      "signal 1 u = input : scalar 1\n"
+      "signal 2 = c.output held : scalar L M T-2\n"
+      "signal 3 = 3.141592653589793 : scalar T-1 A\n"
+      "signal 4 = 6.283185307179586 : scalar T-1 A\n"
+      "signal 5 = time : scalar T\n"
+      "signal 6 = 1 : scalar T\n"
+      "signal 7 = #5 / #6 : scalar 1 checked\n"
+      "signal 8 = d.output continuous(#7, #1) : scalar 1\n"
+      "pid c period 0.01 input #4 setpoint #3 kp 28647.88975654116 ki 4774.64829275686 kd 2387.32414637843 limits [-1000 2000]\n"
+      "pid d continuous input #7 setpoint #1 kp 2 ki 1 kd 0\n"
+      "output c.output <- #2\n"
+      "output d.output <- #8\n"
+      "output d.input <- #10" },
+
+    // the experiment binds the open signal, so it's no input to the run (D80)
+    { "system s { units: m, kg, s; axes: FLU;\n"
+      "c: pid { input: rpm; output: kN; kp: 3; ki: 0.5; kd: 0.25; limits: -1 .. 2000 N; update: 10 ms; }\n"
+      "d: pid { kp: 2; ki: 1; kd: 0; update: continuous; }\n"
+      "u: open;\n"
+      "c.setpoint <- 30 rpm;\n"
+      "c.input <- 60 rpm;\n"
+      "d.setpoint <- u;\n"
+      "d.input <- time / 1 s;\n"
+      "}\n"
+      "simulation { u <- 0.25; outputs { update: 1 s; c.output; d.output; d.input; } }",
+      "signal 7 u = 0.25 : scalar 1\n"
+      "signal 8 = d.output continuous(#6, #7) : scalar 1" },
+
     // a fixed gear may slip too
     { "system s { units: m, kg, s; axes: FLU;\ng: transmission { ratios: { 2: 1.5; 1: 3; R: -4; } capacity: 7 N-m; axis: [1, 0, 0]; " TEST_CASE " }\ng.gear <- R;\n}",
       "gear g rotor 0 -> 1 in R ratio -4 capacity 7 case g.case" },
@@ -455,6 +496,12 @@ static IrErrorCase irErrorCases[] =
       "not implemented yet: 'interp: step' in the IR, for the map 'r'; only linear is" },
     { "system s { units: m, kg, s; axes: FLU;\nq = map { in t: [0, 1]; in w: [0, 1] rpm, edges: error; out T: [[0, 1 ; 2, 3]] N-m; }\ne: " TEST_ENGINE "\ne.throttle <- 1;\n}", 3, 21,
       "not implemented yet: 'edges: error' in the IR, for the map 'q'; only clamp is" },
+
+    // a pid: a loop at one instant, and its period (D77, D84)
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nc.input <- c.output;\nc.setpoint <- 1;\n}", 5, 12, "'c' depends on itself at the same instant; a loop needs a state in it, as a sampled controller or a body's speed is (§3.9, D84)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nd: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nc.input <- 1;\nc.setpoint <- 2 * d.output;\nd.input <- c.output;\nd.setpoint <- 1;\n}", 8, 12, "'c' depends on itself at the same instant; a loop needs a state in it, as a sampled controller or a body's speed is (§3.9, D84)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 0 ms; }\nc.input <- 1;\nc.setpoint <- 1;\n}", 4, 39, "a controller's 'update' must be positive (§3.9, D77)" },
+    { "system s {\nunits: m, kg, s;\naxes: FLU;\nu: open;\n}\nsimulation {\nu <- c.output;\nc: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nc.input <- u;\nc.setpoint <- 1;\n}", 9, 12, "'u' depends on itself at the same instant; a loop needs a state in it, as a sampled controller or a body's speed is (§3.9, D84)" },
 };
 
 static void test_irErrorCases( void )
@@ -567,5 +614,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "TorqueConverter" );
     test_goldenIr( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenIr( examplesDir, goldenDir, "AutoShift" );
+    test_goldenIr( examplesDir, goldenDir, "SpeedHold" );
     ut_endModule();
 }
