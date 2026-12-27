@@ -1009,9 +1009,13 @@ static bool tryLowerBodies( Lowerer *l )
 // Joints
 //////////////////////////////////////////////////////////////////////////////
 
+// How far apart two directions that must agree may point, in radians (D223): the
+// tolerance a written rotation has (D213).
+#define IR_AXIS_TOLERANCE 1e-3
+
 static bool IrJointKind_of( const ElementInfo *type, IrJointKind *kind )
 {
-    static const char *const names[ IR_JOINT_KIND_COUNT ] = { "lock", "revolute", "prismatic", "spherical", "universal", "distance" };
+    static const char *const names[ IR_JOINT_KIND_COUNT ] = { "lock", "revolute", "prismatic", "spherical", "universal", "distance", "planar" };
     for ( uint32_t k = 0 ; k < IR_JOINT_KIND_COUNT ; k++ )
     {
         if ( strcmp( type->name, names[k] ) == 0 )
@@ -1113,6 +1117,31 @@ static bool tryPlaceJoint( Lowerer *l, const Symbol *s, IrJoint *joint )
         if ( Lowerer_positional( l, unit, s->node, points, 2 ) != 2 ) return Lowerer_failAt( l, unit, s->token, "a distance takes two points (§4.3)" );
         if ( !Lowerer_triple( l, unit, points[0], joint->frame.origin ) ) return Lowerer_failStatic( l, unit, points[0], "point" );
         if ( !Lowerer_triple( l, unit, points[1], joint->point ) )        return Lowerer_failStatic( l, unit, points[1], "point" );
+        return true;
+    }
+
+    case IR_JOINT_PLANAR:
+    {
+        uint32_t at     = Lowerer_elementProperty( l, unit, s->node, "at" );
+        uint32_t normal = Lowerer_elementProperty( l, unit, s->node, "normal" );
+        uint32_t axis   = Lowerer_elementProperty( l, unit, s->node, "axis" );
+        double   x[3];
+        double   z[3];
+        if ( !Lowerer_triple( l, unit, at, joint->frame.origin ) ) return Lowerer_failStatic( l, unit, at, "point" );
+        if ( !Lowerer_triple( l, unit, normal, z ) )               return Lowerer_failStatic( l, unit, normal, "normal" );
+        if ( !Lowerer_triple( l, unit, axis, x ) )                 return Lowerer_failStatic( l, unit, axis, "axis" );
+        if ( !Vector_normalize( z ) ) return Lowerer_failAt( l, unit, Lowerer_at( l, unit, normal ), "a planar joint's normal must not be zero (§4.3)" );
+        if ( !Vector_normalize( x ) ) return Lowerer_failAt( l, unit, Lowerer_at( l, unit, axis ), "a joint's axis must not be zero (§4.3)" );
+        if ( fabs( Vector_dot( x, z ) ) > IR_AXIS_TOLERANCE )
+        {
+            return Lowerer_failAt( l, unit, Lowerer_at( l, unit, axis ), "a planar joint's 'axis' lies in its plane, perpendicular to 'normal' (§4.3, D96)" );
+        }
+        double y[3];
+        Vector_cross( z, x, y );                                 // the v axis (D96)
+        Vector_normalize( y );
+        memcpy( joint->frame.axis[1], y, sizeof( y ) );
+        memcpy( joint->frame.axis[2], z, sizeof( z ) );
+        Vector_cross( y, z, joint->frame.axis[0] );
         return true;
     }
 
@@ -1293,6 +1322,226 @@ static bool tryLowerBrake( Lowerer *l, const Link *link, const Symbol *c, IrBrak
     return tryLowerCapacity( l, unit, capacity, &out->capacity );
 }
 
+//////////////////////////////////////////////////////////////////////////////
+// Surfaces and tires (§4.9, §4.10)
+//////////////////////////////////////////////////////////////////////////////
+
+static uint32_t Lowerer_typedBlock( const Lowerer *l, const Symbol *s );
+static bool tryLowerMap( Lowerer *l, uint32_t unit, uint32_t use, bool clampOnly, uint32_t *index );
+static bool Lowerer_list( const Lowerer *l, uint32_t unit, uint32_t node, double scale, double *out, uint32_t count );
+
+// The surface of the body `symbol`, once. The assembly stage has made sure it has one.
+static bool tryLowerSurface( Lowerer *l, uint32_t symbol, uint32_t *index )
+{
+    IrModel *ir   = l->ir;
+    uint32_t body = l->bodyOf[ symbol ];
+    for ( *index = 0 ; *index < ir->surfaceCount ; ( *index )++ )
+    {
+        if ( ir->surfaces[ *index ].body == body ) return true;
+    }
+
+    const Symbol *s     = &l->model->symbols[ symbol ];
+    uint32_t      unit  = s->unit;
+    uint32_t      own   = Lowerer_blockStatement( l, unit, Lowerer_next( l, unit, Lowerer_child( l, unit, s->node ) ), "surface" );
+    uint32_t      block = Lowerer_next( l, unit, Lowerer_child( l, unit, own ) );
+    uint32_t      z     = Lowerer_blockProperty( l, unit, block, "z" );
+    uint32_t      mu    = Lowerer_blockProperty( l, unit, block, "mu" );
+    IrSurface    *out   = &ir->surfaces[ ir->surfaceCount++ ];
+    out->body = body;
+    if ( !Lowerer_scalar( l, unit, z, &out->point[2] ) ) return Lowerer_failStatic( l, unit, z, "z" );
+    if ( !Lowerer_scalar( l, unit, mu, &out->mu ) )      return Lowerer_failStatic( l, unit, mu, "mu" );
+    if ( !isfinite( out->mu ) || out->mu < 0 )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, mu ), "a surface's 'mu' must not be negative (§4.10)" );
+    }
+
+    // `z` is along the system's z, which for the root is the root frame's; the ground is below it.
+    double up = ir->rootInFlu[2][2];
+    if ( up == 0 )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, z ), "a surface's 'z' is its height, so its system's z axis points up or down, and "
+                               "that of 'axes: %s' doesn't (§4.10, D90)", ir->systems[0].axes );
+    }
+    out->normal[2] = up;
+    return true;
+}
+
+// The statement that gives a tire's block `name`, on the instance or its
+// definitions, as Lowerer_lawProperty does for a value.
+static uint32_t Lowerer_lawBlock( const Lowerer *l, const Symbol *s, const char *name, uint32_t *unit )
+{
+    uint32_t head = Lowerer_child( l, s->unit, Lowerer_next( l, s->unit, Lowerer_child( l, s->unit, s->node ) ) );
+    uint32_t next = Lowerer_info( l, s->unit, head )->symbol;
+    for ( ;; )
+    {
+        uint32_t value = Lowerer_next( l, s->unit, Lowerer_child( l, s->unit, s->node ) );
+        uint32_t own   = Lowerer_kind( l, s->unit, value ) == NODE_TYPED_BLOCK ? Lowerer_blockStatement( l, s->unit, Lowerer_typedBlock( l, s ), name ) : 0;
+        *unit = s->unit;
+        if ( own != 0 ) return Lowerer_next( l, s->unit, Lowerer_child( l, s->unit, own ) );
+        if ( next == 0 || l->model->symbols[ next ].kind != SYM_DEFINITION ) return 0;
+        s    = &l->model->symbols[ next ];
+        next = s->base;
+    }
+}
+
+// A number that a tire needs to be above 0.
+static bool tryLowerPositive( Lowerer *l, uint32_t unit, uint32_t node, const char *name, double *value )
+{
+    if ( !Lowerer_scalar( l, unit, node, value ) ) return Lowerer_failStatic( l, unit, node, name );
+    if ( isfinite( *value ) && *value > 0 ) return true;
+    return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "a tire's '%s' must be positive (§4.9)", name );
+}
+
+static bool tryLowerBelt( Lowerer *l, const Symbol *c, IrTire *out )
+{
+    uint32_t unit    = 0;
+    uint32_t block   = Lowerer_lawBlock( l, c, "belt", &unit );
+    uint32_t inertia = Lowerer_blockProperty( l, unit, block, "inertia" );
+    double   m[9];
+    if ( !tryLowerPositive( l, unit, Lowerer_blockProperty( l, unit, block, "mass" ), "mass", &out->beltMass ) ) return false;
+    if ( !Lowerer_matrix( l, unit, inertia, m ) ) return Lowerer_failStatic( l, unit, inertia, "inertia" );
+    out->beltSpin = m[4];
+    out->beltTurn = m[0];
+
+    // The belt spins in this frame, so only a body of revolution has a constant inertia in it (D154).
+    double most = fmax( m[0], m[4] );
+    bool   ok   = m[0] > 0 && m[4] > 0 && fabs( m[8] - m[0] ) <= 1e-9 * most;
+    for ( uint32_t i = 0 ; i < 9 ; i++ ) ok = ok && ( i % 4 == 0 || fabs( m[i] ) <= 1e-9 * most );
+    if ( ok ) return true;
+    return Lowerer_failAt( l, unit, Lowerer_at( l, unit, inertia ), "a tire's belt spins about its own y, so its inertia is diag(a, b, a), with a and b "
+                           "positive (§4.9, D154)" );
+}
+
+static bool tryLowerSidewall( Lowerer *l, const Symbol *c, IrTire *out )
+{
+    uint32_t unit      = 0;
+    uint32_t block     = Lowerer_lawBlock( l, c, "sidewall", &unit );
+    uint32_t stiffness = Lowerer_blockProperty( l, unit, block, "stiffness" );
+    uint32_t damping   = Lowerer_blockProperty( l, unit, block, "damping" );
+    if ( !Lowerer_spatial( l, unit, stiffness, out->spring ) ) return Lowerer_failStatic( l, unit, stiffness, "stiffness" );
+    if ( !Lowerer_spatial( l, unit, damping, out->damper ) )   return Lowerer_failStatic( l, unit, damping, "damping" );
+    for ( uint32_t i = 0 ; i < 6 ; i++ )
+    {
+        if ( !isfinite( out->spring[i] ) || out->spring[i] <= 0 )
+        {
+            return Lowerer_failAt( l, unit, Lowerer_at( l, unit, stiffness ), "all six of a sidewall's stiffnesses must be positive: nothing else "
+                                   "holds the belt to its wheel (§4.9, D86)" );
+        }
+        if ( isfinite( out->damper[i] ) && out->damper[i] >= 0 ) continue;
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, damping ), "a sidewall's damping must not be negative (§4.9)" );
+    }
+    return true;
+}
+
+static bool tryLowerTread( Lowerer *l, const Symbol *c, IrTire *out )
+{
+    uint32_t unit  = 0;
+    uint32_t block = Lowerer_lawBlock( l, c, "tread", &unit );
+    uint32_t shear = Lowerer_blockProperty( l, unit, block, "shear_stiffness" );
+    uint32_t scale = Lowerer_blockProperty( l, unit, block, "mu_scale" );
+    if ( Lowerer_value( l, unit, shear )->rows != 2 )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, shear ), "'shear_stiffness' takes two, [along, across] the tread (§4.9, D113)" );
+    }
+    if ( !Lowerer_list( l, unit, shear, 1.0, out->shear, 2 ) ) return Lowerer_failStatic( l, unit, shear, "shear_stiffness" );
+    if ( !( isfinite( out->shear[0] ) && isfinite( out->shear[1] ) && out->shear[0] > 0 && out->shear[1] > 0 ) )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, shear ), "both of a tread's shear stiffnesses must be positive (§4.9, D113)" );
+    }
+    out->muScale = 1;
+    return scale == 0 || tryLowerPositive( l, unit, scale, "mu_scale", &out->muScale );
+}
+
+// The measured cross-section (D111): it spans the tire's width exactly, and its
+// highest points are at the unloaded radius.
+static bool tryLowerProfile( Lowerer *l, const Symbol *c, IrTire *out )
+{
+    uint32_t unit = 0;
+    uint32_t use  = Lowerer_lawProperty( l, c, "profile", &unit );
+    if ( use == 0 ) return true;
+    out->hasProfile = true;
+    if ( !tryLowerMap( l, unit, use, false, &out->profile ) ) return false;
+
+    const IrMap *map  = &l->ir->maps[ out->profile ];
+    uint32_t     at   = Lowerer_at( l, unit, use );
+    uint32_t     last = map->counts[0] - 1;
+    double       half = 0.5 * out->width;
+    double       near = 1e-6 * out->width;
+    double       least = map->values[0];
+    if ( last == 0 || fabs( map->grids[0][0] + half ) > near || fabs( map->grids[0][ last ] - half ) > near )
+    {
+        return Lowerer_failAt( l, unit, at, "the 'y' of a tire's profile runs over exactly its 'section_width', from minus half of it to plus half, "
+                               "and that of '%.*s' doesn't (§4.9, D111)", (int)map->length, map->name );
+    }
+    for ( uint32_t i = 0 ; i <= last ; i++ )
+    {
+        if ( !( map->values[i] >= 0 && map->values[i] < out->radius ) )
+        {
+            return Lowerer_failAt( l, unit, at, "the 'drop' of a tire's profile is from 0 to less than its 'unloaded_radius', and entry %u of "
+                                   "'%.*s' isn't (§4.9, D111)", i + 1, (int)map->length, map->name );
+        }
+        least = fmin( least, map->values[i] );
+    }
+    if ( least == 0 ) return true;
+    return Lowerer_failAt( l, unit, at, "the 'drop' of a tire's profile reaches 0 somewhere, at its 'unloaded_radius', and that of '%.*s' doesn't "
+                           "(§4.9, D111)", (int)map->length, map->name );
+}
+
+static bool tryLowerTire( Lowerer *l, const Link *link, const Symbol *c, IrTire *out )
+{
+    out->name   = c->name;
+    out->length = c->length;
+    out->wheel  = Lowerer_endpoint( l, link->from );
+    if ( !tryLowerSurface( l, link->to, &out->surface ) ) return false;
+
+    uint32_t at = Lowerer_elementProperty( l, c->unit, c->node, "at" );
+    if ( !Lowerer_triple( l, c->unit, at, out->center ) ) return Lowerer_failStatic( l, c->unit, at, "point" );
+
+    static const char *const names[3] = { "pressure", "unloaded_radius", "section_width" };
+    double *const            values[3] = { &out->pressure, &out->radius, &out->width };
+    for ( uint32_t i = 0 ; i < 3 ; i++ )
+    {
+        uint32_t unit = 0;
+        uint32_t node = Lowerer_lawProperty( l, c, names[i], &unit );
+        if ( !tryLowerPositive( l, unit, node, names[i], values[i] ) ) return false;
+    }
+    if ( !tryLowerBelt( l, c, out ) || !tryLowerSidewall( l, c, out ) || !tryLowerTread( l, c, out ) || !tryLowerProfile( l, c, out ) ) return false;
+    if ( out->hasProfile || 0.5 * out->width < out->radius ) return true;
+    return Lowerer_failAt( l, c->unit, c->token, "the tire '%.*s' has no 'profile:', so its tread is a half-circle as wide as the tire, and its "
+                           "radius is less than half its width (§4.9, D237)", (int)c->length, c->name );
+}
+
+// A tire's axis waits for every joint. Its center lies on it (D97).
+static bool tryPlaceTire( Lowerer *l, IrTire *tire )
+{
+    double offset[3];
+    double cross[3];
+    for ( uint32_t j = 0 ; j < l->ir->jointCount ; j++ )
+    {
+        const IrJoint *joint = &l->ir->joints[j];
+        if ( joint->kind != IR_JOINT_REVOLUTE || ( joint->base != tire->wheel && joint->follower != tire->wheel ) ) continue;
+        memcpy( tire->axis, joint->frame.axis[2], sizeof( tire->axis ) );
+        for ( uint32_t k = 0 ; k < 3 ; k++ ) offset[k] = tire->center[k] - joint->frame.origin[k];
+    }
+    Vector_cross( offset, tire->axis, cross );
+    double off = sqrt( Vector_dot( cross, cross ) );
+    if ( off > IR_AXIS_TOLERANCE * tire->radius )
+    {
+        const Symbol *c = l->model->symbols;
+        while ( c->name != tire->name ) c++;                     // names are views, so one tire's is its own
+        return Lowerer_failAt( l, c->unit, Lowerer_at( l, c->unit, Lowerer_elementProperty( l, c->unit, c->node, "at" ) ), "the 'at:' of the tire "
+                               "'%.*s' is %.4g m off its wheel's spin axis, and must be on it (§4.9, D97)", (int)tire->length, tire->name, off );
+    }
+
+    const IrSurface *surface = &l->ir->surfaces[ tire->surface ];
+    double           lean    = fabs( Vector_dot( tire->axis, surface->normal ) );
+    if ( lean < 0.9 ) return true;
+    const Symbol *c = l->model->symbols;
+    while ( c->name != tire->name ) c++;
+    return Lowerer_failAt( l, c->unit, c->token, "the tire '%.*s' lies on its side: its spin axis is nearly along the ground's normal (§4.9)",
+                           (int)tire->length, tire->name );
+}
+
 static bool tryLowerLinks( Lowerer *l )
 {
     const Model *m  = l->model;
@@ -1300,6 +1549,8 @@ static bool tryLowerLinks( Lowerer *l )
     ir->joints = (IrJoint *)Lowerer_allocate( m->linkCount, sizeof( IrJoint ) );
     ir->forces = (IrForce *)Lowerer_allocate( m->linkCount, sizeof( IrForce ) );
     ir->brakes = (IrBrake *)Lowerer_allocate( m->linkCount, sizeof( IrBrake ) );
+    ir->tires    = (IrTire *)Lowerer_allocate( m->linkCount, sizeof( IrTire ) );
+    ir->surfaces = (IrSurface *)Lowerer_allocate( m->linkCount, sizeof( IrSurface ) );
 
     for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
     {
@@ -1326,6 +1577,13 @@ static bool tryLowerLinks( Lowerer *l )
             ir->brakeCount++;
             continue;
         }
+        if ( c->type == &Catalog_tire )
+        {
+            // In a slot it has no center (D97), so the assembly stage has refused it.
+            if ( !tryLowerTire( l, link, c, &ir->tires[ ir->tireCount ] ) ) return false;
+            ir->tireCount++;
+            continue;
+        }
         if ( c->type != NULL && c->type->endpoints[0] == ENDPOINT_ROTATIONAL ) continue;   // a <shaft>: tryLowerRotors joins its ends
         if ( c->type == NULL || !IrJointKind_of( c->type, &out->kind ) )
         {
@@ -1350,16 +1608,16 @@ static bool tryLowerLinks( Lowerer *l )
         ir->jointCount++;
     }
     for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ ) Lowerer_bodyAxis( l, ir->brakes[i].wheel, ir->brakes[i].axis );
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        if ( !tryPlaceTire( l, &ir->tires[i] ) ) return false;
+    }
     return true;
 }
 
 //////////////////////////////////////////////////////////////////////////////
 // The driveline (§4.5)
 //////////////////////////////////////////////////////////////////////////////
-
-// How far apart two axes that must agree may point, in radians (D223): the
-// tolerance a written rotation has (D213).
-#define IR_AXIS_TOLERANCE 1e-3
 
 // The block of a component, or of a map's `=` statement. Both are always
 // written in block form: a component needs its `case:` (§4.5, §4.6). A clutch
@@ -1980,7 +2238,6 @@ static bool tryLowerDriveline( Lowerer *l )
     ir->engines = (IrEngine *)Lowerer_allocate( components, sizeof( IrEngine ) );
     ir->converters = (IrConverter *)Lowerer_allocate( components, sizeof( IrConverter ) );
     ir->clutches   = (IrClutch *)Lowerer_allocate( components, sizeof( IrClutch ) );   // a component makes at most one
-    ir->maps    = (IrMap *)Lowerer_allocate( 3 * components, sizeof( IrMap ) );   // a torque converter has up to three
     if ( !tryLowerRotors( l ) ) return false;
 
     for ( uint32_t i = 1 ; i < m->symbolCount ; i++ )
@@ -2101,6 +2358,21 @@ static bool tryLowerPath( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *si
         while ( !Lowerer_is( l, unit, names[0], port->name ) ) port++;
         if ( c->period == 0 && !tryLowerContinuous( l, (uint32_t)( s - m->symbols ), unit, at ) ) return false;
         *signal = port->signal;
+        return true;
+    }
+
+    if ( s != NULL && s->type == &Catalog_tire && count > 0 )     // a measurement of its own, as the types stage has checked
+    {
+        uint32_t        length;
+        const char     *text = Lowerer_text( l, unit, Lowerer_node( l, unit, names[0] )->token, &length );
+        const PortInfo *port = ElementInfo_findPort( s->type, text, length );
+        read = Lowerer_addSignal( l, IR_SIGNAL_TIRE, TYPE_SCALAR, Lowerer_value( l, unit, node )->dimension );
+        IrSignal *out = &l->ir->signals[ read ];
+        while ( l->ir->tires[ out->tire ].name != s->name ) out->tire++;
+        out->port = port;
+        // Slip has no meaning off the ground, or at a standstill (D240).
+        out->partial = strcmp( port->name, "slip_ratio" ) == 0 || strcmp( port->name, "slip_angle" ) == 0;
+        *signal = read;
         return true;
     }
 
@@ -2274,6 +2546,20 @@ static bool Lowerer_enter( Lowerer *l, uint32_t symbol, uint32_t unit, uint32_t 
     return true;
 }
 
+// A driver's source: a signal, or a map of time, which is read at the global time (D95).
+static bool tryLowerSource( Lowerer *l, uint32_t unit, uint32_t source, uint32_t *signal )
+{
+    if ( Lowerer_value( l, unit, source )->type != TYPE_MAP ) return tryLowerSignal( l, unit, source, signal );
+    uint32_t map;
+    if ( !tryLowerMap( l, unit, source, false, &map ) ) return false;
+    uint32_t time = Lowerer_addSignal( l, IR_SIGNAL_TIME, TYPE_SCALAR, Dimension_make( 0, 0, 1, 0 ) );
+    *signal = Lowerer_addSignal( l, IR_SIGNAL_MAP, TYPE_SCALAR, Lowerer_value( l, unit, source )->dimension );
+    IrSignal *out = &l->ir->signals[ *signal ];
+    out->a   = time;
+    out->map = map;
+    return true;
+}
+
 // The value of an open signal that the experiment binds (D36, D80).
 static bool tryLowerBound( Lowerer *l, uint32_t symbol, uint32_t unit, uint32_t token )
 {
@@ -2285,11 +2571,7 @@ static bool tryLowerBound( Lowerer *l, uint32_t symbol, uint32_t unit, uint32_t 
     uint32_t statement = Model_findDriver( l->model, symbol, NULL, &driver );
     uint32_t source    = Lowerer_next( l, driver, Lowerer_child( l, driver, statement ) );
     uint32_t signal;
-    if ( Lowerer_value( l, driver, source )->type == TYPE_MAP )
-    {
-        return Lowerer_failAt( l, driver, Lowerer_at( l, driver, source ), "not implemented yet: a map as a driver's source in the IR" );
-    }
-    if ( !tryLowerSignal( l, driver, source, &signal ) ) return false;
+    if ( !tryLowerSource( l, driver, source, &signal ) ) return false;
     IrSignal *out = &l->ir->signals[ signal ];
     if ( out->name == NULL && out->kind != IR_SIGNAL_TIME )
     {
@@ -2743,14 +3025,13 @@ static bool tryLowerCommand( Lowerer *l, uint32_t unit, const Symbol *s, const P
         l->ir->signals[ *signal ].value[0] = Lowerer_is( l, unit, source, "true" ) ? 1 : 0;
         return true;
     }
-    if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, at, "not implemented yet: a map as a driver's source in the IR" );
     double value;
     if ( Lowerer_scalar( l, unit, source, &value ) && !( value >= 0 && value <= 1 ) )
     {
         return Lowerer_failAt( l, unit, at, "'%.*s.%s' takes a command from 0 to 1, and this is always %.6g (§3.8, D230)", (int)s->length, s->name,
                                port->name, value );
     }
-    if ( !tryLowerSignal( l, unit, source, signal ) ) return false;
+    if ( !tryLowerSource( l, unit, source, signal ) ) return false;
     Lowerer_requireDefined( l, *signal );
     return true;
 }
@@ -2769,16 +3050,12 @@ static bool tryLowerRatio( Lowerer *l, const Symbol *s, uint32_t entry, double *
 static bool tryLowerInputSource( Lowerer *l, uint32_t unit, const Symbol *s, const PortInfo *port, uint32_t source, uint32_t *signal )
 {
     if ( port->kind == PORT_COMMAND ) return tryLowerCommand( l, unit, s, port, source, signal );
-    if ( Lowerer_value( l, unit, source )->type == TYPE_MAP )
-    {
-        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, source ), "not implemented yet: a map as a driver's source in the IR" );
-    }
     if ( port->kind == PORT_BOOL && Lowerer_info( l, unit, source )->role == ROLE_LABEL )
     {
         *signal = Lowerer_addSignal( l, IR_SIGNAL_CONSTANT, TYPE_BOOL, Dimension_none() );
         l->ir->signals[ *signal ].value[0] = Lowerer_is( l, unit, source, "true" ) ? 1 : 0;
     }
-    else if ( !tryLowerSignal( l, unit, source, signal ) ) return false;
+    else if ( !tryLowerSource( l, unit, source, signal ) ) return false;
     Lowerer_requireDefined( l, *signal );
     return true;
 }
@@ -2885,9 +3162,8 @@ static bool tryLowerPortDriver( Lowerer *l, uint32_t unit, uint32_t component, c
 
     IrEngine *engine = l->ir->engines;                           // a component's only other signal input is an engine's throttle
     while ( engine->name != s->name ) engine++;
-    if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, at, "not implemented yet: a map as a driver's source in the IR" );
     uint32_t signal;
-    if ( !tryLowerSignal( l, unit, source, &signal ) ) return false;
+    if ( !tryLowerSource( l, unit, source, &signal ) ) return false;
     Lowerer_requireDefined( l, signal );
     engine->throttle = signal;
     return true;
@@ -2925,8 +3201,7 @@ static bool tryLowerDriver( Lowerer *l, uint32_t unit, uint32_t statement )
     out.dof   = (uint32_t)( d - joint->type->dofs );
     if ( !Lowerer_level( l, unit, level, &out.level ) ) out.level = IR_LEVEL_EFFORT;   // .force or .torque, checked by the types stage
 
-    if ( Lowerer_value( l, unit, source )->type == TYPE_MAP ) return Lowerer_failAt( l, unit, Lowerer_at( l, unit, source ), "not implemented yet: a map as a driver's source in the IR" );
-    if ( !tryLowerSignal( l, unit, source, &out.signal ) ) return false;
+    if ( !tryLowerSource( l, unit, source, &out.signal ) ) return false;
     Lowerer_requireDefined( l, out.signal );
     l->ir->drivers[ l->ir->driverCount++ ] = out;
     return true;
@@ -3039,6 +3314,16 @@ static bool tryLowerSimulation( Lowerer *l )
 // Public API
 //////////////////////////////////////////////////////////////////////////////
 
+static uint32_t Lowerer_countDrives( const Model *m )
+{
+    uint32_t count = 0;
+    for ( uint32_t u = 0 ; u < m->unitCount ; u++ )
+    {
+        for ( uint32_t i = 0 ; i < m->units[u].ast.count ; i++ ) count += m->units[u].ast.nodes[i].kind == NODE_DRIVE ? 1 : 0;
+    }
+    return count;
+}
+
 bool tryLowerModel( const Model *model, IrModel *ir, LoadError *error )
 {
     memset( ir, 0, sizeof( *ir ) );
@@ -3064,6 +3349,9 @@ bool tryLowerModel( const Model *model, IrModel *ir, LoadError *error )
     l.signalCapacity = 16;
     ir->signals      = (IrSignal *)Lowerer_allocate( l.signalCapacity, sizeof( IrSignal ) );
     ir->signalCount  = 1;                                        // signals[0] is no signal
+    // A torque converter uses up to three maps, any other element at most one, and so does a driver. An
+    // output may read a driven input again.
+    ir->maps         = (IrMap *)Lowerer_allocate( 3 * model->symbolCount + 2 * Lowerer_countDrives( model ), sizeof( IrMap ) );
 
     bool ok = tryLowerSystems( &l )
            && tryLowerGravity( &l )
@@ -3090,6 +3378,8 @@ void IrModel_free( IrModel *ir )
     free( ir->joints );
     free( ir->forces );
     free( ir->brakes );
+    free( ir->tires );
+    free( ir->surfaces );
     free( ir->clutches );
     for ( uint32_t i = 0 ; i < ir->mapCount ; i++ )
     {
@@ -3134,6 +3424,7 @@ const char *IrJointKind_name( IrJointKind kind )
     case IR_JOINT_SPHERICAL: return "spherical";
     case IR_JOINT_UNIVERSAL: return "universal";
     case IR_JOINT_DISTANCE:  return "distance";
+    case IR_JOINT_PLANAR:    return "planar";
     default:                 return "?";
     }
 }
@@ -3299,6 +3590,14 @@ static void Ir_appendSignal( const IrModel *ir, uint32_t index, char *buffer, ui
         Ir_append( buffer, size, used, "spin of rotor %u in %.*s", s->rotor, (int)body->length, body->name );
         break;
     }
+
+    case IR_SIGNAL_TIRE:
+        Ir_append( buffer, size, used, "%.*s.%s", (int)ir->tires[ s->tire ].length, ir->tires[ s->tire ].name, s->port->name );
+        break;
+
+    case IR_SIGNAL_MAP:
+        Ir_append( buffer, size, used, "map %u (#%u)", s->map, s->a );
+        break;
 
     case IR_SIGNAL_COMPONENT:
         Ir_append( buffer, size, used, "#%u.%c", s->a, "xyz"[ s->component ] );
@@ -3638,6 +3937,40 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
         Ir_append( buffer, size, &used, "\n" );
     }
 
+    for ( uint32_t i = 0 ; i < ir->surfaceCount ; i++ )
+    {
+        const IrSurface *s    = &ir->surfaces[i];
+        const IrBody    *body = &ir->bodies[ s->body ];
+        Ir_append( buffer, size, &used, "surface %u on %.*s point ", i, (int)body->length, body->name );
+        Ir_appendTriple( buffer, size, &used, s->point );
+        Ir_append( buffer, size, &used, " normal " );
+        Ir_appendTriple( buffer, size, &used, s->normal );
+        Ir_append( buffer, size, &used, " mu " );
+        Ir_appendNumber( buffer, size, &used, s->mu );
+        Ir_append( buffer, size, &used, "\n" );
+    }
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        const IrTire *t     = &ir->tires[i];
+        const IrBody *wheel = &ir->bodies[ t->wheel ];
+        Ir_append( buffer, size, &used, "tire %u %.*s %.*s -> surface %u center ", i, (int)t->length, t->name, (int)wheel->length, wheel->name, t->surface );
+        Ir_appendTriple( buffer, size, &used, t->center );
+        Ir_append( buffer, size, &used, " axis " );
+        Ir_appendTriple( buffer, size, &used, t->axis );
+        const char *const names[9]  = { "pressure", "radius", "width", "belt mass", "spin", "turn", "shear", "", "mu scale" };
+        const double      values[9] = { t->pressure, t->radius, t->width, t->beltMass, t->beltSpin, t->beltTurn, t->shear[0], t->shear[1], t->muScale };
+        for ( uint32_t k = 0 ; k < 9 ; k++ )
+        {
+            Ir_append( buffer, size, &used, names[k][0] != '\0' ? " %s " : " ", names[k] );
+            Ir_appendNumber( buffer, size, &used, values[k] );
+        }
+        Ir_append( buffer, size, &used, " stiffness " );
+        Ir_appendSpatial( buffer, size, &used, t->spring );
+        Ir_append( buffer, size, &used, " damping " );
+        Ir_appendSpatial( buffer, size, &used, t->damper );
+        if ( t->hasProfile ) Ir_append( buffer, size, &used, " profile map %u\n", t->profile );
+        else                 Ir_append( buffer, size, &used, " profile round\n" );
+    }
     for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
     {
         const IrBrake *b       = &ir->brakes[i];

@@ -1,0 +1,117 @@
+// m11_press.ombd -- a test of a tire standing still (D86, D111, D237, Unreal.md U30), not an example.
+//
+// Four wheels each come down on a road and rest there under a known weight:
+//   - `hard` and `soft` differ only in pressure, so what they squash shows that the
+//     load is the pressure times the patch's area;
+//   - `flat` has a measured profile, a flat tread with sloping shoulders, in place
+//     of the round one;
+//   - `lean` is cambered, so its patch is off to one side.
+//
+// The guides' dampers do nothing at rest. m11_check.cpp finds the same rest from
+// D237's shape and pressure by an integration of its own.
+
+gravity: [0, 0, -9.81] m/s2;
+
+system m11_press {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    hard_c = (0, 0, 0.45);
+    soft_c = (0, 1, 0.45);
+    flat_c = (0, 2, 0.45);
+    lean_c = (0, 3, 0.45);
+  }
+
+  bodies {
+    bRoad  { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 0.9; } }
+
+    bHard  { mass: 960 kg;  cg: hard_c;  inertia: diag(30, 30, 30) kg-m2; }
+    hard_w { mass: 40 kg;   cg: hard_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    bSoft  { mass: 960 kg;  cg: soft_c;  inertia: diag(30, 30, 30) kg-m2; }
+    soft_w { mass: 40 kg;   cg: soft_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    bFlat  { mass: 960 kg;  cg: flat_c;  inertia: diag(30, 30, 30) kg-m2; }
+    flat_w { mass: 40 kg;   cg: flat_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    bLean  { mass: 960 kg;  cg: lean_c;  inertia: diag(30, 30, 30) kg-m2; }
+    lean_w { mass: 40 kg;   cg: lean_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+  }
+
+  maps {
+    shoulders = map { in y: [-150, -110, 0, 110, 150] mm; out drop: [25, 2, 0, 2, 25] mm; }
+  }
+
+  tires {
+    tHard = tire {
+      pressure:        240 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 1.4e6, 7e5, 1.4e6 N/m ; 7e4, 7e4, 7e4 N-m/rad |];  damping: [| 2000, 2000, 2000 N-s/m ; 100, 100, 100 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e7, 5e7] N/m3; }
+    }
+    tSoft = tHard, pressure: 120 kPa;
+    tFlat = tHard, profile: shoulders;
+    tLean = tHard {                                      // stiff, so that only the patch moves
+      sidewall: { stiffness: [| 1e9, 1e9, 1e9 N/m ; 1e8, 1e8, 1e8 N-m/rad |];  damping: [| 3e5, 3e5, 3e5 N-s/m ; 3e4, 3e4, 3e4 N-m-s/rad |]; }
+    }
+  }
+
+  forces {
+    dashpot = TSDA, rate: 0 N/m, damping: 2e4 N-s/m, free: 1 m;
+  }
+
+  joints {
+    jRoad:    lock;
+    hard_g:   prismatic, at: hard_c, axis: [0, 0, 1];
+    soft_g:   prismatic, at: soft_c, axis: [0, 0, 1];
+    flat_g:   prismatic, at: flat_c, axis: [0, 0, 1];
+    lean_g:   prismatic, at: lean_c, axis: [0, 0, 1];
+    hard_d:   dashpot, p1: (0, 0, 2), p2: hard_c;
+    soft_d:   dashpot, p1: (0, 1, 2), p2: soft_c;
+    flat_d:   dashpot, p1: (0, 2, 2), p2: flat_c;
+    lean_d:   dashpot, p1: (0, 3, 2), p2: lean_c;
+    hard_j:   revolute, at: hard_c, axis: [0, 1, 0];
+    soft_j:   revolute, at: soft_c, axis: [0, 1, 0];
+    flat_j:   revolute, at: flat_c, axis: [0, 1, 0];
+    lean_j:   revolute, at: lean_c, axis: [0, cos(6 deg), sin(6 deg)];
+    hard:     tHard, at: hard_c;
+    soft:     tSoft, at: soft_c;
+    flat:     tFlat, at: flat_c;
+    lean:     tLean, at: lean_c;
+  }
+
+  assembly {
+    world <jRoad>  bRoad;
+    world <hard_g> bHard <hard_j> hard_w;
+    world <soft_g> bSoft <soft_j> soft_w;
+    world <flat_g> bFlat <flat_j> flat_w;
+    world <lean_g> bLean <lean_j> lean_w;
+    world <hard_d> bHard;
+    world <soft_d> bSoft;
+    world <flat_d> bFlat;
+    world <lean_d> bLean;
+    hard_w <hard> bRoad;
+    soft_w <soft> bRoad;
+    flat_w <flat> bRoad;
+    lean_w <lean> bRoad;
+  }
+
+  signals {
+    hard_z = hard_w.cg.pos.z;
+    soft_z = soft_w.cg.pos.z;
+    flat_z = flat_w.cg.pos.z;
+    lean_z = lean_w.cg.pos.z;
+  }
+}
+
+simulation {
+  horizon: 3 s;
+  outputs {
+    update: 10 ms;
+    hard_z;  hard.Fz;  hard.deflection;  hard.rolling_radius;  hard.patch_length;  hard.patch_width;  hard.patch_area;
+    soft_z;  soft.Fz;  soft.deflection;  soft.rolling_radius;  soft.patch_length;  soft.patch_width;  soft.patch_area;
+    flat_z;  flat.Fz;  flat.deflection;  flat.rolling_radius;  flat.patch_length;  flat.patch_width;  flat.patch_area;
+    lean_z;  lean.Fz;  lean.loaded_radius;  lean.camber;  lean.Mx;  lean.patch_length;  lean.patch_width;  lean.patch_area;
+  }
+}

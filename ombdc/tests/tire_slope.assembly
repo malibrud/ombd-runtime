@@ -1,0 +1,11 @@
+unit 1
+198:5 jTilt revolute world -> bTable
+199:5 jPlane planar world -> bCarrier
+200:5 f_dash TSDA world -> bCarrier
+201:5 r_dash TSDA world -> bCarrier
+203:5 f_jSpin revolute bCarrier -> f_bWhl
+204:5 r_jSpin revolute bCarrier -> r_bWhl
+206:5 f_brake brake f_bWhl -> bCarrier
+207:5 r_brake brake r_bWhl -> bCarrier
+212:5 f_tire tire f_bWhl -> bTable
+213:5 r_tire tire r_bWhl -> bTable

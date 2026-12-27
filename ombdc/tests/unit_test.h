@@ -22,3 +22,16 @@ int ut_reportTotals( void );
 #define TEST_TC_MAPS    "k = map { in s: [0, 0.8]; out f: [10, 20] rad/s-N^0.5-m^0.5; } r = map { in s: [0, 0.8]; out g: [2, 1]; } "
 #define TEST_TC(more)   "torque_converter { capacity: k; torque_ratio: r; " more "axis: [1, 0, 0]; " TEST_CASE " }"
 #define TEST_GEARBOX    "transmission { ratios: { 1: 4; 2: 2; R: -3; } axis: [1, 0, 0]; " TEST_CASE " }"
+
+// A tire on a ground body, for the stages' tests (§4.9). `before` goes ahead of the bodies,
+// `ground` in the body the tire rolls on, and `rest` after the assembly.
+#define TEST_TIRE_SIZE  "pressure: 240 kPa; unloaded_radius: 450 mm; section_width: 300 mm; "
+#define TEST_TIRE_BELT  "belt: { mass: 18 kg; inertia: diag(1.5, 3, 1.5) kg-m2; } "
+#define TEST_TIRE_WALL  "sidewall: { stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } "
+#define TEST_TIRE_TREAD "tread: { shear_stiffness: [6, 5] N/m3; } "
+#define TEST_TIRE       TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL TEST_TIRE_TREAD
+#define TEST_GROUND     "surface: { z: 0; mu: 0.8; }"
+#define TEST_TIRE_RIG( before, ground, at, tire, rest )                                                                   \
+    "system s { units: m, kg, s; axes: FLU;\n" before "bodies { r { mass: 1 kg; inertia: diag(1, 1, 1) kg-m2; cg: (0, 0, 0); " ground " } "  \
+    "w { mass: 1 kg; inertia: diag(1, 1, 1) kg-m2; cg: (0, 0, 0.45); } }\nj: revolute, at: (0, 0, 0.45), axis: [0, 1, 0];\n"                  \
+    "t: tire { at: " at "; " tire "}\nassembly { world <j> w <t> r; }\n" rest "\n}"

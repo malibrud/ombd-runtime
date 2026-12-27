@@ -12,6 +12,10 @@ rem      build_model.bat build\chrono\pendulum static
 rem          -^> build\chrono\pendulum_run.exe, the batch driver with the
 rem             model linked in under OMBD_FUNCTION_PREFIX=pendulum_
 rem
+rem      build_model.bat build\chrono\pendulum host my_host.cpp
+rem          -^> build\chrono\pendulum_host.exe, a host of your own over the
+rem             engine layer alone, without the adapter
+rem
 rem  Either way Chrono's DLLs are copied beside the output. The flags match
 rem  the installer's ChronoTargets.cmake, as cmake\ChronoImport.cmake does
 rem  for chrono_rt_bench; keep the two in step. /arch:AVX2 is the one that
@@ -25,7 +29,7 @@ rem  ASCII + CRLF only: cmd mis-splits an LF-only batch file.
 rem ---------------------------------------------------------------------------
 setlocal
 if "%~1"=="" (
-    echo usage: build_model.bat dir\model [static]
+    echo usage: build_model.bat dir\model [static ^| host file.cpp]
     exit /b 2
 )
 set "BASE=%~f1"
@@ -69,13 +73,18 @@ if /i "%~2"=="static" (
     set "TARGET=%BASE%_run.exe"
     set MODE=/DOMBD_STATIC /DOMBD_FUNCTION_PREFIX=%NAME%_ /Fe"%BASE%_run.exe"
     set SOURCES="%BASE%_chrono.cpp" "%BASE%_ombd.cpp" "%DRIVER%"
+) else if /i "%~2"=="host" (
+    set "OBJDIR=%BASE%_host_obj"
+    set "TARGET=%BASE%_host.exe"
+    set MODE=/Fe"%BASE%_host.exe" /I"%OUTDIR%."
+    set SOURCES="%BASE%_chrono.cpp" "%~3"
 ) else if "%~2"=="" (
     set "OBJDIR=%BASE%_obj"
     set "TARGET=%BASE%.dll"
     set MODE=/LD /DOMBD_EXPORTS /Fe"%BASE%.dll"
     set SOURCES="%BASE%_chrono.cpp" "%BASE%_ombd.cpp"
 ) else (
-    echo usage: build_model.bat dir\model [static]
+    echo usage: build_model.bat dir\model [static ^| host file.cpp]
     exit /b 2
 )
 if not exist "%OBJDIR%" mkdir "%OBJDIR%"

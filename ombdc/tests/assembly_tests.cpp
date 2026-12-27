@@ -269,6 +269,14 @@ static AssemblyErrorCase assemblyErrorCases[] =
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nc.input <- 1;\n}", 4, 1, "'c.setpoint' is never bound; a signal input is bound exactly once, as in 'c.setpoint <- s;' (§3.7, D80)" },
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nc.input <- 1;\nc.setpoint <- 1;\nc.input <- 2;\n}", 7, 1, "'c.input' is already bound at 5:1; a signal input is bound exactly once (§3.7)" },
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nu: open;\n}\nsimulation {\nu <- 1;\nu <- 2;\n}", 8, 1, "'u' is already bound at 7:1; an open signal is bound at most once (§3.8, D80)" },
+
+    // a tire goes from a wheel with a revolute to a body with a surface (D90, D97)
+    { TEST_TIRE_RIG( "", "", "(0, 0, 0.45)", TEST_TIRE, "" ), 5, 22,
+      "the tire 't' rolls on 'r', which has no 'surface:'; say where its ground is, as in 'surface: { z: 0; mu: 0.85; }' (§4.10, D90)" },
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { w { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nt: tire { at: (0, 0, 0); pressure: 240 kPa; unloaded_radius: 450 mm; section_width: 300 mm; belt: { mass: 18 kg; inertia: diag(1.5, 3, 1.5) kg-m2; } sidewall: { stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } tread: { shear_stiffness: [6, 5] N/m3; } }\nassembly { world <j> w <t> world; }\n}", 5, 22,
+      "the tire 't' rolls on 'world', which has no 'surface:'; give one to a body, such as a road locked to world (§4.10, D90)" },
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { w { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } r { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; surface: { z: 0; mu: 1; } } }\nj: prismatic, at: (0, 0, 0), axis: [0, 1, 0];\nt: tire { at: (0, 0, 0); pressure: 240 kPa; unloaded_radius: 450 mm; section_width: 300 mm; belt: { mass: 18 kg; inertia: diag(1.5, 3, 1.5) kg-m2; } sidewall: { stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } tread: { shear_stiffness: [6, 5] N/m3; } }\nassembly { world <j> w <t> r; }\n}", 5, 22,
+      "the tire 't' spins about its wheel's one revolute, and 'w' has 0; the wheel is the first endpoint, and the ground the second (§4.9, D97)" },
 };
 
 static void test_assemblyErrorCases( void )
@@ -319,7 +327,7 @@ static void test_goldenAssembly( const char *examplesDir, const char *goldenDir,
     char modelPath[1024];
     char goldenPath[1024];
     snprintf( modelPath,  sizeof( modelPath ),  "%s/%s.ombd",     examplesDir, name );
-    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.assembly", goldenDir,   name );
+    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.assembly", goldenDir,   test_fileName( name ) );
 
     Source source;
     Source golden;
@@ -378,5 +386,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenAssembly( examplesDir, goldenDir, "AutoShift" );
     test_goldenAssembly( examplesDir, goldenDir, "SpeedHold" );
+    test_goldenAssembly( examplesDir, goldenDir, "wheeled/tire_slope" );
     ut_endModule();
 }

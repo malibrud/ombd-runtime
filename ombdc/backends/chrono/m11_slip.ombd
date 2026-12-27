@@ -1,0 +1,143 @@
+// m11_slip.ombd -- a test of a tire's steady forces (D86, D113, D238, Unreal.md U30), not an example.
+//
+// A flat-track rig: the road slides back under wheels whose hubs are held still, so
+// the tires' slip is set, and the forces that come of it are read:
+//   - `brakes` and `drives` turn too slowly and too fast;
+//   - `turns` rolls at an angle to its path, and `both` brakes at one as well;
+//   - `slides` is locked, at an angle: every bristle slides, straight against its path;
+//   - `leans` is cambered, and rolls straight;
+//   - `rolls` drives on a soft sidewall, softer up and down than fore and aft. Its
+//     springs stay where they are as the wheel turns in them (D97).
+//
+// The others' sidewall is so stiff that the belt goes where the hub does. m11_check.cpp
+// follows single bristles through the patch, with a separate integration.
+
+gravity: [0, 0, 0] m/s2;
+
+system m11_slip {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    brakes_c = (0, 0, 0.42);
+    drives_c = (0, 1, 0.42);
+    turns_c  = (0, 2, 0.42);
+    both_c   = (0, 3, 0.42);
+    slides_c = (0, 4, 0.42);
+    leans_c  = (0, 5, 0.42);
+    rolls_c  = (0, 6, 0.42);
+  }
+
+  bodies {
+    bRoad    { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 1.0; } }
+    brakes_w { mass: 40 kg;  cg: brakes_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    drives_w { mass: 40 kg;  cg: drives_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    turns_w  { mass: 40 kg;  cg: turns_c;   inertia: diag(1, 1.5, 1) kg-m2; }
+    both_w   { mass: 40 kg;  cg: both_c;    inertia: diag(1, 1.5, 1) kg-m2; }
+    slides_w { mass: 40 kg;  cg: slides_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    leans_w  { mass: 40 kg;  cg: leans_c;   inertia: diag(1, 1.5, 1) kg-m2; }
+    rolls_w  { mass: 40 kg;  cg: rolls_c;   inertia: diag(1, 1.5, 1) kg-m2; }
+  }
+
+  // All of them start from rest together, in 0.2 s.
+  maps {
+    road_speed   = map { in time: [0, 0.2] s; out v: [0, -10] m/s; }
+    brakes_speed = map { in time: [0, 0.2] s; out w: [0, 21.6] rad/s; }
+    drives_speed = map { in time: [0, 0.2] s; out w: [0, 25.0] rad/s; }
+    turns_speed  = map { in time: [0, 0.2] s; out w: [0, 22.7] rad/s; }
+    both_speed   = map { in time: [0, 0.2] s; out w: [0, 21.9] rad/s; }
+    leans_speed  = map { in time: [0, 0.2] s; out w: [0, 22.7] rad/s; }
+    rolls_speed  = map { in time: [0, 0.2] s; out w: [0, 23.0] rad/s; }
+  }
+
+  tires {
+    tRig = tire {
+      pressure:        240 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 1e9, 1e9, 1e9 N/m ; 1e8, 1e8, 1e8 N-m/rad |];  damping: [| 3e5, 3e5, 3e5 N-s/m ; 3e4, 3e4, 3e4 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e7, 5e7] N/m3;  mu_scale: 0.8; }
+    }
+    tSoft = tire {
+      pressure:        240 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 1.5e6, 1e6, 5e5 N/m ; 1e5, 1e5, 1e5 N-m/rad |];  damping: [| 5e3, 5e3, 5e3 N-s/m ; 500, 500, 500 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e7, 5e7] N/m3;  mu_scale: 0.8; }
+    }
+  }
+
+  joints {
+    jRoad:    prismatic, at: (0, 0, 0), axis: [1, 0, 0];
+    brakes_j: revolute, at: brakes_c, axis: [0, 1, 0];
+    drives_j: revolute, at: drives_c, axis: [0, 1, 0];
+    turns_j:  revolute, at: turns_c,  axis: [-sin(3 deg), cos(3 deg), 0];
+    both_j:   revolute, at: both_c,   axis: [-sin(-4 deg), cos(-4 deg), 0];
+    slides_j: revolute, at: slides_c, axis: [-sin(20 deg), cos(20 deg), 0];
+    leans_j:  revolute, at: leans_c,  axis: [0, cos(5 deg), sin(5 deg)];
+    rolls_j:  revolute, at: rolls_c,  axis: [0, 1, 0];
+    brakes:   tRig, at: brakes_c;
+    drives:   tRig, at: drives_c;
+    turns:    tRig, at: turns_c;
+    both:     tRig, at: both_c;
+    slides:   tRig, at: slides_c;
+    leans:    tRig, at: leans_c;
+    rolls:    tSoft, at: rolls_c;
+  }
+
+  assembly {
+    world <jRoad> bRoad;
+    world <brakes_j> brakes_w <brakes> bRoad;
+    world <drives_j> drives_w <drives> bRoad;
+    world <turns_j>  turns_w  <turns>  bRoad;
+    world <both_j>   both_w   <both>   bRoad;
+    world <slides_j> slides_w <slides> bRoad;
+    world <leans_j>  leans_w  <leans>  bRoad;
+    world <rolls_j>  rolls_w  <rolls>  bRoad;
+  }
+
+  signals {
+    brake_ratio = brakes.slip_ratio, default: 0;
+    drive_ratio = drives.slip_ratio, default: 0;
+    turn_angle  = turns.slip_angle, default: 0 deg;
+    both_ratio  = both.slip_ratio, default: 0;
+    both_angle  = both.slip_angle, default: 0 deg;
+    slide_ratio = slides.slip_ratio, default: 0;
+    lean_camber = leans.camber;
+  }
+
+  drivers {
+    jRoad.disp.vel     <- road_speed;
+    brakes_j.angle.vel <- brakes_speed;
+    drives_j.angle.vel <- drives_speed;
+    turns_j.angle.vel  <- turns_speed;
+    both_j.angle.vel   <- both_speed;
+    slides_j.angle.vel <- 0 rad/s;
+    leans_j.angle.vel  <- leans_speed;
+    rolls_j.angle.vel  <- rolls_speed;
+  }
+}
+
+simulation {
+  horizon: 0.6 s;
+  outputs {
+    update: 10 ms;
+    brakes.Fx;  brakes.Fy;  brakes.Fz;  brakes.My;  brakes.Mz;  brakes.slide_fraction;
+    drives.Fx;  drives.Fy;  drives.Fz;  drives.My;  drives.Mz;  drives.slide_fraction;
+    turns.Fx;   turns.Fy;   turns.Fz;   turns.My;   turns.Mz;   turns.slide_fraction;
+    both.Fx;    both.Fy;    both.Fz;    both.My;    both.Mz;    both.slide_fraction;
+    slides.Fx;  slides.Fy;  slides.Fz;  slides.My;  slides.Mz;  slides.slide_fraction;
+    leans.Fx;   leans.Fy;   leans.Fz;   leans.My;   leans.Mz;   leans.slide_fraction;
+    rolls.Fx;   rolls.Fy;   rolls.Fz;   rolls.My;   rolls.rolling_radius;
+    brake_ratio;
+    drive_ratio;
+    turn_angle;
+    both_ratio;
+    both_angle;
+    slide_ratio;
+    lean_camber;
+  }
+}

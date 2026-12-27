@@ -329,6 +329,23 @@ static IrCase irCases[] =
     // a housing is read like any body (D61)
     { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\nassembly { world <lock> g.case; }\ng.gear <- 1;\n}\nsimulation { outputs { g.case.cg.pos; } }",
       "signal 1 = g.case (0 0 0).pos in s : point L" },
+
+    // a tire (D86): its axis is its wheel's revolute's, its ground's plane is in the ground body, and mu_scale is 1 unless given
+    { TEST_TIRE_RIG( "q = map { in y: [-150, 0, 150] mm; out drop: [5, 0, 5] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "x = t.slip_ratio, default: 0;\ny = t.Fz;" )
+      "\nsimulation { outputs { x; y; } }",
+      "surface 0 on r point (0 0 0) normal (0 0 1) mu 0.8\n"
+      "tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) pressure 240000 radius 0.45 width 0.3 belt mass 18 spin 3 turn 1.5 shear 6 5 mu scale 1 "
+      "stiffness (1 2 3) ; (4 5 6) damping (0 1 2) ; (3 4 5) profile map 0\n"
+      "signal 1 = t.slip_ratio : scalar 1\n"
+      "signal 3 x = #1 default #2 : scalar 1\n"
+      "signal 4 y = t.Fz : scalar L M T-2" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5] N/m3; mu_scale: 1.5; } ", "" ),
+      "tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) pressure 240000 radius 0.45 width 0.3 belt mass 18 spin 3 turn 1.5 shear 6 5 mu scale 1.5 "
+      "stiffness (1 2 3) ; (4 5 6) damping (0 1 2) ; (3 4 5) profile round" },
+
+    // a planar joint (D96): z is its normal, and x its axis
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\np: planar, at: (1, 2, 3), normal: [0, 2, 0], axis: [1, 0, 0];\nassembly { world <p> a; }\n}",
+      "joint 0 p planar world -> a origin (1 2 3) x (1 0 0) y (0 0 -1) z (0 1 0)" },
 };
 
 static void test_irCases( void )
@@ -502,6 +519,38 @@ static IrErrorCase irErrorCases[] =
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nd: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nc.input <- 1;\nc.setpoint <- 2 * d.output;\nd.input <- c.output;\nd.setpoint <- 1;\n}", 8, 12, "'c' depends on itself at the same instant; a loop needs a state in it, as a sampled controller or a body's speed is (§3.9, D84)" },
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 0 ms; }\nc.input <- 1;\nc.setpoint <- 1;\n}", 4, 39, "a controller's 'update' must be positive (§3.9, D77)" },
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nu: open;\n}\nsimulation {\nu <- c.output;\nc: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nc.input <- u;\nc.setpoint <- 1;\n}", 9, 12, "'u' depends on itself at the same instant; a loop needs a state in it, as a sampled controller or a body's speed is (§3.9, D84)" },
+
+    // tires, the ground and planar joints (D96, D237-D239)
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.5)", TEST_TIRE, "" ), 4, 15,
+      "the 'at:' of the tire 't' is 0.05 m off its wheel's spin axis, and must be on it (§4.9, D97)" },
+    { TEST_TIRE_RIG( "", "surface: { z: 0; mu: -1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 2, 92,
+      "a surface's 'mu' must not be negative (§4.10)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", "pressure: 0 kPa; unloaded_radius: 450 mm; section_width: 300 mm; " TEST_TIRE_BELT TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 39,
+      "a tire's 'pressure' must be positive (§4.9)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", "pressure: 240 kPa; unloaded_radius: 100 mm; section_width: 300 mm; " TEST_TIRE_BELT TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 1,
+      "the tire 't' has no 'profile:', so its tread is a half-circle as wide as the tire, and its radius is less than half its width (§4.9, D237)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE "belt: { mass: 18 kg; inertia: diag(1.5, 3, 1.6) kg-m2; } " TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 126,
+      "a tire's belt spins about its own y, so its inertia is diag(a, b, a), with a and b positive (§4.9, D154)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT "sidewall: { stiffness: [| 1 0 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } " TEST_TIRE_TREAD, "" ), 4, 176,
+      "all six of a sidewall's stiffnesses must be positive: nothing else holds the belt to its wheel (§4.9, D86)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT "sidewall: { stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 -1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } " TEST_TIRE_TREAD, "" ), 4, 218,
+      "a sidewall's damping must not be negative (§4.9)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5, 4] N/m3; } ", "" ), 4, 283,
+      "'shear_stiffness' takes two, [along, across] the tread (§4.9, D113)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 0] N/m3; } ", "" ), 4, 283,
+      "both of a tread's shear stiffnesses must be positive (§4.9, D113)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5] N/m3; mu_scale: 0; } ", "" ), 4, 306,
+      "a tire's 'mu_scale' must be positive (§4.9)" },
+    { TEST_TIRE_RIG( "q = map { in y: [-100, 150] mm; out drop: [0, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
+      "the 'y' of a tire's profile runs over exactly its 'section_width', from minus half of it to plus half, and that of 'q' doesn't (§4.9, D111)" },
+    { TEST_TIRE_RIG( "q = map { in y: [-150, 150] mm; out drop: [0, -1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
+      "the 'drop' of a tire's profile is from 0 to less than its 'unloaded_radius', and entry 2 of 'q' isn't (§4.9, D111)" },
+    { TEST_TIRE_RIG( "q = map { in y: [-150, 150] mm; out drop: [2, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
+      "the 'drop' of a tire's profile reaches 0 somewhere, at its 'unloaded_radius', and that of 'q' doesn't (§4.9, D111)" },
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\np: planar, at: (0, 0, 0), normal: [0, 0, 1], axis: [1, 0, 1];\nassembly { world <p> a; }\n}", 3, 52,
+      "a planar joint's 'axis' lies in its plane, perpendicular to 'normal' (§4.3, D96)" },
+    { "system s { units: m, kg, s; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\np: planar, at: (0, 0, 0), normal: [0, 0, 0], axis: [1, 0, 1];\nassembly { world <p> a; }\n}", 3, 35,
+      "a planar joint's normal must not be zero (§4.3)" },
 };
 
 static void test_irErrorCases( void )
@@ -555,7 +604,7 @@ static void test_goldenIr( const char *examplesDir, const char *goldenDir, const
     char modelPath[1024];
     char goldenPath[1024];
     snprintf( modelPath,  sizeof( modelPath ),  "%s/%s.ombd", examplesDir, name );
-    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.ir",   goldenDir,   name );
+    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.ir",   goldenDir,   test_fileName( name ) );
 
     Source source;
     Source golden;
@@ -615,5 +664,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenIr( examplesDir, goldenDir, "AutoShift" );
     test_goldenIr( examplesDir, goldenDir, "SpeedHold" );
+    test_goldenIr( examplesDir, goldenDir, "wheeled/tire_slope" );
     ut_endModule();
 }

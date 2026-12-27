@@ -36,6 +36,10 @@
 //     between its two shafts and a massless one that rides on its case (U28).
 //     ChShaftsGearbox takes a new ratio while it runs, and keeps the old speeds.
 //
+// A tire (U30) is a hidden belt body, a generated ChLoad that hangs it on the wheel,
+// and another that presses and drags its tread on the ground. Chrono::Vehicle's own
+// tires are other models, with parameters the language doesn't have.
+//
 // Controllers (U28): the generated step() splits a step at each sample, and finds
 // the accelerations again when a sample changes something.
 //
@@ -237,6 +241,7 @@ struct ChronoNames
     uint32_t  converters;
     uint32_t  brakes;
     uint32_t  clutches;
+    uint32_t  tires;                         // three for each: its belt, its sidewall and its tread
     uint32_t  inputs;
     uint32_t  loads;                         // the one ChLoadContainer, when ChronoEmit_hasLoads
     uint32_t  controllers;
@@ -324,7 +329,8 @@ static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
     names->converters = names->engines + ir->engineCount;
     names->brakes  = names->converters + ir->converterCount;
     names->clutches = names->brakes + ir->brakeCount;
-    names->inputs  = names->clutches + ir->clutchCount;
+    names->tires   = names->clutches + ir->clutchCount;
+    names->inputs  = names->tires + 3 * ir->tireCount;
     names->loads   = names->inputs + ir->inputCount;
     names->controllers = names->loads + 1;
     names->samples = names->controllers + ir->controllerCount;
@@ -367,6 +373,14 @@ static bool ChronoNames_make( const IrModel *ir, ChronoNames *names )
         snprintf( text, sizeof( text ), "%.*s%s", (int)c->length, c->name, c->isLockup ? "_lockup" : "" );
         ChronoNames_add( names, names->clutches + i, text, (uint32_t)strlen( text ) );
     }
+    for ( uint32_t i = 0 ; i < 3 * ir->tireCount ; i++ )
+    {
+        static const char *const parts[3] = { "belt", "sidewall", "tread" };
+        const IrTire *t = &ir->tires[ i / 3 ];
+        char          text[CHRONO_NAME_SIZE];
+        snprintf( text, sizeof( text ), "%.*s_%s", (int)t->length, t->name, parts[ i % 3 ] );
+        ChronoNames_add( names, names->tires + i, text, (uint32_t)strlen( text ) );
+    }
     for ( uint32_t i = 0 ; i < ir->inputCount ; i++ )  ChronoNames_add( names, names->inputs + i, ir->inputs[i].name, ir->inputs[i].length );
     ChronoNames_add( names, names->loads, "loads", 5 );
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
@@ -394,6 +408,9 @@ static const char *ChronoNames_engine( const ChronoNames *names, uint32_t i ) { 
 static const char *ChronoNames_converter( const ChronoNames *names, uint32_t i ) { return names->members[ names->converters + i ]; }
 static const char *ChronoNames_brake( const ChronoNames *names, uint32_t i ) { return names->members[ names->brakes + i ]; }
 static const char *ChronoNames_clutch( const ChronoNames *names, uint32_t i ) { return names->members[ names->clutches + i ]; }
+static const char *ChronoNames_belt( const ChronoNames *names, uint32_t i ) { return names->members[ names->tires + 3 * i ]; }
+static const char *ChronoNames_sidewall( const ChronoNames *names, uint32_t i ) { return names->members[ names->tires + 3 * i + 1 ]; }
+static const char *ChronoNames_tread( const ChronoNames *names, uint32_t i ) { return names->members[ names->tires + 3 * i + 2 ]; }
 static const char *ChronoNames_input( const ChronoNames *names, uint32_t i ) { return names->members[ names->inputs + i ]; }
 static const char *ChronoNames_controller( const ChronoNames *names, uint32_t i ) { return names->members[ names->controllers + i ]; }
 
@@ -512,6 +529,15 @@ static bool ChronoEmit_hasSampledPid( const IrModel *ir )
     return false;
 }
 
+static bool ChronoEmit_hasMapSignal( const IrModel *ir )
+{
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
+    {
+        if ( ir->signals[i].kind == IR_SIGNAL_MAP ) return true;
+    }
+    return false;
+}
+
 static bool ChronoEmit_isScalar( ValueType type )
 {
     return type != TYPE_POINT && type != TYPE_VECTOR;
@@ -604,6 +630,7 @@ static const char chronoTextKind[] =
     "    JOINT_SPHERICAL,\n"
     "    JOINT_UNIVERSAL,\n"
     "    JOINT_DISTANCE,\n"
+    "    JOINT_PLANAR,\n"
     "};\n";
 
 static const char chronoTextDrift[] =
@@ -674,6 +701,11 @@ static const char chronoTextDrift[] =
     "        *pos = gap.Length();\n"
     "        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );\n"
     "        break;\n"
+    "    case JOINT_PLANAR:\n"
+    "        // Frame 1's origin stays in the plane, and the normals parallel.\n"
+    "        *pos = fabs( gap.Dot( r2.GetAxisZ() ) );\n"
+    "        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );\n"
+    "        break;\n"
     "    case JOINT_DISTANCE:\n"
     "        break;\n"
     "    }\n"
@@ -724,7 +756,7 @@ static const char chronoTextConfigureSolver[] =
     "    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );\n"
     "    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)\n"
     "    hht->SetMaxIters( 20 );\n"
-    "    hht->SetAbsTolerances( 1e-10 );\n"
+    "    hht->SetAbsTolerances( 1e-6, 1e-4 );    // of the accelerations, and of the joints' forces: below these, rounding decides whether a step converges (U30)\n"
     "    hht->SetStepControl( false );\n";
 
 // The rest of configureSolver(), for a model with a brake, a clutch or a lock-up.
@@ -740,6 +772,12 @@ static const char chronoTextConfigurePid[] =
     "    // changes with it, so each iteration needs a fresh Jacobian (U29).\n"
     "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n";
 
+static const char chronoTextConfigureTire[] =
+    "\n"
+    "    // A tread's bristles start to slide between two iterations, and its stiffness\n"
+    "    // falls with it, so each iteration needs a fresh Jacobian (U30).\n"
+    "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n";
+
 static const char chronoTextMap[] =
     "// Where x falls in a strictly increasing grid: between entries *i and *j, a\n"
     "// fraction *f of the way along, and held at its ends (clamp).\n"
@@ -750,6 +788,16 @@ static const char chronoTextMap[] =
     "    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;\n"
     "    *j = *i < count - 1 ? *i + 1 : *i;\n"
     "    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );\n"
+    "}\n";
+
+static const char chronoTextMapCurve[] =
+    "// A map over one axis, linear between its entries.\n"
+    "double Map_curve( const double *grid, const double *values, int count, double x )\n"
+    "{\n"
+    "    int    i, j;\n"
+    "    double f;\n"
+    "    Map_locate( grid, count, x, &i, &j, &f );\n"
+    "    return ( 1 - f ) * values[i] + f * values[j];\n"
     "}\n";
 
 static const char chronoTextMapLookup[] =
@@ -1229,6 +1277,581 @@ static const char chronoTextGear[] =
     "        load_Q( 0 ) = -torque;\n"
     "        load_Q( 1 ) = ratio * torque;\n"
     "        load_Q( 2 ) = ( 1 - ratio ) * torque;\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextTirePlace[] =
+    "// The contact patch of a tire on a rigid plane (D86, D111, D113, D237, D238). The\n"
+    "// tread is continuous; this grid is how finely it's cut up here (U30).\n"
+    "const int PATCH_ROWS = 8, PATCH_CELLS = 32;\n"
+    "\n"
+    "// The tread shape: how far the radius drops at a lateral offset from the\n"
+    "// middle (D111). With no profile, a half-circle as wide as the tire.\n"
+    "struct TireShape\n"
+    "{\n"
+    "    double        radius;                    // unloaded, m\n"
+    "    double        width;                     // m\n"
+    "    int           count;                     // the profile's points, or 0 for none\n"
+    "    const double *offsets;                   // -width/2 to width/2, m\n"
+    "    const double *drops;                     // m, linear between them\n"
+    "\n"
+    "    double radiusAt( double y ) const\n"
+    "    {\n"
+    "        if ( count == 0 )\n"
+    "        {\n"
+    "            double r = 0.5 * width;\n"
+    "            return radius - r + sqrt( fmax( r * r - y * y, 0 ) );\n"
+    "        }\n"
+    "        int i = 0;\n"
+    "        while ( i < count - 2 && y > offsets[i + 1] ) i++;\n"
+    "        return radius - drops[i] - ( drops[i + 1] - drops[i] ) * ( y - offsets[i] ) / ( offsets[i + 1] - offsets[i] );\n"
+    "    }\n"
+    "};\n"
+    "\n"
+    "// Where the tread cuts the ground plane. The ground is `lean * y + height` from\n"
+    "// the spin axis, measured in the wheel's own plane, at the lateral offset y.\n"
+    "struct PatchPlace\n"
+    "{\n"
+    "    bool       known    = false;             // it has been worked out: the tire was somewhere\n"
+    "    bool       touching = false;\n"
+    "    ChVector3d origin;                       // under the tire's center, in the ground body's frame\n"
+    "    ChVector3d x, y;                         // forward and to the side, there too\n"
+    "    double     angle  = 0;                   // the belt's turn about its axis, from x, rad\n"
+    "    double     height = 0;\n"
+    "    double     lean   = 0;\n"
+    "    double     cosine = 1;                   // of the camber angle\n"
+    "    double     low = 0, high = 0;            // the patch's lateral ends\n"
+    "\n"
+    "    double heightAt( double offset ) const { return height + lean * offset; }\n"
+    "\n"
+    "    double halfLength( const TireShape &shape, double offset ) const\n"
+    "    {\n"
+    "        double r = shape.radiusAt( offset ), h = heightAt( offset );\n"
+    "        return r > h ? sqrt( r * r - h * h ) : 0;\n"
+    "    }\n"
+    "\n"
+    "    void findEnds( const TireShape &shape )\n"
+    "    {\n"
+    "        double half = 0.5 * shape.width;\n"
+    "        touching = false;\n"
+    "        if ( shape.count == 0 )\n"
+    "        {\n"
+    "            // The line `height + lean y` against the circle's lower half.\n"
+    "            double down = height - shape.radius + half;            // from the circle's center to the ground\n"
+    "            double s    = 1 + lean * lean;\n"
+    "            double root = half * half * s - down * down;\n"
+    "            if ( root <= 0 && down >= 0 ) return;                  // clear of the ground\n"
+    "            root     = sqrt( fmax( root, 0 ) );\n"
+    "            if ( root == 0 )                                       // or all of it is below\n"
+    "            {\n"
+    "                low      = -half;\n"
+    "                high     = half;\n"
+    "                touching = true;\n"
+    "                return;\n"
+    "            }\n"
+    "            low      = ( -down * lean - root ) / s;\n"
+    "            high     = ( -down * lean + root ) / s;\n"
+    "            if ( down - lean * half < 0 ) low  = -half;            // over half the width deep there\n"
+    "            if ( down + lean * half < 0 ) high = half;\n"
+    "            touching = high > low;\n"
+    "            return;\n"
+    "        }\n"
+    "        double last = 0;\n"
+    "        for ( int i = 0 ; i < shape.count ; i++ )\n"
+    "        {\n"
+    "            double depth = shape.radius - shape.drops[i] - heightAt( shape.offsets[i] );\n"
+    "            if ( i > 0 && ( last > 0 ) != ( depth > 0 ) )\n"
+    "            {\n"
+    "                double cross = shape.offsets[i - 1] + ( shape.offsets[i] - shape.offsets[i - 1] ) * last / ( last - depth );\n"
+    "                if ( depth > 0 && !touching ) low = cross;\n"
+    "                else if ( depth <= 0 ) high = cross;\n"
+    "                touching = true;\n"
+    "            }\n"
+    "            if ( depth > 0 )\n"
+    "            {\n"
+    "                if ( i == 0 ) low = shape.offsets[0];\n"
+    "                high     = shape.offsets[i];\n"
+    "                touching = true;\n"
+    "            }\n"
+    "            last = depth;\n"
+    "        }\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextTirePatch[] =
+    "// The tread's bristles: how far each one's root has moved from its tip, along the\n"
+    "// place's x and y. Rows run across the patch, and cells from its rear to its front.\n"
+    "struct PatchState\n"
+    "{\n"
+    "    PatchPlace place;\n"
+    "    ChVector3d bend[PATCH_ROWS][PATCH_CELLS];     // m; z unused\n"
+    "};\n"
+    "\n"
+    "// What the ground does to the tire, at the place's origin, along its x, y and the normal.\n"
+    "struct PatchLoad\n"
+    "{\n"
+    "    ChVector3d force, moment;\n"
+    "    double     area = 0, sliding = 0;             // m2: the patch, and how much of it slides\n"
+    "    double     width = 0;                         // m\n"
+    "};\n"
+    "\n"
+    "struct TirePatch\n"
+    "{\n"
+    "    TireShape shape;\n"
+    "    double    pressure;                      // Pa\n"
+    "    double    stiffness[2];                  // Pa/m, along x and y\n"
+    "    double    grip;                          // the friction coefficient\n"
+    "\n"
+    "    // The rows, from -1 to 1 across the patch, and how much of it each stands for:\n"
+    "    // Gauss-Legendre's 8 points s, moved to (3 s - s^3) / 2. That crowds them at the\n"
+    "    // edges, where the rows' length may fall to nothing as a square root does.\n"
+    "    static double gauss( int row )\n"
+    "    {\n"
+    "        static const double at[4] = { 0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363 };\n"
+    "        return row < 4 ? -at[3 - row] : at[row - 4];\n"
+    "    }\n"
+    "    static double node( int row ) { return 0.5 * gauss( row ) * ( 3 - gauss( row ) * gauss( row ) ); }\n"
+    "    static double weight( int row )\n"
+    "    {\n"
+    "        static const double w[4] = { 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763 };\n"
+    "        return ( row < 4 ? w[3 - row] : w[row - 4] ) * 1.5 * ( 1 - gauss( row ) * gauss( row ) );\n"
+    "    }\n"
+    "\n"
+    "    // The patch's area, and its moment about the middle, as the rows would be measured\n"
+    "    // across the tire. A profile's corners would fall between the rows, so go from one of\n"
+    "    // its points to the next, and only as far as the ground cuts it.\n"
+    "    void measure( const PatchPlace &place, double *area, double *tilt ) const\n"
+    "    {\n"
+    "        *area = *tilt = 0;\n"
+    "        for ( int i = 0 ; i < shape.count - 1 ; i++ )\n"
+    "        {\n"
+    "            double y0 = shape.offsets[i], y1 = shape.offsets[i + 1];\n"
+    "            double d0 = shape.radius - shape.drops[i] - place.heightAt( y0 ), d1 = shape.radius - shape.drops[i + 1] - place.heightAt( y1 );\n"
+    "            if ( d0 <= 0 && d1 <= 0 ) continue;\n"
+    "            double cut = d0 * d1 < 0 ? y0 + ( y1 - y0 ) * d0 / ( d0 - d1 ) : 0;\n"
+    "            if ( d0 < 0 ) y0 = cut;\n"
+    "            if ( d1 < 0 ) y1 = cut;\n"
+    "            for ( int j = 0 ; j < PATCH_ROWS ; j++ )\n"
+    "            {\n"
+    "                double y    = 0.5 * ( y0 + y1 ) + 0.5 * ( y1 - y0 ) * node( j );\n"
+    "                double part = ( y1 - y0 ) * weight( j ) * place.halfLength( shape, y );\n"
+    "                *area += part;\n"
+    "                *tilt += part * y;\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // The radius the tire rolls on.\n"
+    "    double rollingRadius( const PatchPlace &place ) const { return shape.radius - fmax( shape.radius - place.height, 0 ) / 3; }\n"
+    "\n"
+    "    // A lateral offset among the rows of `was`: the bend there is a mix of four rows'.\n"
+    "    // It's a cubic whose slope at each row is a parabola's through its neighbors. The\n"
+    "    // patch widens and narrows a little at every step, and straight lines between the\n"
+    "    // rows would lose some of the bend each time.\n"
+    "    struct RowMix\n"
+    "    {\n"
+    "        int    first;\n"
+    "        double part[4];\n"
+    "    };\n"
+    "    static RowMix rowsAt( const PatchState &was, double y )\n"
+    "    {\n"
+    "        double v = ( 2 * y - was.place.low - was.place.high ) / ( was.place.high - was.place.low );\n"
+    "        int    j = 0;\n"
+    "        while ( j < PATCH_ROWS - 2 && v > node( j + 1 ) ) j++;\n"
+    "        RowMix mix  = { j - 1, { 0, 0, 0, 0 } };\n"
+    "        double wide = node( j + 1 ) - node( j );\n"
+    "        double g    = fmin( fmax( ( v - node( j ) ) / wide, 0 ), 1 );\n"
+    "        double rise = g * ( 1 - g ) * ( 1 - g ) * wide, fall = -g * g * ( 1 - g ) * wide;      // what the two slopes add\n"
+    "        mix.part[1] = ( 1 + 2 * g ) * ( 1 - g ) * ( 1 - g );\n"
+    "        mix.part[2] = g * g * ( 3 - 2 * g );\n"
+    "        for ( int end = 0 ; end < 2 ; end++ )\n"
+    "        {\n"
+    "            int    middle = j + end < 1 ? 1 : j + end > PATCH_ROWS - 2 ? PATCH_ROWS - 2 : j + end;\n"
+    "            double n[3]   = { node( middle - 1 ), node( middle ), node( middle + 1 ) };\n"
+    "            for ( int k = 0 ; k < 3 ; k++ )\n"
+    "            {\n"
+    "                double p = n[( k + 1 ) % 3], q = n[( k + 2 ) % 3];\n"
+    "                mix.part[middle - 1 + k - mix.first] += ( end == 0 ? rise : fall ) * ( 2 * node( j + end ) - p - q ) / ( ( n[k] - p ) * ( n[k] - q ) );\n"
+    "            }\n"
+    "        }\n"
+    "        return mix;\n"
+    "    }\n"
+    "\n"
+    "    // A bristle's bend in `was`, among these rows and at the fraction u of the half\n"
+    "    // length, -1 to 1. Bristles come in straight, so the bend falls to nothing at the ends.\n"
+    "    ChVector3d bendAt( const PatchState &was, const RowMix &mix, double u ) const\n"
+    "    {\n"
+    "        // A cubic through the cells too (Catmull-Rom), as each step moves the bristles by\n"
+    "        // part of a cell. Past an end the bend goes on with its sign turned, which makes it\n"
+    "        // nothing there.\n"
+    "        double     c = 0.5 * ( u + 1 ) * PATCH_CELLS - 0.5;\n"
+    "        int        i = (int)floor( c );\n"
+    "        double     f = c - i;\n"
+    "        double     cubic[4] = { 0.5 * f * ( -1 + f * ( 2 - f ) ), 1 + 0.5 * f * f * ( 3 * f - 5 ), 0.5 * f * ( 1 + f * ( 4 - 3 * f ) ), 0.5 * f * f * ( f - 1 ) };\n"
+    "        ChVector3d bend( 0, 0, 0 );\n"
+    "        for ( int n = 0 ; n < 4 ; n++ )\n"
+    "        {\n"
+    "            int    at   = i - 1 + n;\n"
+    "            double sign = at < 0 || at >= PATCH_CELLS ? -1 : 1;\n"
+    "            at    = at < 0 ? -1 - at : at >= PATCH_CELLS ? 2 * PATCH_CELLS - 1 - at : at;\n"
+    "            for ( int k = 0 ; k < 4 ; k++ )\n"
+    "            {\n"
+    "                if ( mix.part[k] != 0 ) bend += was.bend[mix.first + k][at] * ( sign * cubic[n] * mix.part[k] );\n"
+    "            }\n"
+    "        }\n"
+    "        return bend;\n"
+    "    }\n"
+    "\n"
+    "    // From `was` to where the tire is now: bend the bristles, let those past their\n"
+    "    // grip slide, and add up what they and the pressure do. `now` may be null.\n"
+    "    PatchLoad press( const PatchState &was, const PatchPlace &place, PatchState *now ) const\n"
+    "    {\n"
+    "        PatchLoad load;\n"
+    "        if ( now != nullptr ) now->place = place;\n"
+    "        if ( !place.touching ) return load;\n"
+    "\n"
+    "        double roll   = rollingRadius( place );\n"
+    "        double turn   = was.place.known ? remainder( place.angle - was.place.angle, 2 * CH_PI ) : 0;\n"
+    "        double passed = roll * turn;                               // how far the tread has gone back through the patch\n"
+    "        double sine   = place.lean * place.cosine;                 // the spin axis along the normal\n"
+    "        double cross  = 0;                                         // the moment of the forward stresses about the middle\n"
+    "\n"
+    "        load.width = ( place.high - place.low ) / place.cosine;\n"
+    "        double fit = 1;                                            // makes the rows' area right, for a profile\n"
+    "        double area = 0, tilt = 0;\n"
+    "        if ( shape.count > 0 )\n"
+    "        {\n"
+    "            measure( place, &area, &tilt );\n"
+    "            for ( int j = 0 ; j < PATCH_ROWS ; j++ )\n"
+    "            {\n"
+    "                fit += ( place.high - place.low ) * weight( j ) * place.halfLength( shape, 0.5 * ( place.low + place.high ) + 0.5 * ( place.high - place.low ) * node( j ) );\n"
+    "            }\n"
+    "            fit = fit > 1 ? area / ( fit - 1 ) : 1;\n"
+    "        }\n"
+    "        for ( int j = 0 ; j < PATCH_ROWS ; j++ )\n"
+    "        {\n"
+    "            double y    = 0.5 * ( place.low + place.high ) + 0.5 * ( place.high - place.low ) * node( j );\n"
+    "            double a    = place.halfLength( shape, y );\n"
+    "            double side = y / place.cosine;\n"
+    "            double wide = 0.5 * load.width * weight( j ) * fit;\n"
+    "            double cell = 2 * a / PATCH_CELLS;\n"
+    "            double push = pressure * 2 * a * wide;\n"
+    "            load.force.z()  += push;\n"
+    "            load.moment.x() += side * push;\n"
+    "            load.area       += 2 * a * wide;\n"
+    "\n"
+    "            double aWas  = was.place.touching ? was.place.halfLength( shape, y ) : 0;\n"
+    "            RowMix mix   = was.place.touching ? rowsAt( was, y ) : RowMix();\n"
+    "            for ( int i = 0 ; i < PATCH_CELLS ; i++ )\n"
+    "            {\n"
+    "                double     u = -1 + ( 2 * i + 1.0 ) / PATCH_CELLS;\n"
+    "                double     x = u * a;\n"
+    "                ChVector3d bend( 0, 0, 0 );\n"
+    "                if ( was.place.known )\n"
+    "                {\n"
+    "                    // Its root was `passed` further forward. It may have come in on the way.\n"
+    "                    double before = x + passed, part = 1;\n"
+    "                    if ( fabs( before ) >= aWas )\n"
+    "                    {\n"
+    "                        double edge = before > 0 ? 1 : -1;\n"
+    "                        double met  = edge * passed + a - aWas;\n"
+    "                        part = met > 0 ? fmin( fmax( ( a - edge * x ) / met, 0 ), 1 ) : 0;\n"
+    "                    }\n"
+    "                    else\n"
+    "                    {\n"
+    "                        ChVector3d kept = bendAt( was, mix, before / aWas );\n"
+    "                        ChVector3d held = was.place.x * kept.x() + was.place.y * kept.y();\n"
+    "                        bend = ChVector3d( held.Dot( place.x ), held.Dot( place.y ), 0 );\n"
+    "                    }\n"
+    "                    ChVector3d moved = place.origin + place.x * x + place.y * side\n"
+    "                                     - was.place.origin - was.place.x * before - was.place.y * side;\n"
+    "                    bend.x() += part * moved.Dot( place.x );\n"
+    "                    bend.y() += part * ( moved.Dot( place.y ) + sine * turn * ( x + 0.5 * passed ) );\n"
+    "                }\n"
+    "\n"
+    "                // Coulomb friction: a bristle past its limit slides against its own stress.\n"
+    "                double limit = grip * 1.5 * pressure * ( 1 - u * u );\n"
+    "                double tx = stiffness[0] * bend.x(), ty = stiffness[1] * bend.y();\n"
+    "                double size = sqrt( tx * tx + ty * ty );\n"
+    "                if ( size > limit )\n"
+    "                {\n"
+    "                    double s = 0;                                  // how far it slides, over its stress\n"
+    "                    for ( int n = 0 ; n < 30 ; n++ )\n"
+    "                    {\n"
+    "                        double px = tx / ( 1 + s * stiffness[0] ), py = ty / ( 1 + s * stiffness[1] );\n"
+    "                        double p  = sqrt( px * px + py * py );\n"
+    "                        if ( p <= limit * ( 1 + 1e-12 ) ) break;\n"
+    "                        double slope = ( px * px * stiffness[0] / ( 1 + s * stiffness[0] ) + py * py * stiffness[1] / ( 1 + s * stiffness[1] ) ) / p;\n"
+    "                        s += ( p / limit - 1 ) * p / slope;        // Newton on 1/p, exact when the two are equal\n"
+    "                    }\n"
+    "                    bend.x() /= 1 + s * stiffness[0];\n"
+    "                    bend.y() /= 1 + s * stiffness[1];\n"
+    "                    tx = stiffness[0] * bend.x();\n"
+    "                    ty = stiffness[1] * bend.y();\n"
+    "                    if ( size > limit * ( 1 + 1e-9 ) ) load.sliding += cell * wide;    // not by rounding alone\n"
+    "                }\n"
+    "                if ( now != nullptr ) now->bend[j][i] = bend;\n"
+    "                double fx = -tx * cell * wide, fy = -ty * cell * wide;\n"
+    "                load.force.x()  += fx;\n"
+    "                load.force.y()  += fy;\n"
+    "                load.moment.z() += x * fy - side * fx;\n"
+    "                cross           += side * fx;\n"
+    "            }\n"
+    "        }\n"
+    "\n"
+    "        if ( shape.count > 0 ) load.moment.x() = pressure * tilt / ( place.cosine * place.cosine );\n"
+    "\n"
+    "        // The tread moves back at the rolling radius, not the loaded one, so the\n"
+    "        // pressure's center shifts forward or back by what keeps the work balanced.\n"
+    "        load.moment.y() = ( -( roll - place.height ) * load.force.x() + sine * cross ) / place.cosine;\n"
+    "        return load;\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextSidewall[] =
+    "// A tire (D86): a wheel, the hidden belt that carries its tread, and the ground.\n"
+    "// The belt's y axis is its spin axis. Both loads read the tire's non-rotating\n"
+    "// frame (D97): y along the spin axis, x forward along the ground, and z up from it.\n"
+    "struct TireParts\n"
+    "{\n"
+    "    std::shared_ptr<ChBody> wheel, belt, ground;\n"
+    "    ChVector3d center, axis;                 // of the tire, in the wheel's frame\n"
+    "    ChVector3d point, normal;                // of the ground plane, in the ground body's frame\n"
+    "};\n"
+    "\n"
+    "// The sidewall (D86): a bushing between the wheel and the belt, whose axes don't\n"
+    "// turn with the wheel. The force acts at the belt's center, on both.\n"
+    "struct SidewallLoad : public ChLoadCustomMultiple\n"
+    "{\n"
+    "    TireParts     tire;\n"
+    "    ChQuaterniond start;                     // the belt's rotation in the wheel's frame at assembly\n"
+    "    ChVector3d    stiffness, rotaryStiffness;    // N/m, N m/rad\n"
+    "    ChVector3d    damping, rotaryDamping;        // N s/m, N m s/rad\n"
+    "\n"
+    "    SidewallLoad( const TireParts &parts, const ChVector3d &k, const ChVector3d &kRotary, const ChVector3d &c, const ChVector3d &cRotary )\n"
+    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( parts.wheel ), std::static_pointer_cast<ChLoadable>( parts.belt ),\n"
+    "                                std::static_pointer_cast<ChLoadable>( parts.ground ) ),\n"
+    "          tire( parts ), start( parts.wheel->GetRot().GetConjugate() * parts.belt->GetRot() ), stiffness( k ), rotaryStiffness( kRotary ),\n"
+    "          damping( c ), rotaryDamping( cRotary )\n"
+    "    {\n"
+    "    }\n"
+    "    SidewallLoad *Clone() const override { return new SidewallLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }\n"
+    "\n"
+    "    // Put the belt where the sidewall holds it at rest on its wheel.\n"
+    "    void place()\n"
+    "    {\n"
+    "        tire.belt->SetPos( tire.wheel->TransformPointLocalToParent( tire.center ) );\n"
+    "        tire.belt->SetRot( tire.wheel->GetRot() * start );\n"
+    "    }\n"
+    "\n"
+    "    void ComputeQ( ChState *x, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        ChVector3d    position[3], velocity[3], spin[3];\n"
+    "        ChQuaterniond rotation[3];\n"
+    "        for ( int i = 0 ; i < 3 ; i++ )\n"
+    "        {\n"
+    "            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );\n"
+    "            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();\n"
+    "            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();\n"
+    "            velocity[i] = w != nullptr ? ChVector3d( w->segment( 6 * i, 3 ) ) : body->GetPosDt();\n"
+    "            spin[i]     = rotation[i].Rotate( w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal() );\n"
+    "        }\n"
+    "        ChVector3d y = rotation[0].Rotate( tire.axis );\n"
+    "        ChVector3d forward = y.Cross( rotation[2].Rotate( tire.normal ) );\n"
+    "        forward.Normalize();\n"
+    "        ChVector3d up = forward.Cross( y );\n"
+    "        auto along  = [&]( const ChVector3d &v ) { return ChVector3d( v.Dot( forward ), v.Dot( y ), v.Dot( up ) ); };\n"
+    "        auto across = [&]( const ChVector3d &v ) { return forward * v.x() + y * v.y() + up * v.z(); };\n"
+    "\n"
+    "        // From the wheel's origin to the belt's center, and how far the belt has moved\n"
+    "        // and turned from the wheel. The two start with their centers together.\n"
+    "        ChVector3d    arm    = position[1] - position[0];\n"
+    "        ChVector3d    moved  = arm - rotation[0].Rotate( tire.center );\n"
+    "        ChQuaterniond turn   = rotation[0].GetConjugate() * rotation[1] * start.GetConjugate();\n"
+    "        if ( turn.e0() < 0 ) turn = -turn;\n"
+    "        ChVector3d    turned = rotation[0].Rotate( turn.GetRotVec() );\n"
+    "\n"
+    "        // How fast, as the frame sees it: it turns with the wheel, but spins with the ground.\n"
+    "        ChVector3d frame   = spin[0] - y * ( spin[0] - spin[2] ).Dot( y );\n"
+    "        ChVector3d moving  = velocity[1] - velocity[0] - spin[0].Cross( rotation[0].Rotate( tire.center ) ) - frame.Cross( moved );\n"
+    "        ChVector3d turning = spin[1] - spin[0];\n"
+    "\n"
+    "        // On the belt; the wheel gets the opposite at the same point.\n"
+    "        ChVector3d force  = across( -( stiffness * along( moved ) + damping * along( moving ) ) );\n"
+    "        ChVector3d torque = across( -( rotaryStiffness * along( turned ) + rotaryDamping * along( turning ) ) );\n"
+    "        load_Q.setZero();\n"
+    "        load_Q.segment( 0, 3 ) = ( -force ).eigen();\n"
+    "        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( -torque - arm.Cross( force ) ).eigen();\n"
+    "        load_Q.segment( 6, 3 ) = force.eigen();\n"
+    "        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque ).eigen();\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextTread[] =
+    "// A tire's own measurements (D118, D240), in the wheel's contact frame: x is where\n"
+    "// the wheel's plane meets the ground, z is out of the ground, and the origin is\n"
+    "// under the wheel's center. The forces and moments are on the tire.\n"
+    "struct TireReadings\n"
+    "{\n"
+    "    double Fx, Fy, Fz, Mx, My, Mz;           // N, N m\n"
+    "    double slide_fraction;                   // the part of the patch that slides\n"
+    "    double slip_ratio, slip_angle;           // NaN off the ground, or below 1 mm/s\n"
+    "    double camber;                           // rad, about x\n"
+    "    double deflection, loaded_radius, rolling_radius;\n"
+    "    double patch_length, patch_width, patch_area;\n"
+    "};\n"
+    "\n"
+    "// The tread on the ground (D86): the pressure, and the bristles' friction.\n"
+    "struct TreadLoad : public ChLoadCustomMultiple\n"
+    "{\n"
+    "    TireParts  tire;\n"
+    "    TirePatch  patch;\n"
+    "    const char *name;\n"
+    "    PatchState was, now;                     // at the end of the last step, and as it stands in this one\n"
+    "    PatchLoad  load;\n"
+    "    double     time = 0;\n"
+    "\n"
+    "    TreadLoad( const TireParts &parts, const TirePatch &p, const char *n )\n"
+    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( parts.belt ), std::static_pointer_cast<ChLoadable>( parts.ground ) ),\n"
+    "          tire( parts ), patch( p ), name( n )\n"
+    "    {\n"
+    "    }\n"
+    "    TreadLoad *Clone() const override { return new TreadLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }\n"
+    "\n"
+    "    // Where a tire with this center and spin axis meets the ground. `mark` is a\n"
+    "    // direction square to the axis that turns with it. All are in the ground body's frame.\n"
+    "    PatchPlace placeAt( const ChVector3d &center, const ChVector3d &axis, const ChVector3d &mark ) const\n"
+    "    {\n"
+    "        PatchPlace p;\n"
+    "        p.known     = true;\n"
+    "        double sine = axis.Dot( tire.normal );\n"
+    "        p.cosine    = sqrt( fmax( 1 - sine * sine, 1e-12 ) );\n"
+    "        p.lean      = sine / p.cosine;\n"
+    "        p.x         = axis.Cross( tire.normal ) / p.cosine;\n"
+    "        p.y         = tire.normal.Cross( p.x );\n"
+    "        p.height    = ( center - tire.point ).Dot( tire.normal ) / p.cosine;\n"
+    "        p.origin    = center - ( tire.normal - axis * sine ) * ( p.height / p.cosine );\n"
+    "        p.angle     = atan2( mark.Dot( axis.Cross( p.x ) ), mark.Dot( p.x ) );\n"
+    "        p.findEnds( patch.shape );\n"
+    "        return p;\n"
+    "    }\n"
+    "\n"
+    "    void Update( double t, UpdateFlags flags ) override\n"
+    "    {\n"
+    "        if ( t < time ) was = PatchState();                       // back to the start, from finding its accelerations\n"
+    "        else if ( t > time + 1e-9 )                               // a new step: the last one is done\n"
+    "        {\n"
+    "            was = now;\n"
+    "            bool sunk = was.place.touching && was.place.height <= 0;\n"
+    "            bool flat = was.place.touching && was.place.cosine < 0.4;\n"
+    "            if ( sunk || flat ) throw std::runtime_error( std::string( \"the tire \" ) + name + ( sunk ? \" is squashed to its center\" : \" lies on its side\" ) + \" at t = \" + std::to_string( time ) + \" s, which its model doesn't cover\" );\n"
+    "        }\n"
+    "        time = t;\n"
+    "        ChQuaterniond back  = tire.ground->GetRot().GetConjugate();\n"
+    "        PatchPlace    place = placeAt( back.Rotate( tire.belt->GetPos() - tire.ground->GetPos() ), back.Rotate( tire.belt->GetRotMat().GetAxisY() ),\n"
+    "                                       back.Rotate( tire.belt->GetRotMat().GetAxisX() ) );\n"
+    "        load = patch.press( was, place, &now );\n"
+    "        ChLoadCustomMultiple::Update( t, flags );\n"
+    "    }\n"
+    "\n"
+    "    TireReadings read() const\n"
+    "    {\n"
+    "        const double  none  = 1e-3;                               // m/s: slower than this has no slip\n"
+    "        ChQuaterniond back   = tire.ground->GetRot().GetConjugate();\n"
+    "        ChVector3d    middle = tire.wheel->TransformPointLocalToParent( tire.center );\n"
+    "        ChVector3d    center = tire.ground->TransformPointParentToLocal( middle );\n"
+    "        ChVector3d    axis   = back.Rotate( tire.wheel->GetRot().Rotate( tire.axis ) );\n"
+    "        PatchPlace    p      = placeAt( center, axis, tire.normal.Cross( axis ) );\n"
+    "        ChVector3d    speed  = back.Rotate( tire.wheel->PointSpeedLocalToParent( tire.center ) - tire.ground->PointSpeedLocalToParent( center ) );\n"
+    "        double        spin   = back.Rotate( tire.wheel->GetAngVelParent() - tire.ground->GetAngVelParent() ).Dot( axis );\n"
+    "        double        vx = speed.Dot( p.x ), vy = speed.Dot( p.y );\n"
+    "\n"
+    "        // The load is at the belt's own place. Move it to the wheel's.\n"
+    "        const PatchPlace &b = now.place;\n"
+    "        ChVector3d force  = b.x * load.force.x() + b.y * load.force.y() + tire.normal * load.force.z();\n"
+    "        ChVector3d moment = b.x * load.moment.x() + b.y * load.moment.y() + tire.normal * load.moment.z() + ( b.origin - p.origin ).Cross( force );\n"
+    "\n"
+    "        TireReadings r;\n"
+    "        r.Fx = force.Dot( p.x );\n"
+    "        r.Fy = force.Dot( p.y );\n"
+    "        r.Fz = load.force.z();\n"
+    "        r.Mx = moment.Dot( p.x );\n"
+    "        r.My = moment.Dot( p.y );\n"
+    "        r.Mz = moment.Dot( tire.normal );\n"
+    "        r.slide_fraction = load.area > 0 ? load.sliding / load.area : 0;\n"
+    "        r.rolling_radius = b.known ? patch.rollingRadius( b ) : patch.shape.radius;\n"
+    "        r.slip_ratio     = b.touching && fabs( vx ) >= none ? ( spin * r.rolling_radius - vx ) / fabs( vx ) : NAN;\n"
+    "        r.slip_angle     = b.touching && sqrt( vx * vx + vy * vy ) >= none ? atan2( vy, fabs( vx ) ) : NAN;\n"
+    "        r.camber         = asin( fmin( fmax( axis.Dot( tire.normal ), -1 ), 1 ) );\n"
+    "        r.loaded_radius  = b.touching ? fmin( p.height, patch.shape.radius ) : patch.shape.radius;\n"
+    "        r.deflection     = patch.shape.radius - r.loaded_radius;\n"
+    "        r.patch_length   = 0;                                     // the longest strip\n"
+    "        for ( int i = 0 ; i <= 64 && b.touching ; i++ )\n"
+    "        {\n"
+    "            r.patch_length = fmax( r.patch_length, 2 * b.halfLength( patch.shape, b.low + ( b.high - b.low ) * i / 64 ) );\n"
+    "        }\n"
+    "        r.patch_width    = load.width;\n"
+    "        r.patch_area     = load.area;\n"
+    "        return r;\n"
+    "    }\n"
+    "\n"
+    "    void ComputeQ( ChState *x, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        (void)w;\n"
+    "        ChVector3d    position[2];\n"
+    "        ChQuaterniond rotation[2];\n"
+    "        for ( int i = 0 ; i < 2 ; i++ )\n"
+    "        {\n"
+    "            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );\n"
+    "            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();\n"
+    "            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();\n"
+    "        }\n"
+    "        ChQuaterniond both  = rotation[1].GetConjugate() * rotation[0];\n"
+    "        PatchPlace    place = placeAt( rotation[1].RotateBack( position[0] - position[1] ), both.Rotate( ChVector3d( 0, 1, 0 ) ), both.Rotate( ChVector3d( 1, 0, 0 ) ) );\n"
+    "        PatchLoad     l     = patch.press( was, place, nullptr );\n"
+    "        load_Q.setZero();\n"
+    "        if ( !place.touching ) return;\n"
+    "\n"
+    "        // On the belt at the place's origin, and the opposite on the ground.\n"
+    "        ChVector3d force  = place.x * l.force.x() + place.y * l.force.y() + tire.normal * l.force.z();\n"
+    "        ChVector3d moment = place.x * l.moment.x() + place.y * l.moment.y() + tire.normal * l.moment.z();\n"
+    "        ChVector3d about  = moment + place.origin.Cross( force );                      // about the ground body's origin\n"
+    "        ChVector3d arm    = rotation[1].Rotate( place.origin ) + position[1] - position[0];\n"
+    "        ChVector3d pull   = rotation[1].Rotate( force );\n"
+    "        load_Q.segment( 0, 3 ) = pull.eigen();\n"
+    "        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( rotation[1].Rotate( moment ) + arm.Cross( pull ) ).eigen();\n"
+    "        load_Q.segment( 6, 3 ) = ( -pull ).eigen();\n"
+    "        load_Q.segment( 9, 3 ) = ( -about ).eigen();\n"
+    "    }\n"
+    "\n"
+    "    // It doesn't depend on the velocities, and moving both bodies together changes\n"
+    "    // nothing, so nine columns give the whole Jacobian.\n"
+    "    void ComputeJacobian( ChState *x, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        const double      delta = 1e-8;\n"
+    "        ChVectorDynamic<> q0    = load_Q;\n"
+    "        ChState           moved( LoadGetNumCoordsPosLevel(), nullptr );\n"
+    "        ChStateDelta      step( LoadGetNumCoordsVelLevel(), nullptr );\n"
+    "        m_jacobians->K.setZero();\n"
+    "        m_jacobians->R.setZero();\n"
+    "        m_jacobians->M.setZero();\n"
+    "        step.setZero( LoadGetNumCoordsVelLevel(), nullptr );\n"
+    "        for ( int i = 0 ; i < 12 ; i++ )\n"
+    "        {\n"
+    "            if ( i >= 6 && i < 9 )\n"
+    "            {\n"
+    "                m_jacobians->K.col( i ) = -m_jacobians->K.col( i - 6 );\n"
+    "                continue;\n"
+    "            }\n"
+    "            step( i ) = delta;\n"
+    "            LoadStateIncrement( *x, step, moved );\n"
+    "            ComputeQ( &moved, w );\n"
+    "            m_jacobians->K.col( i ) = ( q0 - load_Q ) / delta;\n"
+    "            step( i ) = 0;\n"
+    "        }\n"
+    "        load_Q = q0;\n"
     "    }\n"
     "};\n";
 
@@ -1793,6 +2416,14 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
         ChronoEmit_append( w, " )" );
         break;
 
+    case IR_SIGNAL_TIRE:
+        ChronoEmit_append( w, "static_cast<const TreadLoad &>( *model->%s ).read().%s", ChronoNames_tread( names, s->tire ), s->port->name );
+        break;
+
+    case IR_SIGNAL_MAP:
+        ChronoEmit_append( w, "Map_curve( Map_%u[0], Map_%u[1], %u, s->s%u )", s->map, s->map, ir->maps[ s->map ].counts[0], s->a );
+        break;
+
     case IR_SIGNAL_COMPONENT:
         ChronoEmit_append( w, "s->s%u.%s()", s->a, ChronoEmit_axis( s->component ) );
         break;
@@ -1919,11 +2550,38 @@ static void ChronoEmit_pidGains( ChronoWriter *w, const IrModel *ir )
     }
 }
 
+static void ChronoEmit_numbers( ChronoWriter *w, const double *values, uint32_t count, uint32_t columns );
+
+// A map over one axis, as a row of grid points and a row of values.
+static void ChronoEmit_curve( ChronoWriter *w, const IrMap *m )
+{
+    ChronoEmit_append( w, "[2][%u] = { { ", m->counts[0] );
+    ChronoEmit_numbers( w, m->grids[0], m->counts[0], m->counts[0] );
+    ChronoEmit_append( w, " }, { " );
+    ChronoEmit_numbers( w, m->values, m->counts[0], m->counts[0] );
+    ChronoEmit_append( w, " } };\n" );
+}
+
+// The maps that drivers read at the time (D95).
+static void ChronoEmit_timeMaps( ChronoWriter *w, const IrModel *ir )
+{
+    if ( !ChronoEmit_hasMapSignal( ir ) ) return;
+    ChronoEmit_append( w, "\n%s\n%s", chronoTextMap, chronoTextMapCurve );
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
+    {
+        if ( ir->signals[i].kind != IR_SIGNAL_MAP ) continue;
+        const IrMap *m = &ir->maps[ ir->signals[i].map ];
+        ChronoEmit_append( w, "\n// The map %.*s, over time, s\nconst double Map_%u", (int)m->length, m->name, ir->signals[i].map );
+        ChronoEmit_curve( w, m );
+    }
+}
+
 // The graph and the drivers, inside the source's anonymous namespace.
 static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
 {
     ChronoEmit_fsmOutputs( w, ir );
     ChronoEmit_pidGains( w, ir );
+    ChronoEmit_timeMaps( w, ir );
     ChronoEmit_append( w, "\n// The signal graph (U17): one member per node, evaluated in index order.\n"
                           "struct Signals\n"
                           "{\n"
@@ -2001,11 +2659,8 @@ static void ChronoEmit_converterCurve( ChronoWriter *w, const IrModel *ir, uint3
     const IrConverter *c = &ir->converters[i];
     const IrMap       *m = &ir->maps[ map ];
     ChronoEmit_append( w, "\n// %.*s's %s: the map %.*s, %s, over the speed ratio\n"
-                          "const double Converter_%u_%s[2][%u] = { { ", (int)c->length, c->name, curve, (int)m->length, m->name, unit, i, curve, m->counts[0] );
-    ChronoEmit_numbers( w, m->grids[0], m->counts[0], m->counts[0] );
-    ChronoEmit_append( w, " }, { " );
-    ChronoEmit_numbers( w, m->values, m->counts[0], m->counts[0] );
-    ChronoEmit_append( w, " } };\n" );
+                          "const double Converter_%u_%s", (int)c->length, c->name, curve, (int)m->length, m->name, unit, i, curve );
+    ChronoEmit_curve( w, m );
 }
 
 // The torque converters' law and curves, inside the source's anonymous namespace.
@@ -2329,8 +2984,15 @@ static bool ChronoEmit_hasFriction( const IrModel *ir )
 // Does the model need the ChLoadContainer?
 static bool ChronoEmit_hasLoads( const IrModel *ir )
 {
-    return ir->engineCount > 0 || ir->converterCount > 0 || ChronoEmit_hasFriction( ir ) || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING )
+    return ir->engineCount > 0 || ir->converterCount > 0 || ir->tireCount > 0 || ChronoEmit_hasFriction( ir ) || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING )
         || ChronoEmit_continuous( ir ) > 0;
+}
+
+// Do the parts that build() makes before the tires, or before the brakes, make it?
+static bool ChronoEmit_madeLoads( const IrModel *ir, bool withBrakes )
+{
+    return ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ir->engineCount > 0 || ir->converterCount > 0 || ir->clutchCount > 0
+        || ChronoEmit_slippingGears( ir ) > 0 || ( withBrakes && ir->brakeCount > 0 );
 }
 
 static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
@@ -2417,6 +3079,18 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
         ChronoEmit_append( w, "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // %.*s -> %.*s\n", ChronoNames_brake( names, i ),
                            (int)ir->bodies[ b->wheel ].length, ir->bodies[ b->wheel ].name,
                            (int)ir->bodies[ b->carrier ].length, ir->bodies[ b->carrier ].name );
+    }
+
+    if ( ir->tireCount > 0 ) ChronoEmit_append( w, "\n    // Tires: a hidden belt, the sidewall that hangs it on its wheel, and its tread on the ground.\n" );
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        const IrTire *t      = &ir->tires[i];
+        const IrBody *wheel  = &ir->bodies[ t->wheel ];
+        const IrBody *ground = &ir->bodies[ ir->surfaces[ t->surface ].body ];
+        ChronoEmit_append( w, "    std::shared_ptr<chrono::ChBody> %s;\n"
+                              "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // %.*s -> the belt\n"
+                              "    std::shared_ptr<chrono::ChLoadCustomMultiple> %s;  // the belt -> %.*s\n", ChronoNames_belt( names, i ),
+                           ChronoNames_sidewall( names, i ), (int)wheel->length, wheel->name, ChronoNames_tread( names, i ), (int)ground->length, ground->name );
     }
 
     if ( ir->rotorCount > 0 ) ChronoEmit_append( w, "\n    // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.\n" );
@@ -2524,7 +3198,7 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
     }
 
     ChronoEmit_append( w, "// Add the model to `system`, as authored and at rest (D32): gravity, then the\n"
-                          "// bodies, joints%s. Its drivers read `model` as the system runs.\n"
+                          "// bodies, joints%s%s. Its drivers read `model` as the system runs.\n"
                           "void build( chrono::ChSystem &system, Model *model );\n"
                           "\n"
                           "// The reference solver settings (U14, U23): HHT with light numerical damping,\n"
@@ -2536,11 +3210,20 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "// change to the starting position, before the first step: HHT reads them,\n"
                           "// and left at zero the whole run lags by half a step (U21).\n"
                           "void start( chrono::ChSystem &system );\n", ir->brakeCount > 0 && ir->rotorCount > 0 ? ", force elements, driveline and brakes" : ir->rotorCount > 0 ? ", force elements and driveline"
-                       : ir->brakeCount > 0 ? ", force elements and brakes" : " and force elements",
+                       : ir->brakeCount > 0 ? ", force elements and brakes" : " and force elements", ir->tireCount > 0 ? ", then the tires" : "",
                        ChronoEmit_hasFriction( ir ) ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
                                                       "// or a brake or clutch may fail to converge as it starts to slip (U27).\n"
+                     : ir->tireCount > 0 ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
+                                           "// or a tire may fail to converge as it starts to slide (U30).\n"
                      : ChronoEmit_continuous( ir ) > 0 ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
                                                          "// or a continuous pid may fail to converge as it reaches its limit (U29).\n" : "" );
+    if ( ir->tireCount > 0 )
+    {
+        ChronoEmit_append( w, "\n"
+                              "// Put each tire's belt where it rests on its wheel. Call it after any change to the\n"
+                              "// starting position, and before start().\n"
+                              "void placeTires( Model *model );\n" );
+    }
     if ( columns > 0 )
     {
         ChronoEmit_append( w, "\n"
@@ -2638,12 +3321,13 @@ static void ChronoEmit_joint( ChronoWriter *w, const IrModel *ir, const ChronoNa
         {
             // Which of x, y, z, rx, ry, rz each kind holds.
             IrJointKind kind = j->kind;
+            bool        xy   = kind != IR_JOINT_PLANAR;
             bool        z    = kind != IR_JOINT_PRISMATIC;
             bool        rxy  = kind != IR_JOINT_SPHERICAL;
             bool        rz   = kind == IR_JOINT_LOCK || kind == IR_JOINT_PRISMATIC;
-            ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ChLinkMateGeneric>( true, true, %s, %s, %s, %s );\n"
+            ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ChLinkMateGeneric>( %s, %s, %s, %s, %s, %s );\n"
                                   "    model->%s->Initialize( model->%s, model->%s, ",
-                               member, z ? "true" : "false", rxy ? "true" : "false", rxy ? "true" : "false", rz ? "true" : "false",
+                               member, xy ? "true" : "false", xy ? "true" : "false", z ? "true" : "false", rxy ? "true" : "false", rxy ? "true" : "false", rz ? "true" : "false",
                                member, follower, base );
             ChronoEmit_frame( w, &j->frame );
             ChronoEmit_append( w, " );\n" );
@@ -2862,8 +3546,7 @@ static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const Chro
 
 static void ChronoEmit_brakes( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
 {
-    bool made = ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ir->engineCount > 0 || ir->converterCount > 0 || ir->clutchCount > 0 || ChronoEmit_slippingGears( ir ) > 0;
-    if ( !made ) ChronoEmit_loads( w, names );
+    if ( !ChronoEmit_madeLoads( ir, false ) ) ChronoEmit_loads( w, names );
     for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
     {
         const IrBrake *b       = &ir->brakes[i];
@@ -2881,13 +3564,108 @@ static void ChronoEmit_brakes( ChronoWriter *w, const IrModel *ir, const ChronoN
     }
 }
 
+// One tire, in build(): its belt, then its two loads (U30).
+static void ChronoEmit_tire( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, uint32_t i )
+{
+    const IrTire    *t       = &ir->tires[i];
+    const IrSurface *s       = &ir->surfaces[ t->surface ];
+    const IrBody    *wheel   = &ir->bodies[ t->wheel ];
+    const IrBody    *ground  = &ir->bodies[ s->body ];
+    const char      *belt    = ChronoNames_belt( names, i );
+    const char      *loads   = names->members[ names->loads ];
+    double           spins[3] = { t->beltTurn, t->beltSpin, t->beltTurn };
+    double           center[3];
+    double           point[3];
+    IrFrame          frame;
+    double           size    = 0;
+    for ( uint32_t k = 0 ; k < 3 ; k++ )                         // each body's frame is the root's, at its cg
+    {
+        center[k]        = t->center[k] - wheel->cg[k];
+        point[k]         = s->point[k] - ground->cg[k];
+        frame.axis[1][k] = t->axis[k];
+        frame.axis[0][k] = t->axis[ ( k + 1 ) % 3 ] * s->normal[ ( k + 2 ) % 3 ] - t->axis[ ( k + 2 ) % 3 ] * s->normal[ ( k + 1 ) % 3 ];
+        size            += frame.axis[0][k] * frame.axis[0][k];
+    }
+    for ( uint32_t k = 0 ; k < 3 ; k++ ) frame.axis[0][k] /= sqrt( size );
+    for ( uint32_t k = 0 ; k < 3 ; k++ )
+    {
+        frame.axis[2][k] = frame.axis[0][ ( k + 1 ) % 3 ] * frame.axis[1][ ( k + 2 ) % 3 ] - frame.axis[0][ ( k + 2 ) % 3 ] * frame.axis[1][ ( k + 1 ) % 3 ];
+    }
+
+    ChronoEmit_append( w, "\n    // %.*s: tire, %.*s -> %.*s. Its belt, whose y is the spin axis; then its sidewall and tread\n"
+                          "    model->%s = chrono_types::make_shared<ChBody>();\n    model->%s->SetName( ", (int)t->length, t->name,
+                       (int)wheel->length, wheel->name, (int)ground->length, ground->name, belt, belt );
+    ChronoEmit_string( w, belt, (uint32_t)strlen( belt ), "" );
+    ChronoEmit_append( w, " );\n    model->%s->SetMass( ", belt );
+    ChronoEmit_number( w, t->beltMass );
+    ChronoEmit_append( w, " );\n    model->%s->SetInertiaXX( ", belt );
+    ChronoEmit_vector( w, spins );
+    ChronoEmit_append( w, " );\n    model->%s->SetPos( ", belt );
+    ChronoEmit_vector( w, t->center );
+    ChronoEmit_append( w, " );\n    model->%s->SetRot( ChMatrix33d( ", belt );
+    for ( uint32_t k = 0 ; k < 3 ; k++ )
+    {
+        if ( k > 0 ) ChronoEmit_append( w, ", " );
+        ChronoEmit_vector( w, frame.axis[k] );
+    }
+    ChronoEmit_append( w, " ) );\n    system.AddBody( model->%s );\n    TireParts tire%u = { model->%s, model->%s, model->%s,\n        ", belt, i,
+                       ChronoNames_body( names, t->wheel ), belt, ChronoNames_body( names, s->body ) );
+    ChronoEmit_vector( w, center );
+    ChronoEmit_append( w, ", " );
+    ChronoEmit_vector( w, t->axis );
+    ChronoEmit_append( w, ",  // its center and axis on the wheel\n        " );
+    ChronoEmit_vector( w, point );
+    ChronoEmit_append( w, ", " );
+    ChronoEmit_vector( w, s->normal );
+    ChronoEmit_append( w, " };  // the ground's plane\n    model->%s = chrono_types::make_shared<SidewallLoad>( tire%u", ChronoNames_sidewall( names, i ), i );
+    static const char *const units[4]  = { "N/m", "N m/rad", "N s/m", "N m s/rad" };
+    const double *const      values[4] = { t->spring, t->spring + 3, t->damper, t->damper + 3 };
+    for ( uint32_t k = 0 ; k < 4 ; k++ )
+    {
+        ChronoEmit_append( w, ",\n        " );
+        ChronoEmit_vector( w, values[k] );
+        ChronoEmit_append( w, " /* %s */", units[k] );
+    }
+    ChronoEmit_append( w, " );\n    TirePatch patch%u = { { ", i );
+    ChronoEmit_number( w, t->radius );
+    ChronoEmit_append( w, ", " );
+    ChronoEmit_number( w, t->width );
+    if ( t->hasProfile ) ChronoEmit_append( w, ", %u, Tire_%u_profile[0], Tire_%u_profile[1] }, ", ir->maps[ t->profile ].counts[0], i, i );
+    else                 ChronoEmit_append( w, ", 0, nullptr, nullptr }, " );
+    ChronoEmit_number( w, t->pressure );
+    ChronoEmit_append( w, " /* Pa */, { " );
+    ChronoEmit_number( w, t->shear[0] );
+    ChronoEmit_append( w, ", " );
+    ChronoEmit_number( w, t->shear[1] );
+    ChronoEmit_append( w, " } /* N/m3 */, " );
+    ChronoEmit_number( w, s->mu * t->muScale );
+    ChronoEmit_append( w, " };  // its shape: radius, width and profile; pressure; bristles; friction\n"
+                          "    model->%s = chrono_types::make_shared<TreadLoad>( tire%u, patch%u, ", ChronoNames_tread( names, i ), i, i );
+    ChronoEmit_string( w, t->name, t->length, "" );
+    ChronoEmit_append( w, " );\n    model->%s->Add( model->%s );\n    model->%s->Add( model->%s );\n", loads, ChronoNames_sidewall( names, i ), loads,
+                       ChronoNames_tread( names, i ) );
+}
+
+// The tires' laws and profiles, inside the source's anonymous namespace.
+static void ChronoEmit_tireLaws( ChronoWriter *w, const IrModel *ir )
+{
+    ChronoEmit_append( w, "\n%s\n%s\n%s\n%s", chronoTextTirePlace, chronoTextTirePatch, chronoTextSidewall, chronoTextTread );
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        const IrTire *t = &ir->tires[i];
+        if ( !t->hasProfile ) continue;
+        const IrMap *m = &ir->maps[ t->profile ];
+        ChronoEmit_append( w, "\n// %.*s's profile: the map %.*s, m, from the offset to the drop in radius\nconst double Tire_%u_profile", (int)t->length,
+                           t->name, (int)m->length, m->name, i );
+        ChronoEmit_curve( w, m );
+    }
+}
+
 // The continuous pids' integrals, in build().
 static void ChronoEmit_integrals( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
 {
     const char *loads = names->members[ names->loads ];
-    bool        made  = ir->brakeCount > 0 || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ir->engineCount > 0 || ir->converterCount > 0
-                     || ir->clutchCount > 0 || ChronoEmit_slippingGears( ir ) > 0;
-    if ( !made ) ChronoEmit_loads( w, names );
+    if ( !ChronoEmit_madeLoads( ir, true ) && ir->tireCount == 0 ) ChronoEmit_loads( w, names );
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
     {
         const IrController *c      = &ir->controllers[i];
@@ -2937,6 +3715,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
     bool        lists   = ChronoEmit_sampled( ir ) > 0 && ChronoEmit_hasFriction( ir );   // of the friction devices
     bool        dofs    = ChronoEmit_hasDofSignal( ir );
     bool        mounts  = ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
+    bool        tires   = ir->tireCount > 0;
     uint32_t    columns = ChronoEmit_outputColumns( ir );
 
     ChronoEmit_append( w, "// %s_chrono.cpp -- %s on Chrono: the engine layer, written by `ombdc --backend chrono`\n"
@@ -2949,7 +3728,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "#include <math.h>\n"
                           "%s%s"
                           "\n",
-                       ns, sources, ns, ns, ChronoEmit_hasChecked( ir ) || ChronoEmit_hasController( ir, IR_CONTROLLER_FSM ) ? "#include <stdexcept>\n#include <string>\n"
+                       ns, sources, ns, ns, ChronoEmit_hasChecked( ir ) || ChronoEmit_hasController( ir, IR_CONTROLLER_FSM ) || tires ? "#include <stdexcept>\n#include <string>\n"
                                             : ir->differentialCount > 0 ? "#include <string>\n" : "", lists ? "#include <vector>\n" : "" );
     if ( ir->driverCount > 0 ) ChronoEmit_append( w, "#include \"chrono/functions/ChFunctionLambda.h\"\n" );
     ChronoEmit_append( w, "#include \"chrono/solver/ChDirectSolverLS.h\"\n"
@@ -2959,14 +3738,15 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "\n"
                           "namespace %s {\n", ns );
 
-    if ( graph || mounts || ir->differentialCount > 0 || ir->converterCount > 0 )
+    if ( graph || mounts || tires || ir->differentialCount > 0 || ir->converterCount > 0 )
     {
         ChronoEmit_append( w, "\nnamespace {\n" );
         if ( dofs ) ChronoEmit_append( w, "\n%s\n%s", chronoTextLevel, chronoTextDof );
+        if ( tires ) ChronoEmit_tireLaws( w, ir );               // before the signals, which may read them
         if ( graph ) ChronoEmit_signals( w, ir, names );
         if ( mounts ) ChronoEmit_append( w, "\n%s", chronoTextBushing );
         if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextDifferentialBuild );
-        if ( ir->engineCount > 0 || ir->converterCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextMap );
+        if ( ( ir->engineCount > 0 || ir->converterCount > 0 ) && !ChronoEmit_hasMapSignal( ir ) ) ChronoEmit_append( w, "\n%s", chronoTextMap );
         if ( ir->engineCount > 0 ) ChronoEmit_engineLaws( w, ir );
         if ( ir->converterCount > 0 ) ChronoEmit_converterLaws( w, ir );
         if ( ChronoEmit_hasFriction( ir ) ) ChronoEmit_frictionLaws( w, ir );
@@ -3041,8 +3821,10 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoEmit_force( w, ir, names, i );
     if ( ir->rotorCount > 0 ) ChronoEmit_driveline( w, ir, names );
     if ( ir->brakeCount > 0 ) ChronoEmit_brakes( w, ir, names );
+    if ( tires && !ChronoEmit_madeLoads( ir, true ) ) ChronoEmit_loads( w, names );
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ ) ChronoEmit_tire( w, ir, names, i );
     if ( ChronoEmit_continuous( ir ) > 0 ) ChronoEmit_integrals( w, ir, names );
-    ChronoEmit_append( w, "}\n\n%s%s}\n\n", chronoTextConfigureSolver, ChronoEmit_hasFriction( ir ) ? chronoTextConfigureFriction
+    ChronoEmit_append( w, "}\n\n%s%s}\n\n", chronoTextConfigureSolver, ChronoEmit_hasFriction( ir ) ? chronoTextConfigureFriction : tires ? chronoTextConfigureTire
                                                                         : ChronoEmit_continuous( ir ) > 0 ? chronoTextConfigurePid : "" );
 
     const IrDriver *motion = ChronoEmit_motionDriver( ir );
@@ -3058,9 +3840,16 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                               "    // %.*s.%s.%s <- may ask for a position or speed the model isn't at,\n"
                               "    // which no finite acceleration reaches: the starting accelerations stay\n"
                               "    // at zero, and the run lags by half a step (Unreal.md U21, Open).\n"
-                              "    (void)system;\n"
+                              "%s"
                               "}\n",
-                           (int)j->length, j->name, j->type->dofs[ motion->dof ].name, ChronoEmit_levelName( j, motion ) );
+                           (int)j->length, j->name, j->type->dofs[ motion->dof ].name, ChronoEmit_levelName( j, motion ),
+                           tires ? "    system.Update();                         // where the tires stand\n" : "    (void)system;\n" );
+    }
+    if ( tires )
+    {
+        ChronoEmit_append( w, "\nvoid placeTires( Model *model )\n{\n" );
+        for ( uint32_t i = 0 ; i < ir->tireCount ; i++ ) ChronoEmit_append( w, "    static_cast<SidewallLoad &>( *model->%s ).place();\n", ChronoNames_sidewall( names, i ) );
+        ChronoEmit_append( w, "}\n" );
     }
     if ( ChronoEmit_sampled( ir ) > 0 ) ChronoEmit_step( w, ir );
     ChronoEmit_append( w, "\n}  // namespace %s\n", ns );
@@ -3079,6 +3868,7 @@ static const char *ChronoEmit_kind( IrJointKind kind )
     case IR_JOINT_PRISMATIC: return "JOINT_PRISMATIC";
     case IR_JOINT_SPHERICAL: return "JOINT_SPHERICAL";
     case IR_JOINT_UNIVERSAL: return "JOINT_UNIVERSAL";
+    case IR_JOINT_PLANAR:    return "JOINT_PLANAR";
     default:                 return "JOINT_DISTANCE";
     }
 }
@@ -3118,6 +3908,7 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
                        ns, ns, sources, ns );
     if ( distance ) ChronoEmit_append( w, "#include \"chrono/physics/ChLinkDistance.h\"\n" );
     ChronoEmit_append( w, "#include \"chrono/physics/ChSystemNSC.h\"\n"
+                          "#include \"chrono/timestepper/ChTimestepperImplicit.h\"\n"
                           "\n"
                           "using namespace chrono;\n"
                           "\n"
@@ -3257,10 +4048,11 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
             ChronoEmit_append( w, " ) == 0 )\n"
                                   "        {\n"
                                   "            setInitial( instance->system, *m.%s, *m.%s, %s, value );\n"
+                                  "%s%s%s"
                                   "            return OMBD_OK;\n"
                                   "        }\n",
-                               ChronoNames_joint( names, i ), ChronoNames_body( names, j->follower ),
-                               j->kind == IR_JOINT_REVOLUTE ? "true" : "false" );
+                               ChronoNames_joint( names, i ), ChronoNames_body( names, j->follower ), j->kind == IR_JOINT_REVOLUTE ? "true" : "false",
+                               ir->tireCount > 0 ? "            " : "", ir->tireCount > 0 ? ns : "", ir->tireCount > 0 ? "::placeTires( &m );\n" : "" );
         }
         ChronoEmit_append( w, "    }\n"
                               "    catch ( ... )\n"
@@ -3380,6 +4172,13 @@ static void ChronoEmit_adapter( ChronoWriter *w, const IrModel *ir, const Chrono
         }
     }
     ChronoEmit_append( w, "    return OMBD_OK;\n"
+                          "}\n"
+                          "\n"
+                          "int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *steps )\n"
+                          "{\n"
+                          "    auto stepper = std::dynamic_pointer_cast<ChTimestepperImplicit>( instance->system.GetTimestepper() );\n"
+                          "    *steps       = stepper ? stepper->GetNumTerminated() : 0;\n"
+                          "    return OMBD_OK;\n"
                           "}\n" );
 }
 

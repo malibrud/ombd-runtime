@@ -499,6 +499,35 @@ static bool tryCheckBrakeWheels( Assembler *a )
     return true;
 }
 
+// A tire spins about its wheel's one revolute, the wheel being its first
+// endpoint, and rolls on the `surface:` of its second (§4.9, D17, D97).
+static bool tryCheckTires( Assembler *a )
+{
+    const Model *m = a->model;
+    for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
+    {
+        const Link   *link = &m->links[i];
+        const Symbol *tire = &m->symbols[ link->connector ];
+        if ( tire->type != &Catalog_tire ) continue;
+
+        const Symbol *wheel     = &m->symbols[ link->from ];
+        const Symbol *ground    = &m->symbols[ link->to ];
+        uint32_t      at        = Assembly_node( a, link->unit, link->node )->firstToken;
+        uint32_t      revolutes = Assembly_isWorld( wheel ) ? 0 : Assembly_revolutes( m, link->from );
+        if ( revolutes != 1 )
+        {
+            return Assembly_failAt( a, link->unit, at, "the tire '%.*s' spins about its wheel's one revolute, and '%.*s' has %u; the wheel is "
+                                    "the first endpoint, and the ground the second (§4.9, D97)", (int)tire->length, tire->name,
+                                    (int)wheel->length, wheel->name, revolutes );
+        }
+        if ( !Assembly_isWorld( ground ) && Model_findProperty( m, link->to, "surface" ) != 0 ) continue;
+        return Assembly_failAt( a, link->unit, at, "the tire '%.*s' rolls on '%.*s', which has no 'surface:'; %s (§4.10, D90)", (int)tire->length,
+                                tire->name, (int)ground->length, ground->name, Assembly_isWorld( ground )
+                                ? "give one to a body, such as a road locked to world" : "say where its ground is, as in 'surface: { z: 0; mu: 0.85; }'" );
+    }
+    return true;
+}
+
 // A `<shaft>` pins only a body's spin, so a body it ties must be located by a
 // revolute of its own (§4.5, D65). This waits until every link is known.
 static bool tryCheckShaftBodies( Assembler *a )
@@ -603,6 +632,7 @@ bool tryCheckAssembly( Model *model, LoadError *error )
     if ( ok ) ok = tryCheckAllWired( &assembler );
     if ( ok ) ok = tryCheckShaftBodies( &assembler );
     if ( ok ) ok = tryCheckBrakeWheels( &assembler );
+    if ( ok ) ok = tryCheckTires( &assembler );
     if ( ok ) ok = tryCheckAllBound( &assembler );
     if ( ok ) ok = tryRequireAxes( &assembler );
 

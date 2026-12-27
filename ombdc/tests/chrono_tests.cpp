@@ -327,6 +327,27 @@ static ChronoCase chronoCases[] =
       "    s::Model model;\n"
       "const int outputCount = 0;\n"
       "    0, nullptr,  // outputs: none" },
+
+    // a tire (U30): its hidden belt, the sidewall and the tread, and its ground's friction times mu_scale
+    { TEST_TIRE_RIG( "q = map { in y: [-150, 0, 150] mm; out drop: [5, 0, 5] mm; }\n", TEST_GROUND, "(0, 0, 0.45)",
+                     TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5] N/m3; mu_scale: 1.5; } profile: q; ", "x = t.slip_ratio, default: 0;" )
+      "\nsimulation { outputs { x; } }",
+      "    std::shared_ptr<chrono::ChBody> t_belt;\n"
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> t_sidewall;  // w -> the belt\n"
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> t_tread;  // the belt -> r\n"
+      "void placeTires( Model *model );\n"
+      "    model->t_belt->SetMass( 18 );\n"
+      "    model->t_belt->SetInertiaXX( ChVector3d( 1.5, 3, 1.5 ) );\n"
+      "    TireParts tire0 = { model->w, model->t_belt, model->r,\n"
+      "    TirePatch patch0 = { { 0.45, 0.3, 3, Tire_0_profile[0], Tire_0_profile[1] }, 240000 /* Pa */, { 6, 5 } /* N/m3 */, 1.2000000000000002 };  // its shape: radius, width and profile; pressure; bristles; friction\n"
+      "    model->t_tread = chrono_types::make_shared<TreadLoad>( tire0, patch0, \"t\" );\n"
+      "    model->loads->Add( model->t_tread );\n"
+      "    hht->SetAbsTolerances( 1e-6, 1e-4 );    // of the accelerations, and of the joints' forces: below these, rounding decides whether a step converges (U30)\n"
+      "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n"
+      "            s::placeTires( &m );\n"
+      "struct SidewallLoad : public ChLoadCustomMultiple\n"
+      "struct TreadLoad : public ChLoadCustomMultiple\n"
+      "    s->s1 = static_cast<const TreadLoad &>( *model->t_tread ).read().slip_ratio;" },
 };
 
 // U22: the engine layer depends on Chrono alone. In each <model>_chrono.h
@@ -472,6 +493,13 @@ static ChronoErrorCase chronoErrorCases[] =
       "'f' updates more often than once a microsecond" },
     { "system s { units: m, s; axes: FLU;\nc: pid { kp: 1; ki: 1; kd: 0; update: 5e-7 s; }\nc.input <- 1;\nc.setpoint <- 2;\n}",
       "'c' updates more often than once a microsecond" },
+
+    // a planar joint holds a body to its plane (U30), and nothing reads or drives it yet
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\np: planar, at: (0, 0, 0), normal: [0, 0, 1], axis: [1, 0, 0];\nassembly { world <p> a; }\nx = p.u.pos;\n}\n"
+      "simulation { outputs { x; } }",
+      "not implemented yet: reading a DOF of the planar 'p'" },
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\np: planar, at: (0, 0, 0), normal: [0, 0, 1], axis: [1, 0, 0];\nassembly { world <p> a; }\np.angle.vel <- 1 rad/s;\n}",
+      "not implemented yet: driving the planar 'p'" },
 };
 
 static void test_chronoErrorCases( void )
@@ -524,7 +552,7 @@ static void test_goldenChrono( const char *examplesDir, const char *goldenDir, c
     char modelPath[1024];
     char goldenPath[1024];
     snprintf( modelPath,  sizeof( modelPath ),  "%s/%s.ombd",   examplesDir, name );
-    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.chrono", goldenDir,   name );
+    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.chrono", goldenDir,   test_fileName( name ) );
 
     Source source;
     Source golden;
@@ -555,7 +583,7 @@ static void test_goldenChrono( const char *examplesDir, const char *goldenDir, c
             else
             {
                 char sources[256];
-                snprintf( sources, sizeof( sources ), "%s.ombd", name );
+                snprintf( sources, sizeof( sources ), "%s.ombd", test_fileName( name ) );
                 file = test_chronoFile( &ir, sources );
                 pass = strlen( file ) == golden.size && memcmp( file, golden.text, golden.size ) == 0;
                 if ( !test_chronoEngineOnly( file, true ) ) pass = false;
@@ -608,5 +636,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenChrono( examplesDir, goldenDir, "AutoShift" );
     test_goldenChrono( examplesDir, goldenDir, "SpeedHold" );
+    test_goldenChrono( examplesDir, goldenDir, "wheeled/tire_slope" );
     ut_endModule();
 }

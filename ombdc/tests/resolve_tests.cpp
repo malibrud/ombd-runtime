@@ -728,6 +728,28 @@ static LoadErrorCase loadErrorCases[] =
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; output: 2 N; update: 10 Hz; }\n}", NULL, 0, 4, 39, "'output:' takes units, as in 'output: N;'; leave it out for a dimensionless one (§4.7, D79)" },
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; setpoint: 1; update: 10 Hz; }\n}", NULL, 0, 4, 31, "'setpoint' is not a property of pid (§4)" },
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nbodies { b { mass: 1 kg; cg: (0, 0, 0); inertia: diag(1, 1, 1) kg-m2; c: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; } } }\n}", NULL, 0, 4, 71, "not implemented yet: a component declared anywhere but in a system" },
+
+    // tires and the ground (§4.9, §4.10)
+    { TEST_TIRE_RIG( "", "surface: { z: 0; }", "(0, 0, 0.45)", TEST_TIRE, "" ), NULL, 0, 2, 71,
+      "'surface' is missing the required property 'mu' (§4.10, D91)" },
+    { TEST_TIRE_RIG( "", "surface: 1;", "(0, 0, 0.45)", TEST_TIRE, "" ), NULL, 0, 2, 80,
+      "'surface' takes a block, as in 'surface: { z: 0 m; mu: 0.85; }' (§4.10, D91)" },
+    { TEST_TIRE_RIG( "", "surface: { z: 0; mu: 1; friction: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), NULL, 0, 2, 95,
+      "'friction' is not a property of a surface" },
+    { TEST_TIRE_RIG( "", "surface: { soil: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), NULL, 0, 2, 82,
+      "not implemented yet: soil; a surface is rigid, with 'z:' and 'mu:' (§4.10)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5] N/m3; mu: 0.85; } ", "" ), NULL, 0, 4, 296,
+      "'mu' belongs to the ground, in its body's 'surface:'; a tread that grips more or less than usual on pavement says how many times as much, with 'mu_scale:' (§4.9, D239)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE "" TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), NULL, 0, 4, 1,
+      "'t' is missing the required property 'belt'" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE "belt: { mass: 18 kg; } " TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), NULL, 0, 4, 96,
+      "'belt' is missing the required property 'inertia' (§4.9, D86)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT "sidewall: { stiffness: 1; stiffness: 1; } " TEST_TIRE_TREAD, "" ), NULL, 0, 4, 179,
+      "property 'stiffness' is set twice" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: 1; ", "" ), NULL, 0, 4, 264,
+      "'tread' takes a block, as in 'tread: { shear_stiffness: [4e8, 3e8] N/m3; }' (§4.9, D113)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "envelope: { a: 1; } ", "" ), NULL, 0, 4, 298,
+      "'envelope' is not a property of tire" },
 };
 
 static void test_loadErrorCases( void )
@@ -782,7 +804,7 @@ static void test_goldenNames( const char *examplesDir, const char *goldenDir, co
     char modelPath[1024];
     char goldenPath[1024];
     snprintf( modelPath,  sizeof( modelPath ),  "%s/%s.ombd",  examplesDir, name );
-    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.names", goldenDir,   name );
+    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.names", goldenDir,   test_fileName( name ) );
 
     Source model;
     Source golden;
@@ -852,5 +874,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenNames( examplesDir, goldenDir, "AutoShift" );
     test_goldenNames( examplesDir, goldenDir, "SpeedHold" );
+    test_goldenNames( examplesDir, goldenDir, "wheeled/tire_slope" );
     ut_endModule();
 }

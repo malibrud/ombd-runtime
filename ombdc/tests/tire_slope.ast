@@ -1,0 +1,646 @@
+80:1 SOURCE
+  80:1 DECLARATION
+    80:1 NAME 'gravity'
+    80:10 ITEMS
+      80:10 QUANTITY
+        80:10 LIST
+          80:11 NUMBER '0'
+          80:14 NUMBER '0'
+          80:17 UNARY '-'
+            80:18 NUMBER '386.1'
+        80:25 UNIT 'in/s2'
+  82:1 SYSTEM
+    82:8 NAME 'tireSlopeTest'
+    82:22 BLOCK
+      84:3 DECLARATION
+        84:3 NAME 'units'
+        84:10 ITEMS
+          84:10 NAME 'in'
+          84:14 NAME 'lb'
+      85:3 DECLARATION
+        85:3 NAME 'axes'
+        85:9 ITEMS
+          85:9 NAME 'FLU'
+      88:3 SCOPE
+        88:3 NAME 'points'
+        88:10 BLOCK
+          89:5 DEFINITION
+            89:5 NAME 'f_wheel'
+            89:17 ITEMS
+              89:17 POINT
+                89:19 NUMBER '65.0'
+                89:25 NUMBER '0.0'
+                89:30 NUMBER '18.5'
+          90:5 DEFINITION
+            90:5 NAME 'r_wheel'
+            90:17 ITEMS
+              90:17 POINT
+                90:18 UNARY '-'
+                  90:19 NUMBER '65.0'
+                90:25 NUMBER '0.0'
+                90:30 NUMBER '18.5'
+          91:5 DEFINITION
+            91:5 NAME 'tilt_axis'
+            91:17 ITEMS
+              91:17 POINT
+                91:20 NUMBER '0.0'
+                91:25 NUMBER '0.0'
+                91:31 NUMBER '0.0'
+      94:3 SCOPE
+        94:3 NAME 'bodies'
+        94:10 BLOCK
+          96:5 SCOPE
+            96:5 NAME 'bCarrier'
+            96:14 BLOCK
+              96:16 DECLARATION
+                96:16 NAME 'mass'
+                96:22 ITEMS
+                  96:22 QUANTITY
+                    96:22 NUMBER '5000'
+                    96:27 UNIT 'lb'
+              96:31 DECLARATION
+                96:31 NAME 'cg'
+                96:35 ITEMS
+                  96:35 POINT
+                    96:36 NUMBER '0'
+                    96:39 NUMBER '0'
+                    96:42 NUMBER '30'
+              96:47 DECLARATION
+                96:47 NAME 'inertia'
+                96:56 ITEMS
+                  96:56 QUANTITY
+                    96:56 CALL
+                      96:56 NAME 'diag'
+                      96:61 NUMBER '4.0e6'
+                      96:68 NUMBER '1.4e7'
+                      96:75 NUMBER '1.5e7'
+                    96:82 UNIT 'lb-in2'
+          99:5 SCOPE
+            99:5 NAME 'f_bWhl'
+            99:14 BLOCK
+              99:16 DECLARATION
+                99:16 NAME 'mass'
+                99:22 ITEMS
+                  99:22 QUANTITY
+                    99:22 NUMBER '100'
+                    99:26 UNIT 'lb'
+              99:30 DECLARATION
+                99:30 NAME 'cg'
+                99:34 ITEMS
+                  99:34 NAME 'f_wheel'
+              99:43 DECLARATION
+                99:43 NAME 'inertia'
+                99:52 ITEMS
+                  99:52 QUANTITY
+                    99:52 CALL
+                      99:52 NAME 'diag'
+                      99:57 NUMBER '2000'
+                      99:63 NUMBER '3500'
+                      99:69 NUMBER '2000'
+                    99:75 UNIT 'lb-in2'
+          100:5 SCOPE
+            100:5 NAME 'r_bWhl'
+            100:14 BLOCK
+              100:16 DECLARATION
+                100:16 NAME 'mass'
+                100:22 ITEMS
+                  100:22 QUANTITY
+                    100:22 NUMBER '100'
+                    100:26 UNIT 'lb'
+              100:30 DECLARATION
+                100:30 NAME 'cg'
+                100:34 ITEMS
+                  100:34 NAME 'r_wheel'
+              100:43 DECLARATION
+                100:43 NAME 'inertia'
+                100:52 ITEMS
+                  100:52 QUANTITY
+                    100:52 CALL
+                      100:52 NAME 'diag'
+                      100:57 NUMBER '2000'
+                      100:63 NUMBER '3500'
+                      100:69 NUMBER '2000'
+                    100:75 UNIT 'lb-in2'
+          104:5 SCOPE
+            104:5 NAME 'bTable'
+            104:14 BLOCK
+              104:16 DECLARATION
+                104:16 NAME 'mass'
+                104:22 ITEMS
+                  104:22 QUANTITY
+                    104:22 NUMBER '2000'
+                    104:27 UNIT 'lb'
+              104:31 DECLARATION
+                104:31 NAME 'cg'
+                104:35 ITEMS
+                  104:35 POINT
+                    104:36 NUMBER '0'
+                    104:39 NUMBER '0'
+                    104:42 UNARY '-'
+                      104:43 NUMBER '2'
+              104:47 DECLARATION
+                104:47 NAME 'inertia'
+                104:56 ITEMS
+                  104:56 QUANTITY
+                    104:56 CALL
+                      104:56 NAME 'diag'
+                      104:61 NUMBER '2.0e6'
+                      104:68 NUMBER '2.0e6'
+                      104:75 NUMBER '4.0e6'
+                    104:82 UNIT 'lb-in2'
+              105:16 DECLARATION
+                105:16 NAME 'surface'
+                105:25 BLOCK
+                  105:27 DECLARATION
+                    105:27 NAME 'z'
+                    105:30 ITEMS
+                      105:30 NUMBER '0'
+                  105:33 DECLARATION
+                    105:33 NAME 'mu'
+                    105:37 ITEMS
+                      105:37 NUMBER '0.85'
+      114:3 SCOPE
+        114:3 NAME 'tires'
+        114:9 BLOCK
+          115:5 DEFINITION
+            115:5 NAME 'tSlope'
+            115:14 TYPED_BLOCK
+              115:14 NAME 'tire'
+              115:19 BLOCK
+                116:7 DECLARATION
+                  116:7 NAME 'pressure'
+                  116:24 ITEMS
+                    116:24 QUANTITY
+                      116:24 NUMBER '35'
+                      116:27 UNIT 'psi'
+                117:7 DECLARATION
+                  117:7 NAME 'unloaded_radius'
+                  117:24 ITEMS
+                    117:24 QUANTITY
+                      117:24 NUMBER '18.5'
+                      117:29 UNIT 'in'
+                118:7 DECLARATION
+                  118:7 NAME 'section_width'
+                  118:24 ITEMS
+                    118:24 QUANTITY
+                      118:24 NUMBER '12.5'
+                      118:29 UNIT 'in'
+                122:7 DECLARATION
+                  122:7 NAME 'belt'
+                  122:13 BLOCK
+                    122:15 DECLARATION
+                      122:15 NAME 'mass'
+                      122:21 ITEMS
+                        122:21 QUANTITY
+                          122:21 NUMBER '40'
+                          122:24 UNIT 'lb'
+                    122:28 DECLARATION
+                      122:28 NAME 'inertia'
+                      122:37 ITEMS
+                        122:37 QUANTITY
+                          122:37 CALL
+                            122:37 NAME 'diag'
+                            122:42 NUMBER '5800'
+                            122:48 NUMBER '11500'
+                            122:55 NUMBER '5800'
+                          122:61 UNIT 'lb-in2'
+                131:7 DECLARATION
+                  131:7 NAME 'sidewall'
+                  131:17 BLOCK
+                    132:9 DECLARATION
+                      132:9 NAME 'stiffness'
+                      132:20 ITEMS
+                        132:20 SPATIAL
+                          132:23 HALF
+                            132:23 NUMBER '8000'
+                            132:29 NUMBER '4000'
+                            132:35 NUMBER '8000'
+                            132:40 UNIT 'lb/in'
+                          132:48 HALF
+                            132:48 NUMBER '600000'
+                            132:56 NUMBER '600000'
+                            132:64 NUMBER '600000'
+                            132:71 UNIT 'lb-in/rad'
+                    133:9 DECLARATION
+                      133:9 NAME 'damping'
+                      133:20 ITEMS
+                        133:20 SPATIAL
+                          133:23 HALF
+                            133:23 NUMBER '20'
+                            133:27 NUMBER '15'
+                            133:31 NUMBER '20'
+                            133:34 UNIT 'lb-s/in'
+                          133:44 HALF
+                            133:44 NUMBER '2500'
+                            133:50 NUMBER '2500'
+                            133:56 NUMBER '2500'
+                            133:61 UNIT 'lb-in-s/rad'
+                141:7 DECLARATION
+                  141:7 NAME 'tread'
+                  141:14 BLOCK
+                    142:9 DECLARATION
+                      142:9 NAME 'shear_stiffness'
+                      142:26 ITEMS
+                        142:26 QUANTITY
+                          142:26 LIST
+                            142:27 NUMBER '250'
+                            142:32 NUMBER '200'
+                          142:37 UNIT 'psi/in'
+      152:3 SCOPE
+        152:3 NAME 'forces'
+        152:10 BLOCK
+          155:5 DEFINITION
+            155:5 NAME 'dashpot'
+            155:15 ITEMS
+              155:15 NAME 'TSDA'
+              155:21 PROPERTY
+                155:21 NAME 'rate'
+                155:27 QUANTITY
+                  155:27 NUMBER '0'
+                  155:29 UNIT 'lb/in'
+              155:36 PROPERTY
+                155:36 NAME 'damping'
+                155:45 QUANTITY
+                  155:45 NUMBER '80'
+                  155:48 UNIT 'lb-s/in'
+              155:57 PROPERTY
+                155:57 NAME 'free'
+                155:63 QUANTITY
+                  155:63 NUMBER '60'
+                  155:66 UNIT 'in'
+      158:3 SCOPE
+        158:3 NAME 'joints'
+        158:10 BLOCK
+          164:5 DECLARATION
+            164:5 NAME 'f_jSpin'
+            164:14 ITEMS
+              164:14 NAME 'revolute'
+              164:24 PROPERTY
+                164:24 NAME 'at'
+                164:28 NAME 'f_wheel'
+              164:37 PROPERTY
+                164:37 NAME 'axis'
+                164:43 LIST
+                  164:44 NUMBER '0'
+                  164:47 NUMBER '1'
+                  164:50 NUMBER '0'
+          165:5 DECLARATION
+            165:5 NAME 'f_tire'
+            165:14 ITEMS
+              165:14 NAME 'tSlope'
+              165:24 PROPERTY
+                165:24 NAME 'at'
+                165:28 NAME 'f_wheel'
+          167:5 DECLARATION
+            167:5 NAME 'r_jSpin'
+            167:14 ITEMS
+              167:14 NAME 'revolute'
+              167:24 PROPERTY
+                167:24 NAME 'at'
+                167:28 NAME 'r_wheel'
+              167:37 PROPERTY
+                167:37 NAME 'axis'
+                167:43 LIST
+                  167:44 NUMBER '0'
+                  167:47 NUMBER '1'
+                  167:50 NUMBER '0'
+          168:5 DECLARATION
+            168:5 NAME 'r_tire'
+            168:14 ITEMS
+              168:14 NAME 'tSlope'
+              168:24 PROPERTY
+                168:24 NAME 'at'
+                168:28 NAME 'r_wheel'
+          170:5 DECLARATION
+            170:5 NAME 'jTilt'
+            170:14 ITEMS
+              170:14 NAME 'revolute'
+              170:24 PROPERTY
+                170:24 NAME 'at'
+                170:28 NAME 'tilt_axis'
+              170:39 PROPERTY
+                170:39 NAME 'axis'
+                170:45 LIST
+                  170:46 NUMBER '0'
+                  170:49 NUMBER '1'
+                  170:52 NUMBER '0'
+          174:5 DECLARATION
+            174:5 NAME 'jPlane'
+            174:14 ITEMS
+              174:14 NAME 'planar'
+              174:22 PROPERTY
+                174:22 NAME 'at'
+                174:26 NAME 'tilt_axis'
+              174:37 PROPERTY
+                174:37 NAME 'normal'
+                174:45 LIST
+                  174:46 NUMBER '0'
+                  174:49 NUMBER '1'
+                  174:52 NUMBER '0'
+              174:56 PROPERTY
+                174:56 NAME 'axis'
+                174:62 LIST
+                  174:63 NUMBER '1'
+                  174:66 NUMBER '0'
+                  174:69 NUMBER '0'
+          176:5 DECLARATION
+            176:5 NAME 'f_dash'
+            176:14 ITEMS
+              176:14 NAME 'dashpot'
+              176:23 PROPERTY
+                176:23 NAME 'p1'
+                176:27 POINT
+                  176:29 NUMBER '65'
+                  176:33 NUMBER '0'
+                  176:36 NUMBER '90'
+              176:41 PROPERTY
+                176:41 NAME 'p2'
+                176:45 POINT
+                  176:47 NUMBER '65'
+                  176:51 NUMBER '0'
+                  176:54 NUMBER '30'
+          177:5 DECLARATION
+            177:5 NAME 'r_dash'
+            177:14 ITEMS
+              177:14 NAME 'dashpot'
+              177:23 PROPERTY
+                177:23 NAME 'p1'
+                177:27 POINT
+                  177:28 UNARY '-'
+                    177:29 NUMBER '65'
+                  177:33 NUMBER '0'
+                  177:36 NUMBER '90'
+              177:41 PROPERTY
+                177:41 NAME 'p2'
+                177:45 POINT
+                  177:46 UNARY '-'
+                    177:47 NUMBER '65'
+                  177:51 NUMBER '0'
+                  177:54 NUMBER '30'
+          183:5 DECLARATION
+            183:5 NAME 'f_brake'
+            183:14 ITEMS
+              183:14 NAME 'brake'
+              183:21 PROPERTY
+                183:21 NAME 'capacity'
+                183:31 QUANTITY
+                  183:31 NUMBER '20000'
+                  183:37 UNIT 'lb-in'
+          184:5 DECLARATION
+            184:5 NAME 'r_brake'
+            184:14 ITEMS
+              184:14 NAME 'brake'
+              184:21 PROPERTY
+                184:21 NAME 'capacity'
+                184:31 QUANTITY
+                  184:31 NUMBER '20000'
+                  184:37 UNIT 'lb-in'
+      187:3 SCOPE
+        187:3 NAME 'maps'
+        187:8 BLOCK
+          191:5 DEFINITION
+            191:5 NAME 'tiltProfile'
+            191:19 TYPED_BLOCK
+              191:19 NAME 'map'
+              191:23 BLOCK
+                192:7 AXIS 'in'
+                  192:11 NAME 'time'
+                  192:18 ITEMS
+                    192:18 QUANTITY
+                      192:18 LIST
+                        192:19 NUMBER '0'
+                        192:22 NUMBER '3'
+                        192:25 NUMBER '4'
+                        192:28 NUMBER '5'
+                        192:31 NUMBER '6'
+                        192:34 NUMBER '7'
+                        192:37 NUMBER '8'
+                        192:40 NUMBER '9'
+                        192:43 NUMBER '14'
+                      192:47 UNIT 's'
+                193:7 AXIS 'out'
+                  193:11 NAME 'angle'
+                  193:18 ITEMS
+                    193:18 QUANTITY
+                      193:18 LIST
+                        193:19 NUMBER '0'
+                        193:22 NUMBER '0'
+                        193:25 NUMBER '1'
+                        193:28 NUMBER '4'
+                        193:31 NUMBER '7.5'
+                        193:36 NUMBER '11'
+                        193:40 NUMBER '14'
+                        193:44 NUMBER '15'
+                        193:48 NUMBER '15'
+                      193:52 UNIT 'deg'
+      197:3 SCOPE
+        197:3 NAME 'assembly'
+        197:12 BLOCK
+          198:5 CHAIN
+            198:5 NAME 'world'
+            198:11 SLOT
+              198:12 NAME 'jTilt'
+            198:20 NAME 'bTable'
+          199:5 CHAIN
+            199:5 NAME 'world'
+            199:11 SLOT
+              199:12 NAME 'jPlane'
+            199:20 NAME 'bCarrier'
+          200:5 CHAIN
+            200:5 NAME 'world'
+            200:11 SLOT
+              200:12 NAME 'f_dash'
+            200:20 NAME 'bCarrier'
+          201:5 CHAIN
+            201:5 NAME 'world'
+            201:11 SLOT
+              201:12 NAME 'r_dash'
+            201:20 NAME 'bCarrier'
+          203:5 CHAIN
+            203:5 NAME 'bCarrier'
+            203:14 SLOT
+              203:15 NAME 'f_jSpin'
+            203:24 NAME 'f_bWhl'
+          204:5 CHAIN
+            204:5 NAME 'bCarrier'
+            204:14 SLOT
+              204:15 NAME 'r_jSpin'
+            204:24 NAME 'r_bWhl'
+          206:5 CHAIN
+            206:5 NAME 'f_bWhl'
+            206:12 SLOT
+              206:13 NAME 'f_brake'
+            206:22 NAME 'bCarrier'
+          207:5 CHAIN
+            207:5 NAME 'r_bWhl'
+            207:12 SLOT
+              207:13 NAME 'r_brake'
+            207:22 NAME 'bCarrier'
+          212:5 CHAIN
+            212:5 NAME 'f_bWhl'
+            212:12 SLOT
+              212:13 NAME 'f_tire'
+            212:21 NAME 'bTable'
+          213:5 CHAIN
+            213:5 NAME 'r_bWhl'
+            213:12 SLOT
+              213:13 NAME 'r_tire'
+            213:21 NAME 'bTable'
+      216:3 SCOPE
+        216:3 NAME 'signals'
+        216:11 BLOCK
+          217:5 DEFINITION
+            217:5 NAME 'brake'
+            217:16 ITEMS
+              217:16 NUMBER '1.0'
+          220:5 DEFINITION
+            220:5 NAME 'tilt'
+            220:16 ITEMS
+              220:16 ACCESS
+                220:16 ACCESS
+                  220:16 NAME 'jTilt'
+                  220:22 NAME 'angle'
+                220:28 NAME 'pos'
+          223:5 DEFINITION
+            223:5 NAME 'f_creep'
+            223:16 ITEMS
+              223:16 BINARY '-'
+                223:16 BINARY '-'
+                  223:16 BINARY '*'
+                    223:16 ACCESS
+                      223:16 ACCESS
+                        223:16 ACCESS
+                          223:16 NAME 'f_bWhl'
+                          223:23 NAME 'cg'
+                        223:26 NAME 'pos'
+                      223:30 NAME 'x'
+                    223:34 CALL
+                      223:34 NAME 'cos'
+                      223:38 NAME 'tilt'
+                  223:46 BINARY '*'
+                    223:46 ACCESS
+                      223:46 ACCESS
+                        223:46 ACCESS
+                          223:46 NAME 'f_bWhl'
+                          223:53 NAME 'cg'
+                        223:56 NAME 'pos'
+                      223:60 NAME 'z'
+                    223:64 CALL
+                      223:64 NAME 'sin'
+                      223:68 NAME 'tilt'
+                223:76 QUANTITY
+                  223:76 NUMBER '65'
+                  223:79 UNIT 'in'
+          224:5 DEFINITION
+            224:5 NAME 'r_creep'
+            224:16 ITEMS
+              224:16 BINARY '+'
+                224:16 BINARY '-'
+                  224:16 BINARY '*'
+                    224:16 ACCESS
+                      224:16 ACCESS
+                        224:16 ACCESS
+                          224:16 NAME 'r_bWhl'
+                          224:23 NAME 'cg'
+                        224:26 NAME 'pos'
+                      224:30 NAME 'x'
+                    224:34 CALL
+                      224:34 NAME 'cos'
+                      224:38 NAME 'tilt'
+                  224:46 BINARY '*'
+                    224:46 ACCESS
+                      224:46 ACCESS
+                        224:46 ACCESS
+                          224:46 NAME 'r_bWhl'
+                          224:53 NAME 'cg'
+                        224:56 NAME 'pos'
+                      224:60 NAME 'z'
+                    224:64 CALL
+                      224:64 NAME 'sin'
+                      224:68 NAME 'tilt'
+                224:76 QUANTITY
+                  224:76 NUMBER '65'
+                  224:79 UNIT 'in'
+          225:5 DEFINITION
+            225:5 NAME 'f_Fz'
+            225:16 ITEMS
+              225:16 ACCESS
+                225:16 NAME 'f_tire'
+                225:23 NAME 'Fz'
+          226:5 DEFINITION
+            226:5 NAME 'r_Fz'
+            226:16 ITEMS
+              226:16 ACCESS
+                226:16 NAME 'r_tire'
+                226:23 NAME 'Fz'
+          227:5 DEFINITION
+            227:5 NAME 'f_Fx'
+            227:16 ITEMS
+              227:16 ACCESS
+                227:16 NAME 'f_tire'
+                227:23 NAME 'Fx'
+          228:5 DEFINITION
+            228:5 NAME 'r_Fx'
+            228:16 ITEMS
+              228:16 ACCESS
+                228:16 NAME 'r_tire'
+                228:23 NAME 'Fx'
+          229:5 DEFINITION
+            229:5 NAME 'f_slide'
+            229:16 ITEMS
+              229:16 ACCESS
+                229:16 NAME 'f_tire'
+                229:23 NAME 'slide_fraction'
+      232:3 SCOPE
+        232:3 NAME 'drivers'
+        232:11 BLOCK
+          233:5 DRIVE
+            233:5 ACCESS
+              233:5 ACCESS
+                233:5 NAME 'jTilt'
+                233:11 NAME 'angle'
+              233:17 NAME 'pos'
+            233:24 NAME 'tiltProfile'
+          234:5 DRIVE
+            234:5 ACCESS
+              234:5 NAME 'f_brake'
+              234:13 NAME 'cmd'
+            234:24 NAME 'brake'
+          235:5 DRIVE
+            235:5 ACCESS
+              235:5 NAME 'r_brake'
+              235:13 NAME 'cmd'
+            235:24 NAME 'brake'
+  241:1 SIMULATION
+    241:12 BLOCK
+      242:3 DECLARATION
+        242:3 NAME 'horizon'
+        242:12 ITEMS
+          242:12 QUANTITY
+            242:12 NUMBER '14'
+            242:15 UNIT 's'
+      244:3 SCOPE
+        244:3 NAME 'outputs'
+        244:11 BLOCK
+          245:5 DECLARATION
+            245:5 NAME 'update'
+            245:13 ITEMS
+              245:13 QUANTITY
+                245:13 NUMBER '10'
+                245:16 UNIT 'ms'
+          246:5 REFERENCE
+            246:5 NAME 'tilt'
+          246:11 REFERENCE
+            246:11 NAME 'f_creep'
+          246:20 REFERENCE
+            246:20 NAME 'r_creep'
+          247:5 REFERENCE
+            247:5 NAME 'f_Fz'
+          247:11 REFERENCE
+            247:11 NAME 'r_Fz'
+          247:17 REFERENCE
+            247:17 NAME 'f_Fx'
+          247:23 REFERENCE
+            247:23 NAME 'r_Fx'
+          247:29 REFERENCE
+            247:29 NAME 'f_slide'

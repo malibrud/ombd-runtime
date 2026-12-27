@@ -30,7 +30,7 @@ extern "C" {
 /* The version of this interface. A driver checks ombd_version() against
  * it before anything else; it changes whenever a signature or the
  * description's layout does. */
-#define OMBD_ADAPTER_VERSION 1
+#define OMBD_ADAPTER_VERSION 2
 
 #ifdef OMBD_FUNCTION_PREFIX
 #define OMBD_PASTE2_( a, b ) a##b
@@ -51,8 +51,8 @@ extern "C" {
 typedef enum OmbdStatus
 {
     OMBD_OK           = 0,
-    OMBD_ERROR        = 1,   /* the engine failed: an exception, a solver that didn't converge,
-                              * an undefined signal with no `default:` (D73). It says why on stderr */
+    OMBD_ERROR        = 1,   /* the engine failed: an exception, or an undefined signal with no
+                              * `default:` (D73). It says why on stderr */
     OMBD_UNKNOWN_NAME = 2,   /* no knob, joint or input by that name */
 } OmbdStatus;
 
@@ -119,6 +119,10 @@ OMBD_API int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double 
 OMBD_API int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values );
 OMBD_API int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot );
 
+/* How many of the engine's steps so far ended before its solver converged. Such
+ * a step is kept and the run goes on, but its result can't be trusted. */
+OMBD_API int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *steps );
+
 /* The functions as pointers, for a driver that loads a model at run time. */
 typedef struct OmbdApi
 {
@@ -135,6 +139,7 @@ typedef struct OmbdApi
     int ( *getOutputs )( const OmbdInstance *instance, double *values );
     int ( *getJointDofs )( const OmbdInstance *instance, double *values );
     int ( *getDrift )( const OmbdInstance *instance, double *pos, double *rot );
+    int ( *getUnconverged )( const OmbdInstance *instance, long long *steps );
 } OmbdApi;
 
 #ifdef __cplusplus

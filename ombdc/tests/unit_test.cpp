@@ -62,3 +62,9 @@ int ut_reportTotals( void )
     printf( "  %d tests failed.\n", nFailed );
     return nFailed;
 }
+
+const char *test_fileName( const char *path )
+{
+    const char *slash = strrchr( path, '/' );
+    return slash != NULL ? slash + 1 : path;
+}

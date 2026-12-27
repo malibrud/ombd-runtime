@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U29) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U30) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -66,6 +66,7 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
 - **`build_model.bat <dir>\<model>`** compiles the two generated `.cpp` files into
   `<model>.dll` for `ombd_run.exe <model>.dll`. `build_model.bat <dir>\<model> static` links them
   with the driver into `<model>_run.exe`, under `OMBD_FUNCTION_PREFIX`. Plain `cl`, no CMake.
+- **`build_model.bat <dir>\<model> host <file.cpp>`** builds a host of your own over the engine layer alone.
 - **`build_model.bat`'s flags must match `cmake/ChronoImport.cmake`.** Both copy the installer's
   `ChronoTargets.cmake`. Keep the two in step.
 - **M1 (U16).** Run `backends\chrono\m1.bat` after `ombdc\build.bat`. It emits, builds and runs
@@ -111,6 +112,13 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   integration, and `m10_light.ombd`, a slipping gearbox whose input weighs nothing, likewise. It takes about two
   minutes, with its slow runs in parallel. Don't replace `PidLoad`'s `AT_LIMIT` with a plain switch: an output that
   stays at its limit would flip at every iteration.
+- **M11 (U30).** `backends\chrono\m11.bat` runs `Examples\wheeled\tire_slope.ombd`, the first tire, against a separate
+  integration of the whole rig. It also runs five test-only models: `m11_press.ombd`, wheels at rest; `m11_slip.ombd`, steady
+  slip; `m11_steer.ombd`, a sudden steer and a landing; `m11_free.ombd`, for zero momentum, through a host of its own,
+  `m11_host.cpp`; and `m11_sunk.ombd`, which must fail. It takes about two minutes. Don't replace the cubics that move the
+  bristles between grid points with straight lines: each step would lose some of the bend, at any step size.
+- **The driver warns when steps didn't converge (U30).** Don't tighten `SetAbsTolerances( 1e-6, 1e-4 )`: rounding would then
+  count good steps as failures.
 - **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a
   plain revolute then goes unstable. Even so there's a speed limit, which is Open in `Unreal.md`.
 

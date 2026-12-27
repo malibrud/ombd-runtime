@@ -436,7 +436,7 @@ void configureSolver( ChSystem &system )
     auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
     hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
     hht->SetMaxIters( 20 );
-    hht->SetAbsTolerances( 1e-10 );
+    hht->SetAbsTolerances( 1e-6, 1e-4 );    // of the accelerations, and of the joints' forces: below these, rounding decides whether a step converges (U30)
     hht->SetStepControl( false );
 }
 
@@ -478,6 +478,7 @@ void start( ChSystem &system )
 #include <string.h>
 
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/timestepper/ChTimestepperImplicit.h"
 
 using namespace chrono;
 
@@ -548,6 +549,7 @@ enum Kind
     JOINT_SPHERICAL,
     JOINT_UNIVERSAL,
     JOINT_DISTANCE,
+    JOINT_PLANAR,
 };
 
 // The angle between two directions, rad; robust near 0 and pi.
@@ -616,6 +618,11 @@ void drift( const ChLink &link, Kind kind, double *pos, double *rot )
         // Frame 1 is the base: its x pin stays square to the follower's y pin.
         *pos = gap.Length();
         *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case JOINT_PLANAR:
+        // Frame 1's origin stays in the plane, and the normals parallel.
+        *pos = fabs( gap.Dot( r2.GetAxisZ() ) );
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
         break;
     case JOINT_DISTANCE:
         break;
@@ -824,5 +831,12 @@ int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, doubl
     worstDrift( *m.fixed, JOINT_LOCK, pos, rot );
     worstDrift( *m.jLeft, JOINT_REVOLUTE, pos, rot );
     worstDrift( *m.jRight, JOINT_REVOLUTE, pos, rot );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *steps )
+{
+    auto stepper = std::dynamic_pointer_cast<ChTimestepperImplicit>( instance->system.GetTimestepper() );
+    *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }

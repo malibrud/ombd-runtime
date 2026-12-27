@@ -13,8 +13,8 @@
 // `ombdc --ir` prints it for tests and review; the dump is not a contract.
 //
 // Not implemented yet, each with its own error: nested systems (their
-// placement waits on instantiation, D218), tires,
-// maps as a driver's source, maps that aren't linear and clamped, neutral,
+// placement waits on instantiation, D218), soil and ground that isn't a plane,
+// maps that aren't linear and clamped, neutral,
 // controllers outside a system, frame ports (.att, .angvel), and signal
 // arithmetic on anything but scalars.
 
@@ -66,6 +66,7 @@ enum IrJointKind
     IR_JOINT_SPHERICAL,
     IR_JOINT_UNIVERSAL,
     IR_JOINT_DISTANCE,
+    IR_JOINT_PLANAR,
 
     IR_JOINT_KIND_COUNT          // the number of kinds; not a kind
 };
@@ -77,6 +78,7 @@ enum IrJointKind
 //   spherical   origin at `at:`; the axes are the root's
 //   universal   the joint frame of D208/D209: x the base body's pin, y the follower's
 //   distance    origin at p; `point` is q
+//   planar      origin at `at:`, x along `axis:`, z along `normal:`; u, v and the angle are along x, along y and about z (D96)
 struct IrJoint
 {
     const char        *name;
@@ -127,6 +129,56 @@ struct IrForce
     IrFrame      frame;          // bushing: root frame, at assembly, where it's unloaded; the rest are 0
     double       spring[6];      // N/m three times, then N·m/rad
     double       damper[6];      // N·s/m three times, then N·m·s/rad
+};
+
+// A body's `surface:` (§4.10): the rigid plane through `point`, fixed to the body.
+struct IrSurface
+{
+    uint32_t body;
+    double   point[3];           // m, root frame, at assembly
+    double   normal[3];          // unit, out of the ground
+    double   mu;                 // pavement's friction coefficient, at least 0
+};
+
+// A tire (§4.9, D86): a belt body that `spring` and `damper` hang on the wheel,
+// and a tread of bristles between the belt and the ground.
+//
+// The tire's frame doesn't turn with the wheel (D97): y is the wheel's spin axis,
+// x is y cross the ground's normal, and z is x cross y. In it, with u and θ the
+// belt's displacement and rotation vector from the wheel, and v and ω their
+// rates as the frame sees them, the belt gets the force -(spring u + damper v)
+// and the torque -(spring θ + damper ω) at its center, and the wheel the
+// opposite, at the same point.
+//
+// The tread (D111, D113, D237 to D239) is a surface of revolution about the belt's
+// y axis, of radius R(y): `radius` less `profile`, or with no profile a
+// half-circle as wide as the tire. Where the ground cuts it, at the offset y, the
+// patch is a strip of half length a(y), along which the pressure is
+// 1.5 pressure (1 - (x/a)²). A bristle comes in straight at one end of its strip,
+// its root moves back at the spin times the rolling radius, `radius` less a third
+// of the squash, and its tip stays on the ground until `shear` times its bend
+// reaches mu mu_scale times the pressure there: then it slides. The patch is
+// continuous: how finely a back end cuts it up is numerics (D238).
+struct IrTire
+{
+    const char *name;
+    uint32_t    length;
+    uint32_t    wheel;           // bodies
+    uint32_t    surface;         // into surfaces
+    double      center[3];       // m, root frame, at assembly: on the spin axis
+    double      axis[3];         // unit: the spin axis, the wheel's revolute's, sign included
+    double      pressure;        // Pa
+    double      radius;          // m, unloaded
+    double      width;           // m
+    double      beltMass;        // kg
+    double      beltSpin;        // kg·m², about the spin axis
+    double      beltTurn;        // about any line across it
+    double      spring[6];       // N/m three times, then N·m/rad
+    double      damper[6];       // N·s/m three times, then N·m·s/rad
+    double      shear[2];        // N/m³, along x and y
+    double      muScale;
+    bool        hasProfile;
+    uint32_t    profile;         // a map from y to the drop in radius, both m
 };
 
 // Dry friction (D75, D76), exactly as a brake and a clutch share it. With
@@ -290,6 +342,8 @@ enum IrSignalKind
     IR_SIGNAL_DOF,               // a joint DOF's .pos, .vel or .acc (§4.8)
     IR_SIGNAL_INPUT,             // an open signal, which the host sets (D80)
     IR_SIGNAL_SPIN,              // a rotor's spin about its axis, relative to a component's case (§4.8, D223)
+    IR_SIGNAL_TIRE,              // a tire's own measurement (§4.8, D118, D240)
+    IR_SIGNAL_MAP,               // map `map` of one axis at signal a (D95)
     IR_SIGNAL_COMPONENT,         // .x, .y or .z of signal a
     IR_SIGNAL_NEGATE,            // -a
     IR_SIGNAL_BINARY,            // a op b
@@ -322,6 +376,9 @@ struct IrSignal
     uint32_t     component;      // COMPONENT: 0, 1 or 2
     uint32_t     input;          // INPUT
     uint32_t     rotor;          // SPIN
+    uint32_t     tire;           // TIRE
+    const PortInfo *port;        // TIRE: which measurement
+    uint32_t     map;            // MAP
     uint32_t     output;         // HELD, CONTINUOUS: an index into controllerOutputs
     bool         partial;        // it may be undefined (D73), and nothing before its use catches that
     bool         checked;        // being undefined is a run-time error here: it has no `default:` (D73)
@@ -462,13 +519,15 @@ struct IrModel
     IrJoint  *joints;    uint32_t jointCount;
     IrForce  *forces;    uint32_t forceCount;
     IrBrake  *brakes;    uint32_t brakeCount;
+    IrSurface *surfaces; uint32_t surfaceCount;
+    IrTire   *tires;     uint32_t tireCount;
     IrRotor  *rotors;    uint32_t rotorCount;
     IrTie    *ties;      uint32_t tieCount;
     IrGear   *gears;     uint32_t gearCount;
     IrDifferential *differentials; uint32_t differentialCount;
     IrConverter *converters; uint32_t converterCount;
     IrClutch *clutches;  uint32_t clutchCount;   // lock-ups too
-    IrMap    *maps;      uint32_t mapCount;      // those the components use
+    IrMap    *maps;      uint32_t mapCount;      // those that something uses, once for each use
     IrEngine *engines;   uint32_t engineCount;
     IrController     *controllers;       uint32_t controllerCount;
     IrControllerPort *controllerInputs;  uint32_t controllerInputCount;

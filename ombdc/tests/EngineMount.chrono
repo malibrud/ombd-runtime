@@ -322,7 +322,7 @@ void configureSolver( ChSystem &system )
     auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
     hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
     hht->SetMaxIters( 20 );
-    hht->SetAbsTolerances( 1e-10 );
+    hht->SetAbsTolerances( 1e-6, 1e-4 );    // of the accelerations, and of the joints' forces: below these, rounding decides whether a step converges (U30)
     hht->SetStepControl( false );
 }
 
@@ -364,6 +364,7 @@ void start( ChSystem &system )
 #include <string.h>
 
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/timestepper/ChTimestepperImplicit.h"
 
 using namespace chrono;
 
@@ -519,5 +520,12 @@ int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, doubl
     *pos = 0;
     *rot = 0;
     (void)instance;
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *steps )
+{
+    auto stepper = std::dynamic_pointer_cast<ChTimestepperImplicit>( instance->system.GetTimestepper() );
+    *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }

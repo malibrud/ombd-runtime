@@ -336,6 +336,15 @@ static bool tryBindProperty( Loader *l, uint32_t unit, uint32_t item, uint32_t k
         return Loader_failAt( l, unit, keyToken, "'axes:' is stated only directly in a system; "
                                                  "a %s uses its system's axes (D219)", element->name );
     }
+    if ( property == NULL && element == &Catalog_surface && length == 4 && memcmp( key, "soil", 4 ) == 0 )
+    {
+        return Loader_failAt( l, unit, keyToken, "not implemented yet: soil; a surface is rigid, with 'z:' and 'mu:' (§4.10)" );
+    }
+    if ( property == NULL && element == &Catalog_tread && length == 2 && memcmp( key, "mu", 2 ) == 0 )
+    {
+        return Loader_failAt( l, unit, keyToken, "'mu' belongs to the ground, in its body's 'surface:'; a tread that grips more or less "
+                                                 "than usual on pavement says how many times as much, with 'mu_scale:' (§4.9, D239)" );
+    }
     if ( property == NULL )
     {
         return Loader_failAt( l, unit, keyToken, "'%.*s' is not a property of %s (§4)", (int)length, key, element->name );
@@ -376,14 +385,19 @@ static bool tryCheckPropertyShape( Loader *l, uint32_t unit, uint32_t statement,
     uint32_t key   = Loader_child( l, unit, statement );
     uint32_t value = Loader_next( l, unit, key );
 
-    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS || property->space == VALUE_CLUTCH )
+    const BlockInfo *own = PropertyInfo_block( property );
+    if ( own != NULL )
+    {
+        if ( Loader_kind( l, unit, value ) == NODE_BLOCK ) return true;
+        return Loader_failAt( l, unit, Loader_at( l, unit, value ), "'%s' takes a block, as in '%s: %s' (%s)", property->name, property->name,
+                              own->example, own->section );
+    }
+    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS )
     {
         if ( Loader_kind( l, unit, value ) == NODE_BLOCK ) return true;
         return Loader_failAt( l, unit, Loader_at( l, unit, value ), property->space == VALUE_BODY
                               ? "'%s' takes a block, as in '%s: { mass: 50 kg; cg: p; inertia: diag(2, 2, 2) kg-m2; }' (§4.5, D61)"
-                              : property->space == VALUE_RATIOS
-                              ? "'%s' takes a block, as in '%s: { 1: 3.5; 2: 2.1; R: -3.3; }' (§4.5, D59)"
-                              : "'%s' takes a block, as in '%s: { capacity: 400 N-m; }' (§4.5, D74)", property->name, property->name );
+                              : "'%s' takes a block, as in '%s: { 1: 3.5; 2: 2.1; R: -3.3; }' (§4.5, D59)", property->name, property->name );
     }
     if ( property->type == TYPE_MAP && Loader_kind( l, unit, value ) == NODE_TYPED_BLOCK )
     {
@@ -564,6 +578,7 @@ static bool tryMerge( Loader *l )
 //////////////////////////////////////////////////////////////////////////////
 
 static bool tryDeclareBlock( Loader *l, uint32_t unit, uint32_t block, uint32_t scope, BlockContext context, SeenProperties *seen );
+static bool tryBindOwnBlock( Loader *l, uint32_t unit, uint32_t statement );
 
 static bool tryDeclareBareBlock( Loader *l, uint32_t unit, uint32_t statement, uint32_t scope, BlockContext context, SeenProperties *seen )
 {
@@ -667,7 +682,8 @@ static bool tryDeclareDeclaration( Loader *l, uint32_t unit, uint32_t statement,
     if ( property != NULL )
     {
         if ( !tryBindProperty( l, unit, statement, token, element, BIND_ANY, seen, NULL ) ) return false;
-        return tryCheckPropertyShape( l, unit, statement, property );
+        if ( !tryCheckPropertyShape( l, unit, statement, property ) ) return false;
+        return property->space != VALUE_BLOCK || tryBindOwnBlock( l, unit, statement );
     }
 
     if ( length == 7 && memcmp( name, "gravity", 7 ) == 0 )
@@ -975,18 +991,20 @@ static bool tryBindRatios( Loader *l, uint32_t unit, uint32_t statement )
 static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const ElementInfo *type, BindMode mode,
                           SeenProperties *seen, uint32_t *lawCount );
 
-// `lockup: { capacity: 400 N-m; }` (§4.5, D74): a clutch's own properties.
-static bool tryBindClutch( Loader *l, uint32_t unit, uint32_t statement )
+// A property whose value is a block of properties of its own, as in
+// `lockup: { capacity: 400 N-m; }` (§4.5, D74) and a tire's `belt:` (§4.9, D93).
+static bool tryBindOwnBlock( Loader *l, uint32_t unit, uint32_t statement )
 {
-    SeenProperties seen = {};
-    uint32_t       key  = Loader_child( l, unit, statement );
-    if ( !tryBindBlock( l, unit, Loader_next( l, unit, key ), &Catalog_clutch, BIND_ANY, &seen, NULL ) ) return false;
-    for ( uint32_t i = 0 ; i < Catalog_clutch.propertyCount ; i++ )
+    const BlockInfo *block = PropertyInfo_block( Loader_info( l, unit, statement )->property );
+    SeenProperties   seen  = {};
+    uint32_t         key   = Loader_child( l, unit, statement );
+    if ( !tryBindBlock( l, unit, Loader_next( l, unit, key ), block->element, BIND_ANY, &seen, NULL ) ) return false;
+    for ( uint32_t i = 0 ; i < block->element->propertyCount ; i++ )
     {
-        const PropertyInfo *property = &Catalog_clutch.properties[i];
+        const PropertyInfo *property = &block->element->properties[i];
         if ( property->requirement != REQ_REQUIRED || seen.node[i] != 0 ) continue;
-        return Loader_failAt( l, unit, Loader_at( l, unit, key ), "'%s' is missing the required property '%s' (§4.5, D74)",
-                              Loader_info( l, unit, statement )->property->name, property->name );
+        return Loader_failAt( l, unit, Loader_at( l, unit, key ), "'%s' is missing the required property '%s' (%s)", block->property,
+                              property->name, block->section );
     }
     return true;
 }
@@ -1014,7 +1032,7 @@ static bool tryBindBlock( Loader *l, uint32_t unit, uint32_t block, const Elemen
         if ( !tryBindProperty( l, unit, s, Loader_node( l, unit, key )->token, type, mode, seen, lawCount ) ) return false;
         if ( !tryCheckPropertyShape( l, unit, s, Loader_info( l, unit, s )->property ) ) return false;
         if ( Loader_info( l, unit, s )->property->space == VALUE_RATIOS && !tryBindRatios( l, unit, s ) ) return false;
-        if ( Loader_info( l, unit, s )->property->space == VALUE_CLUTCH && !tryBindClutch( l, unit, s ) ) return false;
+        if ( Loader_info( l, unit, s )->property->space == VALUE_BLOCK && !tryBindOwnBlock( l, unit, s ) ) return false;
     }
     return true;
 }
@@ -1996,7 +2014,7 @@ static bool tryResolvePropertyValue( Loader *l, uint32_t unit, uint32_t value, c
     if ( property->space == VALUE_UNIT || property->space == VALUE_BASIS ) return true;   // units are checked with §3.5
     if ( property->space == VALUE_STATE ) return true;           // tryBindFsm has found it
     if ( property->space == VALUE_AXES ) return tryCheckAxesCode( l, unit, value );
-    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS || property->space == VALUE_CLUTCH )
+    if ( property->space == VALUE_BODY || property->space == VALUE_RATIOS || property->space == VALUE_BLOCK )
     {
         return Loader_failAt( l, unit, Loader_at( l, unit, value ), "'%s' takes a block, so its element is written in block form (§4.5)", property->name );
     }
@@ -2512,7 +2530,7 @@ static bool tryResolveStatement( Loader *l, uint32_t unit, uint32_t statement, u
         {
             return tryResolveBlock( l, unit, second, l->model->symbols[ info->symbol ].ownScope );
         }
-        if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_CLUTCH ) return tryResolveBlock( l, unit, second, scope );
+        if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_BLOCK ) return tryResolveBlock( l, unit, second, scope );
         if ( info->role == ROLE_PROPERTY && info->property->space == VALUE_RATIOS )
         {
             for ( uint32_t gear = Loader_child( l, unit, second ) ; gear != 0 ; gear = Loader_next( l, unit, gear ) )
@@ -2881,7 +2899,8 @@ uint32_t Model_findProperty( const Model *model, uint32_t element, const char *n
     const Node   *nodes = u->ast.nodes;
     uint32_t      value = nodes[ nodes[ s->node ].child ].next;
     uint32_t      rest  = nodes[ nodes[ value ].child ].next;            // a typed block's block, or the items after the head
-    uint32_t      first = nodes[ value ].kind == NODE_TYPED_BLOCK ? nodes[ rest ].child : rest;
+    uint32_t      first = nodes[ value ].kind == NODE_BLOCK ? nodes[ value ].child    // a body's
+                        : nodes[ value ].kind == NODE_TYPED_BLOCK ? nodes[ rest ].child : rest;
     for ( uint32_t p = first ; p != 0 ; p = nodes[ p ].next )
     {
         const NodeInfo *info = &u->info[ p ];

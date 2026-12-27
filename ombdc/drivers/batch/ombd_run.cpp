@@ -20,6 +20,9 @@
 // the joints with --joints, then the drift with --drift. Every value is SI,
 // in the frame the IR gives it.
 //
+// A step whose solver didn't converge is kept, and the run goes on. The driver
+// then says how many there were, on stderr, as the results can't be trusted.
+//
 // It knows nothing of any engine: the adapter brings the model's numerics
 // (U14's reference settings for Chrono). Single-threaded, so the same
 // options reproduce the same run.
@@ -65,19 +68,20 @@ static bool Run_number( const char *text, double *value )
 // The model linked in, under its OMBD_FUNCTION_PREFIX.
 static bool Run_bind( OmbdApi *api )
 {
-    api->version      = OMBD_NAME( ombd_version );
-    api->describe     = OMBD_NAME( ombd_describe );
-    api->instantiate  = OMBD_NAME( ombd_instantiate );
-    api->free         = OMBD_NAME( ombd_free );
-    api->setKnob      = OMBD_NAME( ombd_setKnob );
-    api->setInitial   = OMBD_NAME( ombd_setInitial );
-    api->start        = OMBD_NAME( ombd_start );
-    api->setInputs    = OMBD_NAME( ombd_setInputs );
-    api->step         = OMBD_NAME( ombd_step );
-    api->time         = OMBD_NAME( ombd_time );
-    api->getOutputs   = OMBD_NAME( ombd_getOutputs );
-    api->getJointDofs = OMBD_NAME( ombd_getJointDofs );
-    api->getDrift     = OMBD_NAME( ombd_getDrift );
+    api->version        = OMBD_NAME( ombd_version );
+    api->describe       = OMBD_NAME( ombd_describe );
+    api->instantiate    = OMBD_NAME( ombd_instantiate );
+    api->free           = OMBD_NAME( ombd_free );
+    api->setKnob        = OMBD_NAME( ombd_setKnob );
+    api->setInitial     = OMBD_NAME( ombd_setInitial );
+    api->start          = OMBD_NAME( ombd_start );
+    api->setInputs      = OMBD_NAME( ombd_setInputs );
+    api->step           = OMBD_NAME( ombd_step );
+    api->time           = OMBD_NAME( ombd_time );
+    api->getOutputs     = OMBD_NAME( ombd_getOutputs );
+    api->getJointDofs   = OMBD_NAME( ombd_getJointDofs );
+    api->getDrift       = OMBD_NAME( ombd_getDrift );
+    api->getUnconverged = OMBD_NAME( ombd_getUnconverged );
     return true;
 }
 
@@ -121,19 +125,20 @@ static bool Run_load( const char *path, OmbdApi *api )
     }
 
     bool ok = true;
-    *(void **)&api->version      = Run_find( library, path, "ombd_version", &ok );
-    *(void **)&api->describe     = Run_find( library, path, "ombd_describe", &ok );
-    *(void **)&api->instantiate  = Run_find( library, path, "ombd_instantiate", &ok );
-    *(void **)&api->free         = Run_find( library, path, "ombd_free", &ok );
-    *(void **)&api->setKnob      = Run_find( library, path, "ombd_setKnob", &ok );
-    *(void **)&api->setInitial   = Run_find( library, path, "ombd_setInitial", &ok );
-    *(void **)&api->start        = Run_find( library, path, "ombd_start", &ok );
-    *(void **)&api->setInputs    = Run_find( library, path, "ombd_setInputs", &ok );
-    *(void **)&api->step         = Run_find( library, path, "ombd_step", &ok );
-    *(void **)&api->time         = Run_find( library, path, "ombd_time", &ok );
-    *(void **)&api->getOutputs   = Run_find( library, path, "ombd_getOutputs", &ok );
-    *(void **)&api->getJointDofs = Run_find( library, path, "ombd_getJointDofs", &ok );
-    *(void **)&api->getDrift     = Run_find( library, path, "ombd_getDrift", &ok );
+    *(void **)&api->version         = Run_find( library, path, "ombd_version", &ok );
+    *(void **)&api->describe        = Run_find( library, path, "ombd_describe", &ok );
+    *(void **)&api->instantiate     = Run_find( library, path, "ombd_instantiate", &ok );
+    *(void **)&api->free            = Run_find( library, path, "ombd_free", &ok );
+    *(void **)&api->setKnob         = Run_find( library, path, "ombd_setKnob", &ok );
+    *(void **)&api->setInitial      = Run_find( library, path, "ombd_setInitial", &ok );
+    *(void **)&api->start           = Run_find( library, path, "ombd_start", &ok );
+    *(void **)&api->setInputs       = Run_find( library, path, "ombd_setInputs", &ok );
+    *(void **)&api->step            = Run_find( library, path, "ombd_step", &ok );
+    *(void **)&api->time            = Run_find( library, path, "ombd_time", &ok );
+    *(void **)&api->getOutputs      = Run_find( library, path, "ombd_getOutputs", &ok );
+    *(void **)&api->getJointDofs    = Run_find( library, path, "ombd_getJointDofs", &ok );
+    *(void **)&api->getDrift        = Run_find( library, path, "ombd_getDrift", &ok );
+    *(void **)&api->getUnconverged  = Run_find( library, path, "ombd_getUnconverged", &ok );
     return ok;
 }
 
@@ -382,6 +387,12 @@ int main( int argc, char *argv[] )
             break;
         }
         if ( n % every == 0 && !Run_writeRow( out, &api, d, instance, joints, drift, values ) ) status = 1;
+    }
+
+    long long unconverged = 0;
+    if ( api.getUnconverged( instance, &unconverged ) == OMBD_OK && unconverged > 0 )
+    {
+        fprintf( stderr, "%s: warning: %lld of the engine's steps didn't converge, so don't trust these results; try a smaller --step\n", d->model, unconverged );
     }
 
     if ( out != stdout ) fclose( out );

@@ -1,0 +1,86 @@
+// m11_steer.ombd -- a test of how a tire's force builds up (D86, D238, Unreal.md U30), not an example.
+//
+// On the same kind of rig as m11_slip.ombd, at a walking pace:
+//   - `steers` is turned by 4 degrees in 20 ms and later turned back: its force
+//     takes a while to follow, as the tire rolls;
+//   - `hops` rolls at an angle and brakes as its hub goes up and down, clear of the
+//     road and back: its patch grows and shrinks, and its force goes to zero and returns.
+//
+// Neither lag is a parameter: both come of the bristles' time in the patch.
+// m11_check.cpp follows single bristles, whose tips stay where they are on the road.
+
+gravity: [0, 0, 0] m/s2;
+
+system m11_steer {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    steers_c = (0, 0, 0.42);
+    hops_c   = (0, 1, 0.42);
+  }
+
+  bodies {
+    bRoad    { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 0.8; } }
+    steers_k { mass: 40 kg;  cg: steers_c;  inertia: diag(1, 1, 1) kg-m2; }
+    steers_w { mass: 40 kg;  cg: steers_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    hops_k   { mass: 40 kg;  cg: hops_c;    inertia: diag(1, 1, 1) kg-m2; }
+    hops_w   { mass: 40 kg;  cg: hops_c;    inertia: diag(1, 1.5, 1) kg-m2; }
+  }
+
+  maps {
+    road_way = map { in time: [0, 4] s; out x: [0, -8] m; }
+    steer    = map { in time: [0, 0.5, 0.52, 1.0, 1.02, 2] s; out angle: [0, 0, 4, 4, -1, -1] deg; }
+    height   = map { in time: [0, 0.5, 0.7, 0.9, 1.1, 1.3, 2] s; out z: [0, 0, 10, 40, 40, -5, -5] mm; }
+  }
+
+  tires {
+    tRig = tire {
+      pressure:        240 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 1e9, 1e9, 1e9 N/m ; 1e8, 1e8, 1e8 N-m/rad |];  damping: [| 3e5, 3e5, 3e5 N-s/m ; 3e4, 3e4, 3e4 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e7, 5e7] N/m3; }
+    }
+  }
+
+  joints {
+    jRoad:    prismatic, at: (0, 0, 0), axis: [1, 0, 0];
+    steers_s: revolute,  at: steers_c, axis: [0, 0, 1];
+    steers_j: revolute,  at: steers_c, axis: [0, 1, 0];
+    hops_s:   prismatic, at: hops_c,   axis: [0, 0, 1];
+    hops_j:   revolute,  at: hops_c,   axis: [-sin(2 deg), cos(2 deg), 0];
+    steers:   tRig, at: steers_c;
+    hops:     tRig, at: hops_c;
+  }
+
+  assembly {
+    world <jRoad>    bRoad;
+    world <steers_s> steers_k <steers_j> steers_w <steers> bRoad;
+    world <hops_s>   hops_k   <hops_j>   hops_w   <hops>   bRoad;
+  }
+
+  signals {
+    hop_ratio = hops.slip_ratio, default: 7;
+  }
+
+  drivers {
+    jRoad.disp.pos     <- road_way;
+    steers_s.angle.pos <- steer;
+    steers_j.angle.vel <- 4.545 rad/s;
+    hops_s.disp.pos    <- height;
+    hops_j.angle.vel   <- 4.4 rad/s;
+  }
+}
+
+simulation {
+  horizon: 2 s;
+  outputs {
+    update: 5 ms;
+    steers.Fx;  steers.Fy;  steers.Fz;  steers.Mz;
+    hops.Fx;    hops.Fy;    hops.Fz;    hops.Mz;    hops.patch_area;    hops.loaded_radius;
+    hop_ratio;
+  }
+}

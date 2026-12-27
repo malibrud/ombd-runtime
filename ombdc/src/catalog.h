@@ -3,7 +3,7 @@
 // The grammar is vocabulary-free, so the words `revolute` and `mass` first
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
-// §4.3, TSDA, bushing and brake, maps, and the driveline's `engine`, `torque_converter`,
+// §4.3, TSDA, bushing and brake, `tire` and a body's `surface:` (§4.9, §4.10), maps, and the driveline's `engine`, `torque_converter`,
 // `transmission`, `differential`, `clutch`, `shaft` and `fixed` (§4.5), and the controllers `fsm` and
 // `shift_logic` (§4.7). Only §4.1's built-in names are complete, because the no-shadowing rule needs
 // all of them.
@@ -22,7 +22,7 @@ enum ValueSpace
     VALUE_AXES,                  // a right-handed axis code, read letter by letter (§3.6, D219); `axes: FLU;`
     VALUE_BODY,                  // a block of a body's properties (§4.5, D61); `case: { mass: …; cg: …; inertia: …; }`
     VALUE_RATIOS,                // a block of `label: ratio` (§4.5, D59, D134); `ratios: { 1: 3.5; R: -3.3; }`
-    VALUE_CLUTCH,                // a block of a clutch's properties (§4.5, D74); `lockup: { capacity: …; }`
+    VALUE_BLOCK,                 // a block of properties of its own, which PropertyInfo_block gives; `lockup: { capacity: …; }` (D74)
     VALUE_BASIS,                 // the unit basis of a port (§3.9, D79); `speed: rpm;`
     VALUE_STATE,                 // one of an fsm's own states (§4.7, D150); `initial: open;`
     VALUE_RANGE,                 // `lo .. hi`, in the basis of a pid's output (§4.7, D79); `limits: 0 .. 1;`
@@ -64,6 +64,11 @@ enum ExpectedDimension
     DIM_TORQUE,                  // force·length, with no angle (D215)
     DIM_ANGULAR_SPEED,           // angle/time
     DIM_CAPACITY_FACTOR,         // angular speed per torque^½ (D58)
+    DIM_FORCE,
+    DIM_AREA,
+    DIM_ANGLE,
+    DIM_PRESSURE,                // force/length²
+    DIM_SHEAR_STIFFNESS,         // force/length³: a tread's stress per bend of its bristles (D113)
     DIM_RATE_OR_PERIOD,          // a frequency or a period, as `update:` takes (D77)
 
     DIM_COUNT                    // the number of entries; not an entry
@@ -107,6 +112,8 @@ enum PortKind
     PORT_OUTPUT,                 // a controller's signal output (§4.7)
     PORT_BOOL_OUTPUT,            // a `bool` one
     PORT_GEAR_OUTPUT,            // a gear, 1 to G
+    PORT_READING,                // a tire's own measurement, a scalar (§4.8, D118, D240)
+    PORT_FRAME,                  // a tire's `contact` frame (D118)
 };
 
 // A component's port (§4.5), addressed as `component.port`.
@@ -148,7 +155,7 @@ struct BuiltinValue
 // are required, and the type has only the line form (D152).
 //
 // A component is an element with ports that is no connector (§4.5). A brake is
-// a connector with one port, its command (§4.4). A controller, `fsm`, `shift_logic`
+// a connector with one port, its command (§4.4), and a tire one with measurements (§4.8). A controller, `fsm`, `shift_logic`
 // or `pid`, is a component with signal ports alone and no housing (§4.7).
 // Its ports come from its text, so each one gets a copy of its type's entry
 // with ports of its own, which the loader makes; the entry's properties are shared.
@@ -178,6 +185,9 @@ extern const ElementInfo Catalog_outputs;      // `outputs { }` in `simulation` 
 extern const PropertyInfo Catalog_valueDefault; // `name = expr, default: v;` (§3.8, D73)
 extern const ElementInfo Catalog_map;          // §4.6: its axis lines are checked apart from its properties
 extern const ElementInfo Catalog_clutch;       // §4.5: a `lockup:` block has its properties (D74)
+extern const ElementInfo Catalog_surface;      // §4.10: a body's `surface:` block
+extern const ElementInfo Catalog_tread;        // §4.9
+extern const ElementInfo Catalog_tire;
 extern const ElementInfo Catalog_fsm;          // §4.7: without its ports; its `inputs`, `outputs` and `states` are blocks, not properties
 extern const ElementInfo Catalog_shiftLogic;   // §4.7: without its ports, too
 extern const ElementInfo Catalog_pid;          // the same
@@ -189,6 +199,17 @@ extern const char *const Catalog_builtinFunctions[];
 extern const uint32_t    Catalog_builtinFunctionCount;
 extern const ElementInfo *const Catalog_types[];
 extern const uint32_t    Catalog_typeCount;
+
+// The properties that a VALUE_BLOCK property's block takes, with an example of one
+// and the section that defines it. For a property of another space, NULL.
+struct BlockInfo
+{
+    const char        *property;
+    const ElementInfo *element;
+    const char        *example;
+    const char        *section;
+};
+const BlockInfo *PropertyInfo_block( const PropertyInfo *property );
 
 // Is `name` one of the property's own labels?
 bool PropertyInfo_hasLabel( const PropertyInfo *property, const char *name, uint32_t length );

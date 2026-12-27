@@ -1998,6 +1998,20 @@ static bool tryInferPortPath( Checker *c, Site site, uint32_t node, const Symbol
 {
     uint32_t at = Checker_at( c, site.unit, node );
     if ( ElementInfo_isController( component->type ) ) return tryInferControllerPort( c, site, node, component, port, count );
+    if ( port->kind == PORT_FRAME )
+    {
+        return Checker_failAt( c, site.unit, at, "not implemented yet: reading the frame '%.*s.%s'", (int)component->length, component->name, port->name );
+    }
+    if ( port->kind == PORT_READING )                            // a tire's (§4.8, D240)
+    {
+        if ( count > 1 )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[1] ), "'%.*s.%s' is a scalar, which has no members (§4.8)",
+                                   (int)component->length, component->name, port->name );
+        }
+        Checker_setValue( c, site.unit, node, TYPE_SCALAR, ExpectedDimension_value( port->dimension ) );
+        return true;
+    }
     if ( port->kind != PORT_ROTATIONAL )
     {
         return Checker_failAt( c, site.unit, at, "not implemented yet: reading '%.*s.%s', a signal input",
@@ -2596,6 +2610,30 @@ static bool tryCheckSpeedRatioMap( Checker *c, Site site, uint32_t value, const 
                            "and '%.*s' has %s (§4.5, D58)", property->name, (int)map->length, map->name, axes == 1 ? "one with a dimension" : "more than one" );
 }
 
+// A tire's `profile:` (§4.9, D111): one `in` axis `y`, a length, and an `out`
+// named `drop`. Its values are checked as the IR is lowered.
+static bool tryCheckProfileMap( Checker *c, Site site, uint32_t value )
+{
+    const Symbol *map    = &c->model->symbols[ Checker_mapRoot( c, Checker_info( c, site.unit, value )->symbol ) ];
+    Dimension     length = ExpectedDimension_value( DIM_LENGTH );
+    uint32_t      axes   = 0;
+    bool          named  = true;
+    for ( uint32_t a = Checker_child( c, map->unit, Checker_mapBlock( c, map ) ) ; a != 0 ; a = Checker_next( c, map->unit, a ) )
+    {
+        if ( Checker_kind( c, map->unit, a ) != NODE_AXIS ) continue;
+        bool     isIn = Checker_isIn( c, map->unit, a );
+        uint32_t name = Checker_node( c, map->unit, Checker_child( c, map->unit, a ) )->token;
+        named = named && Checker_tokenIs( c, map->unit, name, isIn ? "y" : "drop" );
+        if ( !isIn ) continue;
+        axes++;
+        named = named && Dimension_equal( &Checker_value( c, map->unit, Checker_axisGrid( c, map->unit, a ) )->dimension, &length );
+    }
+    if ( axes == 1 && named ) return true;
+    return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "'profile' takes a map with 'in y:', the distance to the side of the "
+                           "tire's middle, and 'out drop:', how much less the radius is there, both lengths; '%.*s' isn't one (§4.9, D111)",
+                           (int)map->length, map->name );
+}
+
 // A spatial property (§4.4): a half of each dimension, the linear one first (D64).
 static bool tryCheckSpatialProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
 {
@@ -2665,6 +2703,10 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
     {
         return Checker_failAt( c, site.unit, at, "not implemented yet: thresholds that vary, as with the throttle; '%s:' takes a list of speeds (§4.7, D81)", property->name );
     }
+    if ( v->type == TYPE_MAP && ( property == &Catalog_surface.properties[0] || property == &Catalog_surface.properties[1] ) )
+    {
+        return Checker_failAt( c, site.unit, at, "not implemented yet: a surface whose '%s' varies from place to place; it takes one value (§4.10, D91)", property->name );
+    }
     if ( v->type != property->type )
     {
         char type[64];
@@ -2697,13 +2739,14 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
         return Checker_failAt( c, site.unit, at, "'%s' takes dimension %s, and this has dimension %s (§3.5)", property->name, want, got );
     }
     if ( property->type == TYPE_MAP && property->dimension == DIM_TORQUE ) return tryCheckTorqueMap( c, site, value );
+    if ( property->type == TYPE_MAP && property->dimension == DIM_LENGTH ) return tryCheckProfileMap( c, site, value );
     if ( property->type == TYPE_MAP ) return tryCheckSpeedRatioMap( c, site, value, property );
     return true;
 }
 
 static bool tryCheckBlock( Checker *c, uint32_t unit, uint32_t block, uint32_t scope );
 
-// `key: value;`, or a component's `case:`, `ratios:` or `lockup:` block (§4.5).
+// `key: value;`, or a block, as a component's `case:` or `ratios:` (§4.5) and a tire's `belt:` (§4.9).
 static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement )
 {
     const NodeInfo *info  = Checker_info( c, site.unit, statement );
@@ -2713,7 +2756,7 @@ static bool tryCheckPropertyStatement( Checker *c, Site site, uint32_t statement
     {
         return tryCheckBlock( c, site.unit, items, c->model->symbols[ info->symbol ].ownScope );
     }
-    if ( info->property->space == VALUE_CLUTCH ) return tryCheckBlock( c, site.unit, items, site.scope );
+    if ( info->property->space == VALUE_BLOCK ) return tryCheckBlock( c, site.unit, items, site.scope );
     if ( info->property->space == VALUE_RATIOS )
     {
         static const PropertyInfo typesGearRatio = { "ratio", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE, NULL };
@@ -2836,6 +2879,11 @@ static bool tryCheckPortDriver( Checker *c, Site site, uint32_t target, const Sy
     if ( port->kind == PORT_OUTPUT || port->kind == PORT_BOOL_OUTPUT || port->kind == PORT_GEAR_OUTPUT )
     {
         return Checker_failAt( c, site.unit, Checker_at( c, site.unit, target ), "'%.*s.%s' is an output, and '<-' binds only a signal input (§3.7)",
+                               (int)s->length, s->name, port->name );
+    }
+    if ( port->kind == PORT_READING || port->kind == PORT_FRAME )
+    {
+        return Checker_failAt( c, site.unit, Checker_at( c, site.unit, target ), "'%.*s.%s' is a measurement, and '<-' binds only a signal input (§3.7)",
                                (int)s->length, s->name, port->name );
     }
     if ( port->kind != PORT_SIGNAL && !takesBool )

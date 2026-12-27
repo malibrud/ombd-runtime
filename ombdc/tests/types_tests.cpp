@@ -764,6 +764,26 @@ static TypeErrorCase typeErrorCases[] =
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nx = c.input;\n}", 5, 5, "not implemented yet: reading 'c.input', a signal input" },
     { "system s {\nu: open;\n}\nsimulation {\nu <- 1 m;\n}", 5, 6, "the open signal 'u' takes a dimensionless scalar, and this is a scalar of dimension L (§3.8, D80, D217)" },
     { "system s {\nu: open;\n}\nsimulation {\nu <- [1, 2, 3];\n}", 5, 6, "the open signal 'u' takes a dimensionless scalar, and this is a list[3] of dimension 1 (§3.8, D80, D217)" },
+
+    // tires and the ground (§4.9, §4.10)
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", "pressure: 240 N; unloaded_radius: 450 mm; section_width: 300 mm; " TEST_TIRE_BELT TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 39,
+      "'pressure' takes dimension L-1 M T-2, and this has dimension L M T-2" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5] N/m2; } ", "" ), 4, 283,
+      "'shear_stiffness' takes dimension L-2 M T-2, and this has dimension L-1 M T-2" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE, "t.Fz <- 1 N;" ), 6, 1,
+      "'t.Fz' is a measurement, and '<-' binds only a signal input (§3.7)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE, "x = t.Fz.pos;" ), 6, 10,
+      "'t.Fz' is a scalar, which has no members (§4.8)" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE, "x = t.grip;" ), 6, 7,
+      "the tire 't' has no port 'grip'" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE, "x = t.contact;" ), 6, 5,
+      "not implemented yet: reading the frame 't.contact'" },
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE, "x = t.Fz + 1 m;" ), 6, 10,
+      "the units of '+' must agree, and these are L M T-2 and L (§3.4)" },
+    { TEST_TIRE_RIG( "q = map { in x: [-150, 150] mm; out drop: [0, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
+      "'profile' takes a map with 'in y:', the distance to the side of the tire's middle, and 'out drop:', how much less the radius is there, both lengths; 'q' isn't one (§4.9, D111)" },
+    { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; out z: [0, 1] m; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 3, 85,
+      "not implemented yet: a surface whose 'z' varies from place to place; it takes one value (§4.10, D91)" },
 };
 
 static void test_typeErrorCases( void )
@@ -814,7 +834,7 @@ static void test_goldenTypes( const char *examplesDir, const char *goldenDir, co
     char modelPath[1024];
     char goldenPath[1024];
     snprintf( modelPath,  sizeof( modelPath ),  "%s/%s.ombd",  examplesDir, name );
-    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.types", goldenDir,   name );
+    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.types", goldenDir,   test_fileName( name ) );
 
     Source source;
     Source golden;
@@ -874,5 +894,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenTypes( examplesDir, goldenDir, "AutoShift" );
     test_goldenTypes( examplesDir, goldenDir, "SpeedHold" );
+    test_goldenTypes( examplesDir, goldenDir, "wheeled/tire_slope" );
     ut_endModule();
 }

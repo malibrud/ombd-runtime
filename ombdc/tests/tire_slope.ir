@@ -1,0 +1,61 @@
+system 0 tireSlopeTest axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.80694)
+body 1 bCarrier system 0 mass 2267.96185 cg (0 0 0.762) inertia (1170.5586137168 0 0) (0 4096.9551480088 0) (0 0 4389.594801438)
+body 2 f_bWhl system 0 mass 45.359237 cg (1.651 0 0.4699) inertia (0.5852793068584 0 0) (0 1.0242387870022 0) (0 0 0.5852793068584)
+body 3 r_bWhl system 0 mass 45.359237 cg (-1.651 0 0.4699) inertia (0.5852793068584 0 0) (0 1.0242387870022 0) (0 0 0.5852793068584)
+body 4 bTable system 0 mass 907.18474 cg (0 0 -0.0508) inertia (585.2793068584 0 0) (0 585.2793068584 0) (0 0 1170.5586137168)
+joint 0 jTilt revolute world -> bTable origin (0 0 0) x (1 0 0) y (0 0 -1) z (0 1 0)
+joint 1 jPlane planar world -> bCarrier origin (0 0 0) x (1 0 0) y (0 0 -1) z (0 1 0)
+joint 2 f_jSpin revolute bCarrier -> f_bWhl origin (1.651 0 0.4699) x (1 0 0) y (0 0 -1) z (0 1 0)
+joint 3 r_jSpin revolute bCarrier -> r_bWhl origin (-1.651 0 0.4699) x (1 0 0) y (0 0 -1) z (0 1 0)
+force 0 f_dash TSDA world -> bCarrier p1 (1.651 0 2.286) p2 (1.651 0 0.762) rate 0 damping 14010.14681971811 free 1.524
+force 1 r_dash TSDA world -> bCarrier p1 (-1.651 0 2.286) p2 (-1.651 0 0.762) rate 0 damping 14010.14681971811 free 1.524
+surface 0 on bTable point (0 0 0) normal (0 0 1) mu 0.85
+tire 0 f_tire f_bWhl -> surface 0 center (1.651 0 0.4699) axis (0 1 0) pressure 241316.50526089262 radius 0.4699 width 0.3175 belt mass 18.143694800000002 spin 3.3653560144358 turn 1.69730998988936 shear 67861784.38157836 54289427.50526269 mu scale 1 stiffness (1401014.681971811 700507.3409859055 1401014.681971811) ; (67790.89741657 67790.89741657 67790.89741657) damping (3502.5367049295273 2626.9025286971455 3502.5367049295273) ; (282.4620725690417 282.4620725690417 282.4620725690417) profile round
+tire 1 r_tire r_bWhl -> surface 0 center (-1.651 0 0.4699) axis (0 1 0) pressure 241316.50526089262 radius 0.4699 width 0.3175 belt mass 18.143694800000002 spin 3.3653560144358 turn 1.69730998988936 shear 67861784.38157836 54289427.50526269 mu scale 1 stiffness (1401014.681971811 700507.3409859055 1401014.681971811) ; (67790.89741657 67790.89741657 67790.89741657) damping (3502.5367049295273 2626.9025286971455 3502.5367049295273) ; (282.4620725690417 282.4620725690417 282.4620725690417) profile round
+brake f_brake f_bWhl -> bCarrier axis (0 1 0) capacity 2259.6965805523337 cmd #3
+brake r_brake r_bWhl -> bCarrier axis (0 1 0) capacity 2259.6965805523337 cmd #3
+map 0 tiltProfile linear clamp in [0 3 4 5 6 7 8 9 14] out [0 0 0.017453292519943295 0.06981317007977318 0.1308996938995747 0.19198621771937624 0.24434609527920614 0.2617993877991494 0.2617993877991494]
+signal 1 = time : scalar T
+signal 2 = map 0 (#1) : scalar A
+signal 3 brake = 1 : scalar 1
+signal 4 tilt = jTilt.angle.pos : scalar A
+signal 5 = f_bWhl (1.651 0 0.4699).pos in tireSlopeTest : point L
+signal 6 = #5.x : scalar L
+signal 7 = cos(#4) : scalar 1
+signal 8 = #6 * #7 : scalar L
+signal 9 = f_bWhl (1.651 0 0.4699).pos in tireSlopeTest : point L
+signal 10 = #9.z : scalar L
+signal 11 = sin(#4) : scalar 1
+signal 12 = #10 * #11 : scalar L
+signal 13 = #8 - #12 : scalar L
+signal 14 = 1.651 : scalar L
+signal 15 f_creep = #13 - #14 : scalar L
+signal 16 = r_bWhl (-1.651 0 0.4699).pos in tireSlopeTest : point L
+signal 17 = #16.x : scalar L
+signal 18 = cos(#4) : scalar 1
+signal 19 = #17 * #18 : scalar L
+signal 20 = r_bWhl (-1.651 0 0.4699).pos in tireSlopeTest : point L
+signal 21 = #20.z : scalar L
+signal 22 = sin(#4) : scalar 1
+signal 23 = #21 * #22 : scalar L
+signal 24 = #19 - #23 : scalar L
+signal 25 = 1.651 : scalar L
+signal 26 r_creep = #24 + #25 : scalar L
+signal 27 f_Fz = f_tire.Fz : scalar L M T-2
+signal 28 r_Fz = r_tire.Fz : scalar L M T-2
+signal 29 f_Fx = f_tire.Fx : scalar L M T-2
+signal 30 r_Fx = r_tire.Fx : scalar L M T-2
+signal 31 f_slide = f_tire.slide_fraction : scalar 1
+driver jTilt.angle.pos <- #2
+output tilt <- #4
+output f_creep <- #15
+output r_creep <- #26
+output f_Fz <- #27
+output r_Fz <- #28
+output f_Fx <- #29
+output r_Fx <- #30
+output f_slide <- #31
+horizon 14
+output period 0.01

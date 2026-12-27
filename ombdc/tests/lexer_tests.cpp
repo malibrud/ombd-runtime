@@ -623,7 +623,7 @@ static void test_goldenDump( const char *examplesDir, const char *goldenDir, con
     char modelPath[1024];
     char goldenPath[1024];
     snprintf( modelPath,  sizeof( modelPath ),  "%s/%s.ombd",   examplesDir, name );
-    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.tokens", goldenDir,   name );
+    snprintf( goldenPath, sizeof( goldenPath ), "%s/%s.tokens", goldenDir,   test_fileName( name ) );
 
     Source model;
     Source golden;
@@ -681,5 +681,6 @@ void lexer_ut( const char *examplesDir, const char *goldenDir )
     test_goldenDump( examplesDir, goldenDir, "ClutchBrake" );
     test_goldenDump( examplesDir, goldenDir, "AutoShift" );
     test_goldenDump( examplesDir, goldenDir, "SpeedHold" );
+    test_goldenDump( examplesDir, goldenDir, "wheeled/tire_slope" );
     ut_endModule();
 }
