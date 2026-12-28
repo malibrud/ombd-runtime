@@ -18,21 +18,17 @@
 //     nothing with any back end, and it is far closer than the report's plots allow. So a wrong model
 //     and a wrong back end can be told apart: a back end's mistake misses both.
 //
-// The report's vertical case isn't a test on its own: the shock's stop, whose stiffness the report
-// doesn't give, was worked out from it. The other five cases are.
+// The shock's stop is the one input the report doesn't spell out in full: it gives the stiffness, the
+// length and the shape of the easing, but not how they go together (pp. 34 to 39). What is used here
+// has no number of its own. All 146 forces that it is judged by agree.
 //
 // Exit status: 0 if everything matches, 1 if not, 2 on bad input.
 
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "tacom.h"
 
-static const double ReportRoom   = 20;       // lbf: the largest miss is 16.5, on numbers up to 19,197
-static const double ReportMedian = 1;        // lbf: half the numbers are within 0.4
+static const double ReportRoom   = 8;        // lbf: the largest miss is 6.8, on numbers up to 19,197
+static const double ReportMedian = 0.5;      // lbf: half the numbers are within 0.33
 static const double StaticsRoom  = 0.05;     // lbf
-static const double PoundForce   = 4.4482216152605;    // N
-static const double Inch         = 0.0254;             // m
 
 enum { LOADS = 8, FORCES = 5 };              // 2,500 to 20,000 lbf by 2,500
 
@@ -105,24 +101,6 @@ struct Settled
     double drift;                            // lbf: the most any force still moved in the last 0.1 s
 };
 
-enum { MAX_COLUMNS = 256 };
-
-static int CSV_split( char *line, char **fields )
-{
-    int count = 0;
-    for ( char *field = strtok( line, ",\r\n" ) ; field != NULL && count < MAX_COLUMNS ; field = strtok( NULL, ",\r\n" ) ) fields[count++] = field;
-    return count;
-}
-
-static int CSV_find( char *const *names, int count, const char *name )
-{
-    for ( int i = 0 ; i < count ; i++ )
-    {
-        if ( strcmp( names[i], name ) == 0 ) return i;
-    }
-    return -1;
-}
-
 static bool tryReadRun( const char *path, Settled *run )
 {
     static char header[16384], line[16384];
@@ -186,28 +164,6 @@ static bool tryReadRun( const char *path, Settled *run )
 //////////////////////////////////////////////////////////////////////////////
 
 // Inches and pounds, in the example's axes: x forward, y left, z up.
-struct Vec
-{
-    double x, y, z;
-};
-
-static Vec    operator+( Vec a, Vec b ) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
-static Vec    operator-( Vec a, Vec b ) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
-static Vec    operator*( double k, Vec a ) { return { k * a.x, k * a.y, k * a.z }; }
-static double dot( Vec a, Vec b ) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-static Vec    cross( Vec a, Vec b ) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
-static double length( Vec a ) { return sqrt( dot( a, a ) ); }
-static Vec    unit( Vec a ) { return ( 1 / length( a ) ) * a; }
-
-// v turned by the rotation vector r.
-static Vec turn( Vec r, Vec v )
-{
-    double angle = length( r );
-    if ( angle < 1e-15 ) return v;
-    Vec n = ( 1 / angle ) * r;
-    return cos( angle ) * v + sin( angle ) * cross( n, v ) + ( ( 1 - cos( angle ) ) * dot( n, v ) ) * n;
-}
-
 static const Vec upperPivot = { -162.380, -18.195, 39.655 }, upperJoint = { -169.370, -28.170, 39.270 };
 static const Vec lowerPivot = { -170.770, -12.090, 30.770 }, lowerJoint = { -169.370, -30.965, 26.120 };
 static const Vec rodOuter   = { -164.066, -32.327, 30.405 }, rodInner   = { -161.980, -16.380, 33.080 };
@@ -216,20 +172,24 @@ static const Vec shockLow   = { -174.597, -21.415, 29.259 }, shockUp    = { -174
 static const Vec hub        = { -169.370, -38.815, 29.735 };
 static const Vec upperCenter = { -165.875, -23.1825, 39.4625 }, lowerCenter = { -170.770, -21.5275, 28.4450 };
 
-static const double gravityRatio = 386.1 / 386.08858267716535;       // the model's gravity over the standard one
 static const double upperWeight = 12.008 * gravityRatio, lowerWeight = 35.985 * gravityRatio, wheelWeight = 194.826 * gravityRatio;
 static const double torqueArm = 16.355;      // in
 static const double toe       = 0.247 * 3.14159265358979323846 / 180;
 
-// What the shock's stop pushes with, lbf, at a length, in.
+// What the shock's stop pushes with, lbf, at a length, in: 150,000 lbf/in from 12.76 in, eased in by
+// a cubic from 1/8 in before to 1/8 in after.
+static double stopLaw( double l )
+{
+    double x = 12.885 - l, t = fmin( x / 0.25, 1 );
+    return x <= 0 ? 0 : 150000 * x * t * t * ( 3 - 2 * t );
+}
+
+// The model's map has a point every 0.0125 in, with straight lines between them. So does this.
 static double stopPush( double l )
 {
-    static const double at[8]   = { 12.6236, 12.6592, 12.6850, 12.7100, 12.7358, 12.7663, 12.8116, 12.8292 };
-    static const double push[8] = {   39198,   33036,   26876,   20723,   14579,    8452,    2362,       0 };
-    if ( l >= at[7] ) return 0;
-    int i = 0;
-    while ( i < 6 && l > at[i + 1] ) i++;
-    return push[i] + ( push[i + 1] - push[i] ) * ( l - at[i] ) / ( at[i + 1] - at[i] );
+    if ( l >= 12.885 || l <= 12.635 ) return stopLaw( l );
+    double at = floor( ( l - 12.635 ) / 0.0125 ) * 0.0125 + 12.635;
+    return stopLaw( at ) + ( stopLaw( at + 0.0125 ) - stopLaw( at ) ) * ( l - at ) / 0.0125;
 }
 
 enum { UNKNOWNS = 12 };
@@ -293,36 +253,6 @@ static void residuals( const double *u, double vertical, double forward, double 
     r[11] = upper.x / 10000;
 }
 
-// Solve a x = b in place, with pivoting.
-static void solveLinear( double a[UNKNOWNS][UNKNOWNS], double *b )
-{
-    for ( int k = 0 ; k < UNKNOWNS ; k++ )
-    {
-        int best = k;
-        for ( int i = k + 1 ; i < UNKNOWNS ; i++ ) best = fabs( a[i][k] ) > fabs( a[best][k] ) ? i : best;
-        for ( int j = 0 ; j < UNKNOWNS ; j++ )
-        {
-            double keep = a[k][j];
-            a[k][j]     = a[best][j];
-            a[best][j]  = keep;
-        }
-        double keep = b[k];
-        b[k]        = b[best];
-        b[best]     = keep;
-        for ( int i = k + 1 ; i < UNKNOWNS ; i++ )
-        {
-            double m = a[i][k] / a[k][k];
-            for ( int j = k ; j < UNKNOWNS ; j++ ) a[i][j] -= m * a[k][j];
-            b[i] -= m * b[k];
-        }
-    }
-    for ( int k = UNKNOWNS - 1 ; k >= 0 ; k-- )
-    {
-        for ( int j = k + 1 ; j < UNKNOWNS ; j++ ) b[k] -= a[k][j] * b[j];
-        b[k] /= a[k][k];
-    }
-}
-
 // Newton's method from the pose in `u`, with its slopes by differences.
 static bool tryBalance( double *u, double vertical, double forward, double outward )
 {
@@ -342,7 +272,7 @@ static bool tryBalance( double *u, double vertical, double forward, double outwa
             u[j] = keep;
             for ( int i = 0 ; i < UNKNOWNS ; i++ ) slope[i][j] = ( more[i] - less[i] ) / 2e-7;
         }
-        solveLinear( slope, r );
+        solveLinear( UNKNOWNS, slope[0], r );
         double largest = fmax( fabs( r[0] ), fabs( r[1] ) );                 // the arms' turns, rad
         double part    = largest > 0.02 ? 0.02 / largest : 1;
         for ( int i = 0 ; i < UNKNOWNS ; i++ ) u[i] -= part * r[i];
@@ -378,19 +308,6 @@ static bool trySolve( const Case &kase, Settled *run )
 //////////////////////////////////////////////////////////////////////////////
 // The comparisons
 //////////////////////////////////////////////////////////////////////////////
-
-static int compare( const void *a, const void *b )
-{
-    double x = *(const double *)a, y = *(const double *)b;
-    return x < y ? -1 : x > y;
-}
-
-static double median( double *values, int count )
-{
-    if ( count == 0 ) return 0;
-    qsort( values, count, sizeof( double ), compare );
-    return ( values[ ( count - 1 ) / 2 ] + values[ count / 2 ] ) / 2;
-}
 
 int main( int argc, char **argv )
 {
