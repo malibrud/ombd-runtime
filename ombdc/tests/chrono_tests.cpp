@@ -637,5 +637,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "AutoShift" );
     test_goldenChrono( examplesDir, goldenDir, "SpeedHold" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/tire_slope" );
+    test_goldenChrono( examplesDir, goldenDir, "wheeled/hmmwv" );
     ut_endModule();
 }

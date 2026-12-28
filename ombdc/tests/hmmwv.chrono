@@ -1,0 +1,3013 @@
+//// hmmwv_chrono.h
+// hmmwv_chrono.h -- hmmwv.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone. Every number is SI, in the root system's frame
+// (U19), which is Chrono's absolute frame here: each body starts with its
+// reference frame at its cg and its axes along the root's.
+//
+//     hmmwv::Model model;                 // must outlive the system's use of it
+//     hmmwv::build( system, &model );     // adds the model to a ChSystem you own
+//     hmmwv::configureSolver( system );   // optional: the reference settings (U14)
+//     hmmwv::start( system );             // the starting state, before the first step
+//     step( system, &model, h );       // not DoStepDynamics: the controllers' samples split it
+
+#pragma once
+#include <memory>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkDistance.h"
+#include "chrono/physics/ChLinkMotorLinearPosition.h"
+#include "chrono/physics/ChLinkTSDA.h"
+#include "chrono/physics/ChLoad.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/physics/ChShaft.h"
+#include "chrono/physics/ChShaftBodyConstraint.h"
+#include "chrono/physics/ChShaftsGearbox.h"
+#include "chrono/physics/ChShaftsPlanetary.h"
+#include "chrono/physics/ChSystem.h"
+
+namespace hmmwv {
+
+// What an open differential adds to the shafts it joins (D51, D225): massless
+// shafts, and the gears between them. Shaft speeds are absolute, and its law is
+// relative to its case, so two of the shafts carry the case's own spin.
+struct Differential
+{
+    std::shared_ptr<chrono::ChShaft> caseInput;   // the case's spin about the input's axis
+    std::shared_ptr<chrono::ChShaft> caseOutput;  // and about the outputs'
+    std::shared_ptr<chrono::ChShaft> pinion;      // the input's spin relative to the case
+    std::shared_ptr<chrono::ChShaft> carrier;     // about the outputs' axis
+    std::shared_ptr<chrono::ChShaftBodyRotation> caseInputTie;
+    std::shared_ptr<chrono::ChShaftBodyRotation> caseOutputTie;
+    std::shared_ptr<chrono::ChShaftsPlanetary> relative;    // pinion = input - caseInput
+    std::shared_ptr<chrono::ChShaftsPlanetary> finalDrive;  // carrier - caseOutput = pinion / ratio
+    std::shared_ptr<chrono::ChShaftsPlanetary> split;       // left + right = 2 carrier
+};
+
+// The model's parts, by their names in hmmwv.ombd. build() fills it.
+struct Model
+{
+    // Bodies. world is fixed.
+    std::shared_ptr<chrono::ChBody> world;
+    std::shared_ptr<chrono::ChBody> bGround;
+    std::shared_ptr<chrono::ChBody> bChassis;
+    std::shared_ptr<chrono::ChBody> bRack;
+    std::shared_ptr<chrono::ChBody> lf_bUCA;
+    std::shared_ptr<chrono::ChBody> lf_bLCA;
+    std::shared_ptr<chrono::ChBody> lf_bUpr;
+    std::shared_ptr<chrono::ChBody> lf_bWhl;
+    std::shared_ptr<chrono::ChBody> rf_bUCA;
+    std::shared_ptr<chrono::ChBody> rf_bLCA;
+    std::shared_ptr<chrono::ChBody> rf_bUpr;
+    std::shared_ptr<chrono::ChBody> rf_bWhl;
+    std::shared_ptr<chrono::ChBody> lr_bUCA;
+    std::shared_ptr<chrono::ChBody> lr_bLCA;
+    std::shared_ptr<chrono::ChBody> lr_bUpr;
+    std::shared_ptr<chrono::ChBody> lr_bWhl;
+    std::shared_ptr<chrono::ChBody> rr_bUCA;
+    std::shared_ptr<chrono::ChBody> rr_bLCA;
+    std::shared_ptr<chrono::ChBody> rr_bUpr;
+    std::shared_ptr<chrono::ChBody> rr_bWhl;
+    std::shared_ptr<chrono::ChBody> engine_case;
+    std::shared_ptr<chrono::ChBody> converter_case;
+    std::shared_ptr<chrono::ChBody> gearbox_case;
+    std::shared_ptr<chrono::ChBody> transfer_case;
+    std::shared_ptr<chrono::ChBody> diffFront_case;
+    std::shared_ptr<chrono::ChBody> diffRear_case;
+    std::shared_ptr<chrono::ChBody> lf_hub_case;
+    std::shared_ptr<chrono::ChBody> rf_hub_case;
+    std::shared_ptr<chrono::ChBody> lr_hub_case;
+    std::shared_ptr<chrono::ChBody> rr_hub_case;
+
+    // Joints: kind, base -> follower.
+    std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> bGround
+    std::shared_ptr<chrono::ChLinkMotorLinearPosition> jRack;  // prismatic, bChassis -> bRack; driven at .pos
+    std::shared_ptr<chrono::ChLinkMateGeneric> lf_jUCA;  // revolute, bChassis -> lf_bUCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> lf_jUBJ;  // spherical, lf_bUCA -> lf_bUpr
+    std::shared_ptr<chrono::ChLinkMateGeneric> lf_jLCA;  // revolute, bChassis -> lf_bLCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> lf_jLBJ;  // spherical, lf_bLCA -> lf_bUpr
+    std::shared_ptr<chrono::ChLinkDistance> lf_jTie;  // distance, lf_bUpr -> bRack
+    std::shared_ptr<chrono::ChLinkMateGeneric> lf_jSpin;  // revolute, lf_bUpr -> lf_bWhl
+    std::shared_ptr<chrono::ChLinkMateGeneric> rf_jUCA;  // revolute, bChassis -> rf_bUCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> rf_jUBJ;  // spherical, rf_bUCA -> rf_bUpr
+    std::shared_ptr<chrono::ChLinkMateGeneric> rf_jLCA;  // revolute, bChassis -> rf_bLCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> rf_jLBJ;  // spherical, rf_bLCA -> rf_bUpr
+    std::shared_ptr<chrono::ChLinkDistance> rf_jTie;  // distance, rf_bUpr -> bRack
+    std::shared_ptr<chrono::ChLinkMateGeneric> rf_jSpin;  // revolute, rf_bUpr -> rf_bWhl
+    std::shared_ptr<chrono::ChLinkMateGeneric> lr_jUCA;  // revolute, bChassis -> lr_bUCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> lr_jUBJ;  // spherical, lr_bUCA -> lr_bUpr
+    std::shared_ptr<chrono::ChLinkMateGeneric> lr_jLCA;  // revolute, bChassis -> lr_bLCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> lr_jLBJ;  // spherical, lr_bLCA -> lr_bUpr
+    std::shared_ptr<chrono::ChLinkDistance> lr_jTie;  // distance, lr_bUpr -> bChassis
+    std::shared_ptr<chrono::ChLinkMateGeneric> lr_jSpin;  // revolute, lr_bUpr -> lr_bWhl
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jUCA;  // revolute, bChassis -> rr_bUCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jUBJ;  // spherical, rr_bUCA -> rr_bUpr
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jLCA;  // revolute, bChassis -> rr_bLCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jLBJ;  // spherical, rr_bLCA -> rr_bUpr
+    std::shared_ptr<chrono::ChLinkDistance> rr_jTie;  // distance, rr_bUpr -> bChassis
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jSpin;  // revolute, rr_bUpr -> rr_bWhl
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed;  // lock, engine.case -> converter.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed_2;  // lock, converter.case -> gearbox.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed_3;  // lock, gearbox.case -> transfer.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed_4;  // lock, bChassis -> diffFront.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed_5;  // lock, bChassis -> diffRear.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed_6;  // lock, lf_bUpr -> lf_hub.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed_7;  // lock, rf_bUpr -> rf_hub.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed_8;  // lock, lr_bUpr -> lr_hub.case
+    std::shared_ptr<chrono::ChLinkMateGeneric> fixed_9;  // lock, rr_bUpr -> rr_hub.case
+
+    // Force elements: left body -> right.
+    std::shared_ptr<chrono::ChLinkTSDA> lf_coil;  // TSDA, lf_bLCA -> bChassis
+    std::shared_ptr<chrono::ChLinkTSDA> lf_shock;  // TSDA, lf_bLCA -> bChassis
+    std::shared_ptr<chrono::ChLinkTSDA> rf_coil;  // TSDA, rf_bLCA -> bChassis
+    std::shared_ptr<chrono::ChLinkTSDA> rf_shock;  // TSDA, rf_bLCA -> bChassis
+    std::shared_ptr<chrono::ChLinkTSDA> lr_coil;  // TSDA, lr_bLCA -> bChassis
+    std::shared_ptr<chrono::ChLinkTSDA> lr_shock;  // TSDA, lr_bLCA -> bChassis
+    std::shared_ptr<chrono::ChLinkTSDA> rr_coil;  // TSDA, rr_bLCA -> bChassis
+    std::shared_ptr<chrono::ChLinkTSDA> rr_shock;  // TSDA, rr_bLCA -> bChassis
+    std::shared_ptr<chrono::ChLoadCustomMultiple> engineMount;  // bushing, bChassis -> engine.case
+    std::shared_ptr<chrono::ChLoadCustomMultiple> transMount;  // bushing, bChassis -> transfer.case
+
+    // Brakes: wheel -> carrier.
+    std::shared_ptr<chrono::ChLoadCustomMultiple> lf_brake;  // lf_bWhl -> lf_bUpr
+    std::shared_ptr<chrono::ChLoadCustomMultiple> rf_brake;  // rf_bWhl -> rf_bUpr
+    std::shared_ptr<chrono::ChLoadCustomMultiple> lr_brake;  // lr_bWhl -> lr_bUpr
+    std::shared_ptr<chrono::ChLoadCustomMultiple> rr_brake;  // rr_bWhl -> rr_bUpr
+
+    // Tires: a hidden belt, the sidewall that hangs it on its wheel, and its tread on the ground.
+    std::shared_ptr<chrono::ChBody> lf_tire_belt;
+    std::shared_ptr<chrono::ChLoadCustomMultiple> lf_tire_sidewall;  // lf_bWhl -> the belt
+    std::shared_ptr<chrono::ChLoadCustomMultiple> lf_tire_tread;  // the belt -> bGround
+    std::shared_ptr<chrono::ChBody> rf_tire_belt;
+    std::shared_ptr<chrono::ChLoadCustomMultiple> rf_tire_sidewall;  // rf_bWhl -> the belt
+    std::shared_ptr<chrono::ChLoadCustomMultiple> rf_tire_tread;  // the belt -> bGround
+    std::shared_ptr<chrono::ChBody> lr_tire_belt;
+    std::shared_ptr<chrono::ChLoadCustomMultiple> lr_tire_sidewall;  // lr_bWhl -> the belt
+    std::shared_ptr<chrono::ChLoadCustomMultiple> lr_tire_tread;  // the belt -> bGround
+    std::shared_ptr<chrono::ChBody> rr_tire_belt;
+    std::shared_ptr<chrono::ChLoadCustomMultiple> rr_tire_sidewall;  // rr_bWhl -> the belt
+    std::shared_ptr<chrono::ChLoadCustomMultiple> rr_tire_tread;  // the belt -> bGround
+
+    // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
+    std::shared_ptr<chrono::ChShaft> engine_crank;
+    std::shared_ptr<chrono::ChShaft> converter_turbine;
+    std::shared_ptr<chrono::ChShaft> gearbox_output;
+    std::shared_ptr<chrono::ChShaft> transfer_left;
+    std::shared_ptr<chrono::ChShaft> transfer_right;
+    std::shared_ptr<chrono::ChShaft> diffFront_left;
+    std::shared_ptr<chrono::ChShaft> diffFront_right;
+    std::shared_ptr<chrono::ChShaft> diffRear_left;
+    std::shared_ptr<chrono::ChShaft> diffRear_right;
+    std::shared_ptr<chrono::ChShaft> lf_hub_output;
+    std::shared_ptr<chrono::ChShaft> rf_hub_output;
+    std::shared_ptr<chrono::ChShaft> lr_hub_output;
+    std::shared_ptr<chrono::ChShaft> rr_hub_output;
+    std::shared_ptr<chrono::ChShaftBodyRotation> lf_hub_output_lf_bWhl;  // lf_hub_output turns with lf_bWhl
+    std::shared_ptr<chrono::ChShaftBodyRotation> rf_hub_output_rf_bWhl;  // rf_hub_output turns with rf_bWhl
+    std::shared_ptr<chrono::ChShaftBodyRotation> lr_hub_output_lr_bWhl;  // lr_hub_output turns with lr_bWhl
+    std::shared_ptr<chrono::ChShaftBodyRotation> rr_hub_output_rr_bWhl;  // rr_hub_output turns with rr_bWhl
+    std::shared_ptr<chrono::ChLoadCustomMultiple> gearbox;  // the transmission between converter_turbine and gearbox_output, which can slip
+    std::shared_ptr<chrono::ChShaftsGearbox> lf_hub;  // in 1: diffFront_left -> lf_hub_output
+    std::shared_ptr<chrono::ChShaftsGearbox> rf_hub;  // in 1: diffFront_right -> rf_hub_output
+    std::shared_ptr<chrono::ChShaftsGearbox> lr_hub;  // in 1: diffRear_left -> lr_hub_output
+    std::shared_ptr<chrono::ChShaftsGearbox> rr_hub;  // in 1: diffRear_right -> rr_hub_output
+    Differential transfer;  // gearbox_output -> transfer_left, transfer_right
+    Differential diffFront;  // transfer_left -> diffFront_left, diffFront_right
+    Differential diffRear;  // transfer_right -> diffRear_left, diffRear_right
+    std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
+    std::shared_ptr<chrono::ChLoadCustomMultiple> converter;  // the torque converter between engine_crank and converter_turbine
+    std::shared_ptr<chrono::ChLoadCustomMultiple> converter_lockup;  // the lock-up clutch between engine_crank and converter_turbine
+
+    // What holds the generated loads.
+    std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    // Controllers: what each holds between its samples, and how many it has taken.
+    int shifter = 1;  // its gear
+    int lockupCtl = 0;  // its state: 0 open, 1 locked
+    long long samples[2] = {};
+
+    // Continuous pids: the integral of each is the speed of a shaft that is no part of the driveline.
+    std::shared_ptr<chrono::ChShaft> idleGov;
+
+    // Inputs, which the host writes before start() and before each step (D80, U22):
+    // the model's open signals, dimensionless, held through the step.
+    double throttle = 0;
+    double brake = 0;
+    double steer = 0;
+};
+
+// The model has no `outputs` dataset (D82).
+const int outputCount = 0;
+
+// Add the model to `system`, as authored and at rest (D32): gravity, then the
+// bodies, joints, force elements, driveline and brakes, then the tires. Its drivers read `model` as the system runs.
+void build( chrono::ChSystem &system, Model *model );
+
+// The reference solver settings (U14, U23): HHT with light numerical damping,
+// and a direct sparse solver. Optional, and numerics only (D35, D102).
+// Settings of your own must refresh the Jacobian at every iteration, as these do,
+// or a brake or clutch may fail to converge as it starts to slip (U27).
+void configureSolver( chrono::ChSystem &system );
+
+// The starting state's accelerations. Call it once, after build() and any
+// change to the starting position, before the first step: HHT reads them,
+// and left at zero the whole run lags by half a step (U21).
+void start( chrono::ChSystem &system );
+
+// Put each tire's belt where it rests on its wheel. Call it after any change to the
+// starting position, and before start().
+void placeTires( Model *model );
+
+// Advance the system by h, instead of DoStepDynamics. A step that a controller's
+// sample falls inside is split there, so h needn't fit the samples (U28). A sample
+// at the step's end is taken by the next step: outputs() then still gives the
+// values from before it (D231).
+void step( chrono::ChSystem &system, Model *model, double h );
+
+}  // namespace hmmwv
+
+//// hmmwv_chrono.cpp
+// hmmwv_chrono.cpp -- hmmwv.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone; hmmwv_chrono.h says how to use it.
+
+#include "hmmwv_chrono.h"
+
+#include <math.h>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "chrono/functions/ChFunctionLambda.h"
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+
+using namespace chrono;
+
+namespace hmmwv {
+
+namespace {
+
+// The contact patch of a tire on a rigid plane (D86, D111, D113, D237, D238). The
+// tread is continuous; this grid is how finely it's cut up here (U30).
+const int PATCH_ROWS = 8, PATCH_CELLS = 32;
+
+// The tread shape: how far the radius drops at a lateral offset from the
+// middle (D111). With no profile, a half-circle as wide as the tire.
+struct TireShape
+{
+    double        radius;                    // unloaded, m
+    double        width;                     // m
+    int           count;                     // the profile's points, or 0 for none
+    const double *offsets;                   // -width/2 to width/2, m
+    const double *drops;                     // m, linear between them
+
+    double radiusAt( double y ) const
+    {
+        if ( count == 0 )
+        {
+            double r = 0.5 * width;
+            return radius - r + sqrt( fmax( r * r - y * y, 0 ) );
+        }
+        int i = 0;
+        while ( i < count - 2 && y > offsets[i + 1] ) i++;
+        return radius - drops[i] - ( drops[i + 1] - drops[i] ) * ( y - offsets[i] ) / ( offsets[i + 1] - offsets[i] );
+    }
+};
+
+// Where the tread cuts the ground plane. The ground is `lean * y + height` from
+// the spin axis, measured in the wheel's own plane, at the lateral offset y.
+struct PatchPlace
+{
+    bool       known    = false;             // it has been worked out: the tire was somewhere
+    bool       touching = false;
+    ChVector3d origin;                       // under the tire's center, in the ground body's frame
+    ChVector3d x, y;                         // forward and to the side, there too
+    double     angle  = 0;                   // the belt's turn about its axis, from x, rad
+    double     height = 0;
+    double     lean   = 0;
+    double     cosine = 1;                   // of the camber angle
+    double     low = 0, high = 0;            // the patch's lateral ends
+
+    double heightAt( double offset ) const { return height + lean * offset; }
+
+    double halfLength( const TireShape &shape, double offset ) const
+    {
+        double r = shape.radiusAt( offset ), h = heightAt( offset );
+        return r > h ? sqrt( r * r - h * h ) : 0;
+    }
+
+    void findEnds( const TireShape &shape )
+    {
+        double half = 0.5 * shape.width;
+        touching = false;
+        if ( shape.count == 0 )
+        {
+            // The line `height + lean y` against the circle's lower half.
+            double down = height - shape.radius + half;            // from the circle's center to the ground
+            double s    = 1 + lean * lean;
+            double root = half * half * s - down * down;
+            if ( root <= 0 && down >= 0 ) return;                  // clear of the ground
+            root     = sqrt( fmax( root, 0 ) );
+            if ( root == 0 )                                       // or all of it is below
+            {
+                low      = -half;
+                high     = half;
+                touching = true;
+                return;
+            }
+            low      = ( -down * lean - root ) / s;
+            high     = ( -down * lean + root ) / s;
+            if ( down - lean * half < 0 ) low  = -half;            // over half the width deep there
+            if ( down + lean * half < 0 ) high = half;
+            touching = high > low;
+            return;
+        }
+        double last = 0;
+        for ( int i = 0 ; i < shape.count ; i++ )
+        {
+            double depth = shape.radius - shape.drops[i] - heightAt( shape.offsets[i] );
+            if ( i > 0 && ( last > 0 ) != ( depth > 0 ) )
+            {
+                double cross = shape.offsets[i - 1] + ( shape.offsets[i] - shape.offsets[i - 1] ) * last / ( last - depth );
+                if ( depth > 0 && !touching ) low = cross;
+                else if ( depth <= 0 ) high = cross;
+                touching = true;
+            }
+            if ( depth > 0 )
+            {
+                if ( i == 0 ) low = shape.offsets[0];
+                high     = shape.offsets[i];
+                touching = true;
+            }
+            last = depth;
+        }
+    }
+};
+
+// The tread's bristles: how far each one's root has moved from its tip, along the
+// place's x and y. Rows run across the patch, and cells from its rear to its front.
+struct PatchState
+{
+    PatchPlace place;
+    ChVector3d bend[PATCH_ROWS][PATCH_CELLS];     // m; z unused
+};
+
+// What the ground does to the tire, at the place's origin, along its x, y and the normal.
+struct PatchLoad
+{
+    ChVector3d force, moment;
+    double     area = 0, sliding = 0;             // m2: the patch, and how much of it slides
+    double     width = 0;                         // m
+};
+
+struct TirePatch
+{
+    TireShape shape;
+    double    pressure;                      // Pa
+    double    stiffness[2];                  // Pa/m, along x and y
+    double    grip;                          // the friction coefficient
+
+    // The rows, from -1 to 1 across the patch, and how much of it each stands for:
+    // Gauss-Legendre's 8 points s, moved to (3 s - s^3) / 2. That crowds them at the
+    // edges, where the rows' length may fall to nothing as a square root does.
+    static double gauss( int row )
+    {
+        static const double at[4] = { 0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363 };
+        return row < 4 ? -at[3 - row] : at[row - 4];
+    }
+    static double node( int row ) { return 0.5 * gauss( row ) * ( 3 - gauss( row ) * gauss( row ) ); }
+    static double weight( int row )
+    {
+        static const double w[4] = { 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763 };
+        return ( row < 4 ? w[3 - row] : w[row - 4] ) * 1.5 * ( 1 - gauss( row ) * gauss( row ) );
+    }
+
+    // The patch's area, and its moment about the middle, as the rows would be measured
+    // across the tire. A profile's corners would fall between the rows, so go from one of
+    // its points to the next, and only as far as the ground cuts it.
+    void measure( const PatchPlace &place, double *area, double *tilt ) const
+    {
+        *area = *tilt = 0;
+        for ( int i = 0 ; i < shape.count - 1 ; i++ )
+        {
+            double y0 = shape.offsets[i], y1 = shape.offsets[i + 1];
+            double d0 = shape.radius - shape.drops[i] - place.heightAt( y0 ), d1 = shape.radius - shape.drops[i + 1] - place.heightAt( y1 );
+            if ( d0 <= 0 && d1 <= 0 ) continue;
+            double cut = d0 * d1 < 0 ? y0 + ( y1 - y0 ) * d0 / ( d0 - d1 ) : 0;
+            if ( d0 < 0 ) y0 = cut;
+            if ( d1 < 0 ) y1 = cut;
+            for ( int j = 0 ; j < PATCH_ROWS ; j++ )
+            {
+                double y    = 0.5 * ( y0 + y1 ) + 0.5 * ( y1 - y0 ) * node( j );
+                double part = ( y1 - y0 ) * weight( j ) * place.halfLength( shape, y );
+                *area += part;
+                *tilt += part * y;
+            }
+        }
+    }
+
+    // The radius the tire rolls on.
+    double rollingRadius( const PatchPlace &place ) const { return shape.radius - fmax( shape.radius - place.height, 0 ) / 3; }
+
+    // A lateral offset among the rows of `was`: the bend there is a mix of four rows'.
+    // It's a cubic whose slope at each row is a parabola's through its neighbors. The
+    // patch widens and narrows a little at every step, and straight lines between the
+    // rows would lose some of the bend each time.
+    struct RowMix
+    {
+        int    first;
+        double part[4];
+    };
+    static RowMix rowsAt( const PatchState &was, double y )
+    {
+        double v = ( 2 * y - was.place.low - was.place.high ) / ( was.place.high - was.place.low );
+        int    j = 0;
+        while ( j < PATCH_ROWS - 2 && v > node( j + 1 ) ) j++;
+        RowMix mix  = { j - 1, { 0, 0, 0, 0 } };
+        double wide = node( j + 1 ) - node( j );
+        double g    = fmin( fmax( ( v - node( j ) ) / wide, 0 ), 1 );
+        double rise = g * ( 1 - g ) * ( 1 - g ) * wide, fall = -g * g * ( 1 - g ) * wide;      // what the two slopes add
+        mix.part[1] = ( 1 + 2 * g ) * ( 1 - g ) * ( 1 - g );
+        mix.part[2] = g * g * ( 3 - 2 * g );
+        for ( int end = 0 ; end < 2 ; end++ )
+        {
+            int    middle = j + end < 1 ? 1 : j + end > PATCH_ROWS - 2 ? PATCH_ROWS - 2 : j + end;
+            double n[3]   = { node( middle - 1 ), node( middle ), node( middle + 1 ) };
+            for ( int k = 0 ; k < 3 ; k++ )
+            {
+                double p = n[( k + 1 ) % 3], q = n[( k + 2 ) % 3];
+                mix.part[middle - 1 + k - mix.first] += ( end == 0 ? rise : fall ) * ( 2 * node( j + end ) - p - q ) / ( ( n[k] - p ) * ( n[k] - q ) );
+            }
+        }
+        return mix;
+    }
+
+    // A bristle's bend in `was`, among these rows and at the fraction u of the half
+    // length, -1 to 1. Bristles come in straight, so the bend falls to nothing at the ends.
+    ChVector3d bendAt( const PatchState &was, const RowMix &mix, double u ) const
+    {
+        // A cubic through the cells too (Catmull-Rom), as each step moves the bristles by
+        // part of a cell. Past an end the bend goes on with its sign turned, which makes it
+        // nothing there.
+        double     c = 0.5 * ( u + 1 ) * PATCH_CELLS - 0.5;
+        int        i = (int)floor( c );
+        double     f = c - i;
+        double     cubic[4] = { 0.5 * f * ( -1 + f * ( 2 - f ) ), 1 + 0.5 * f * f * ( 3 * f - 5 ), 0.5 * f * ( 1 + f * ( 4 - 3 * f ) ), 0.5 * f * f * ( f - 1 ) };
+        ChVector3d bend( 0, 0, 0 );
+        for ( int n = 0 ; n < 4 ; n++ )
+        {
+            int    at   = i - 1 + n;
+            double sign = at < 0 || at >= PATCH_CELLS ? -1 : 1;
+            at    = at < 0 ? -1 - at : at >= PATCH_CELLS ? 2 * PATCH_CELLS - 1 - at : at;
+            for ( int k = 0 ; k < 4 ; k++ )
+            {
+                if ( mix.part[k] != 0 ) bend += was.bend[mix.first + k][at] * ( sign * cubic[n] * mix.part[k] );
+            }
+        }
+        return bend;
+    }
+
+    // From `was` to where the tire is now: bend the bristles, let those past their
+    // grip slide, and add up what they and the pressure do. `now` may be null.
+    PatchLoad press( const PatchState &was, const PatchPlace &place, PatchState *now ) const
+    {
+        PatchLoad load;
+        if ( now != nullptr ) now->place = place;
+        if ( !place.touching ) return load;
+
+        double roll   = rollingRadius( place );
+        double turn   = was.place.known ? remainder( place.angle - was.place.angle, 2 * CH_PI ) : 0;
+        double passed = roll * turn;                               // how far the tread has gone back through the patch
+        double sine   = place.lean * place.cosine;                 // the spin axis along the normal
+        double cross  = 0;                                         // the moment of the forward stresses about the middle
+
+        load.width = ( place.high - place.low ) / place.cosine;
+        double fit = 1;                                            // makes the rows' area right, for a profile
+        double area = 0, tilt = 0;
+        if ( shape.count > 0 )
+        {
+            measure( place, &area, &tilt );
+            for ( int j = 0 ; j < PATCH_ROWS ; j++ )
+            {
+                fit += ( place.high - place.low ) * weight( j ) * place.halfLength( shape, 0.5 * ( place.low + place.high ) + 0.5 * ( place.high - place.low ) * node( j ) );
+            }
+            fit = fit > 1 ? area / ( fit - 1 ) : 1;
+        }
+        for ( int j = 0 ; j < PATCH_ROWS ; j++ )
+        {
+            double y    = 0.5 * ( place.low + place.high ) + 0.5 * ( place.high - place.low ) * node( j );
+            double a    = place.halfLength( shape, y );
+            double side = y / place.cosine;
+            double wide = 0.5 * load.width * weight( j ) * fit;
+            double cell = 2 * a / PATCH_CELLS;
+            double push = pressure * 2 * a * wide;
+            load.force.z()  += push;
+            load.moment.x() += side * push;
+            load.area       += 2 * a * wide;
+
+            double aWas  = was.place.touching ? was.place.halfLength( shape, y ) : 0;
+            RowMix mix   = was.place.touching ? rowsAt( was, y ) : RowMix();
+            for ( int i = 0 ; i < PATCH_CELLS ; i++ )
+            {
+                double     u = -1 + ( 2 * i + 1.0 ) / PATCH_CELLS;
+                double     x = u * a;
+                ChVector3d bend( 0, 0, 0 );
+                if ( was.place.known )
+                {
+                    // Its root was `passed` further forward. It may have come in on the way.
+                    double before = x + passed, part = 1;
+                    if ( fabs( before ) >= aWas )
+                    {
+                        double edge = before > 0 ? 1 : -1;
+                        double met  = edge * passed + a - aWas;
+                        part = met > 0 ? fmin( fmax( ( a - edge * x ) / met, 0 ), 1 ) : 0;
+                    }
+                    else
+                    {
+                        ChVector3d kept = bendAt( was, mix, before / aWas );
+                        ChVector3d held = was.place.x * kept.x() + was.place.y * kept.y();
+                        bend = ChVector3d( held.Dot( place.x ), held.Dot( place.y ), 0 );
+                    }
+                    ChVector3d moved = place.origin + place.x * x + place.y * side
+                                     - was.place.origin - was.place.x * before - was.place.y * side;
+                    bend.x() += part * moved.Dot( place.x );
+                    bend.y() += part * ( moved.Dot( place.y ) + sine * turn * ( x + 0.5 * passed ) );
+                }
+
+                // Coulomb friction: a bristle past its limit slides against its own stress.
+                double limit = grip * 1.5 * pressure * ( 1 - u * u );
+                double tx = stiffness[0] * bend.x(), ty = stiffness[1] * bend.y();
+                double size = sqrt( tx * tx + ty * ty );
+                if ( size > limit )
+                {
+                    double s = 0;                                  // how far it slides, over its stress
+                    for ( int n = 0 ; n < 30 ; n++ )
+                    {
+                        double px = tx / ( 1 + s * stiffness[0] ), py = ty / ( 1 + s * stiffness[1] );
+                        double p  = sqrt( px * px + py * py );
+                        if ( p <= limit * ( 1 + 1e-12 ) ) break;
+                        double slope = ( px * px * stiffness[0] / ( 1 + s * stiffness[0] ) + py * py * stiffness[1] / ( 1 + s * stiffness[1] ) ) / p;
+                        s += ( p / limit - 1 ) * p / slope;        // Newton on 1/p, exact when the two are equal
+                    }
+                    bend.x() /= 1 + s * stiffness[0];
+                    bend.y() /= 1 + s * stiffness[1];
+                    tx = stiffness[0] * bend.x();
+                    ty = stiffness[1] * bend.y();
+                    if ( size > limit * ( 1 + 1e-9 ) ) load.sliding += cell * wide;    // not by rounding alone
+                }
+                if ( now != nullptr ) now->bend[j][i] = bend;
+                double fx = -tx * cell * wide, fy = -ty * cell * wide;
+                load.force.x()  += fx;
+                load.force.y()  += fy;
+                load.moment.z() += x * fy - side * fx;
+                cross           += side * fx;
+            }
+        }
+
+        if ( shape.count > 0 ) load.moment.x() = pressure * tilt / ( place.cosine * place.cosine );
+
+        // The tread moves back at the rolling radius, not the loaded one, so the
+        // pressure's center shifts forward or back by what keeps the work balanced.
+        load.moment.y() = ( -( roll - place.height ) * load.force.x() + sine * cross ) / place.cosine;
+        return load;
+    }
+};
+
+// A tire (D86): a wheel, the hidden belt that carries its tread, and the ground.
+// The belt's y axis is its spin axis. Both loads read the tire's non-rotating
+// frame (D97): y along the spin axis, x forward along the ground, and z up from it.
+struct TireParts
+{
+    std::shared_ptr<ChBody> wheel, belt, ground;
+    ChVector3d center, axis;                 // of the tire, in the wheel's frame
+    ChVector3d point, normal;                // of the ground plane, in the ground body's frame
+};
+
+// The sidewall (D86): a bushing between the wheel and the belt, whose axes don't
+// turn with the wheel. The force acts at the belt's center, on both.
+struct SidewallLoad : public ChLoadCustomMultiple
+{
+    TireParts     tire;
+    ChQuaterniond start;                     // the belt's rotation in the wheel's frame at assembly
+    ChVector3d    stiffness, rotaryStiffness;    // N/m, N m/rad
+    ChVector3d    damping, rotaryDamping;        // N s/m, N m s/rad
+
+    SidewallLoad( const TireParts &parts, const ChVector3d &k, const ChVector3d &kRotary, const ChVector3d &c, const ChVector3d &cRotary )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( parts.wheel ), std::static_pointer_cast<ChLoadable>( parts.belt ),
+                                std::static_pointer_cast<ChLoadable>( parts.ground ) ),
+          tire( parts ), start( parts.wheel->GetRot().GetConjugate() * parts.belt->GetRot() ), stiffness( k ), rotaryStiffness( kRotary ),
+          damping( c ), rotaryDamping( cRotary )
+    {
+    }
+    SidewallLoad *Clone() const override { return new SidewallLoad( *this ); }
+    bool IsStiff() override { return true; }
+
+    // Put the belt where the sidewall holds it at rest on its wheel.
+    void place()
+    {
+        tire.belt->SetPos( tire.wheel->TransformPointLocalToParent( tire.center ) );
+        tire.belt->SetRot( tire.wheel->GetRot() * start );
+    }
+
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        ChVector3d    position[3], velocity[3], spin[3];
+        ChQuaterniond rotation[3];
+        for ( int i = 0 ; i < 3 ; i++ )
+        {
+            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );
+            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();
+            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();
+            velocity[i] = w != nullptr ? ChVector3d( w->segment( 6 * i, 3 ) ) : body->GetPosDt();
+            spin[i]     = rotation[i].Rotate( w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal() );
+        }
+        ChVector3d y = rotation[0].Rotate( tire.axis );
+        ChVector3d forward = y.Cross( rotation[2].Rotate( tire.normal ) );
+        forward.Normalize();
+        ChVector3d up = forward.Cross( y );
+        auto along  = [&]( const ChVector3d &v ) { return ChVector3d( v.Dot( forward ), v.Dot( y ), v.Dot( up ) ); };
+        auto across = [&]( const ChVector3d &v ) { return forward * v.x() + y * v.y() + up * v.z(); };
+
+        // From the wheel's origin to the belt's center, and how far the belt has moved
+        // and turned from the wheel. The two start with their centers together.
+        ChVector3d    arm    = position[1] - position[0];
+        ChVector3d    moved  = arm - rotation[0].Rotate( tire.center );
+        ChQuaterniond turn   = rotation[0].GetConjugate() * rotation[1] * start.GetConjugate();
+        if ( turn.e0() < 0 ) turn = -turn;
+        ChVector3d    turned = rotation[0].Rotate( turn.GetRotVec() );
+
+        // How fast, as the frame sees it: it turns with the wheel, but spins with the ground.
+        ChVector3d frame   = spin[0] - y * ( spin[0] - spin[2] ).Dot( y );
+        ChVector3d moving  = velocity[1] - velocity[0] - spin[0].Cross( rotation[0].Rotate( tire.center ) ) - frame.Cross( moved );
+        ChVector3d turning = spin[1] - spin[0];
+
+        // On the belt; the wheel gets the opposite at the same point.
+        ChVector3d force  = across( -( stiffness * along( moved ) + damping * along( moving ) ) );
+        ChVector3d torque = across( -( rotaryStiffness * along( turned ) + rotaryDamping * along( turning ) ) );
+        load_Q.setZero();
+        load_Q.segment( 0, 3 ) = ( -force ).eigen();
+        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( -torque - arm.Cross( force ) ).eigen();
+        load_Q.segment( 6, 3 ) = force.eigen();
+        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque ).eigen();
+    }
+};
+
+// A tire's own measurements (D118, D240), in the wheel's contact frame: x is where
+// the wheel's plane meets the ground, z is out of the ground, and the origin is
+// under the wheel's center. The forces and moments are on the tire.
+struct TireReadings
+{
+    double Fx, Fy, Fz, Mx, My, Mz;           // N, N m
+    double slide_fraction;                   // the part of the patch that slides
+    double slip_ratio, slip_angle;           // NaN off the ground, or below 1 mm/s
+    double camber;                           // rad, about x
+    double deflection, loaded_radius, rolling_radius;
+    double patch_length, patch_width, patch_area;
+};
+
+// The tread on the ground (D86): the pressure, and the bristles' friction.
+struct TreadLoad : public ChLoadCustomMultiple
+{
+    TireParts  tire;
+    TirePatch  patch;
+    const char *name;
+    PatchState was, now;                     // at the end of the last step, and as it stands in this one
+    PatchLoad  load;
+    double     time = 0;
+
+    TreadLoad( const TireParts &parts, const TirePatch &p, const char *n )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( parts.belt ), std::static_pointer_cast<ChLoadable>( parts.ground ) ),
+          tire( parts ), patch( p ), name( n )
+    {
+    }
+    TreadLoad *Clone() const override { return new TreadLoad( *this ); }
+    bool IsStiff() override { return true; }
+
+    // Where a tire with this center and spin axis meets the ground. `mark` is a
+    // direction square to the axis that turns with it. All are in the ground body's frame.
+    PatchPlace placeAt( const ChVector3d &center, const ChVector3d &axis, const ChVector3d &mark ) const
+    {
+        PatchPlace p;
+        p.known     = true;
+        double sine = axis.Dot( tire.normal );
+        p.cosine    = sqrt( fmax( 1 - sine * sine, 1e-12 ) );
+        p.lean      = sine / p.cosine;
+        p.x         = axis.Cross( tire.normal ) / p.cosine;
+        p.y         = tire.normal.Cross( p.x );
+        p.height    = ( center - tire.point ).Dot( tire.normal ) / p.cosine;
+        p.origin    = center - ( tire.normal - axis * sine ) * ( p.height / p.cosine );
+        p.angle     = atan2( mark.Dot( axis.Cross( p.x ) ), mark.Dot( p.x ) );
+        p.findEnds( patch.shape );
+        return p;
+    }
+
+    void Update( double t, UpdateFlags flags ) override
+    {
+        if ( t < time ) was = PatchState();                       // back to the start, from finding its accelerations
+        else if ( t > time + 1e-9 )                               // a new step: the last one is done
+        {
+            was = now;
+            bool sunk = was.place.touching && was.place.height <= 0;
+            bool flat = was.place.touching && was.place.cosine < 0.4;
+            if ( sunk || flat ) throw std::runtime_error( std::string( "the tire " ) + name + ( sunk ? " is squashed to its center" : " lies on its side" ) + " at t = " + std::to_string( time ) + " s, which its model doesn't cover" );
+        }
+        time = t;
+        ChQuaterniond back  = tire.ground->GetRot().GetConjugate();
+        PatchPlace    place = placeAt( back.Rotate( tire.belt->GetPos() - tire.ground->GetPos() ), back.Rotate( tire.belt->GetRotMat().GetAxisY() ),
+                                       back.Rotate( tire.belt->GetRotMat().GetAxisX() ) );
+        load = patch.press( was, place, &now );
+        ChLoadCustomMultiple::Update( t, flags );
+    }
+
+    TireReadings read() const
+    {
+        const double  none  = 1e-3;                               // m/s: slower than this has no slip
+        ChQuaterniond back   = tire.ground->GetRot().GetConjugate();
+        ChVector3d    middle = tire.wheel->TransformPointLocalToParent( tire.center );
+        ChVector3d    center = tire.ground->TransformPointParentToLocal( middle );
+        ChVector3d    axis   = back.Rotate( tire.wheel->GetRot().Rotate( tire.axis ) );
+        PatchPlace    p      = placeAt( center, axis, tire.normal.Cross( axis ) );
+        ChVector3d    speed  = back.Rotate( tire.wheel->PointSpeedLocalToParent( tire.center ) - tire.ground->PointSpeedLocalToParent( center ) );
+        double        spin   = back.Rotate( tire.wheel->GetAngVelParent() - tire.ground->GetAngVelParent() ).Dot( axis );
+        double        vx = speed.Dot( p.x ), vy = speed.Dot( p.y );
+
+        // The load is at the belt's own place. Move it to the wheel's.
+        const PatchPlace &b = now.place;
+        ChVector3d force  = b.x * load.force.x() + b.y * load.force.y() + tire.normal * load.force.z();
+        ChVector3d moment = b.x * load.moment.x() + b.y * load.moment.y() + tire.normal * load.moment.z() + ( b.origin - p.origin ).Cross( force );
+
+        TireReadings r;
+        r.Fx = force.Dot( p.x );
+        r.Fy = force.Dot( p.y );
+        r.Fz = load.force.z();
+        r.Mx = moment.Dot( p.x );
+        r.My = moment.Dot( p.y );
+        r.Mz = moment.Dot( tire.normal );
+        r.slide_fraction = load.area > 0 ? load.sliding / load.area : 0;
+        r.rolling_radius = b.known ? patch.rollingRadius( b ) : patch.shape.radius;
+        r.slip_ratio     = b.touching && fabs( vx ) >= none ? ( spin * r.rolling_radius - vx ) / fabs( vx ) : NAN;
+        r.slip_angle     = b.touching && sqrt( vx * vx + vy * vy ) >= none ? atan2( vy, fabs( vx ) ) : NAN;
+        r.camber         = asin( fmin( fmax( axis.Dot( tire.normal ), -1 ), 1 ) );
+        r.loaded_radius  = b.touching ? fmin( p.height, patch.shape.radius ) : patch.shape.radius;
+        r.deflection     = patch.shape.radius - r.loaded_radius;
+        r.patch_length   = 0;                                     // the longest strip
+        for ( int i = 0 ; i <= 64 && b.touching ; i++ )
+        {
+            r.patch_length = fmax( r.patch_length, 2 * b.halfLength( patch.shape, b.low + ( b.high - b.low ) * i / 64 ) );
+        }
+        r.patch_width    = load.width;
+        r.patch_area     = load.area;
+        return r;
+    }
+
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        (void)w;
+        ChVector3d    position[2];
+        ChQuaterniond rotation[2];
+        for ( int i = 0 ; i < 2 ; i++ )
+        {
+            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );
+            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();
+            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();
+        }
+        ChQuaterniond both  = rotation[1].GetConjugate() * rotation[0];
+        PatchPlace    place = placeAt( rotation[1].RotateBack( position[0] - position[1] ), both.Rotate( ChVector3d( 0, 1, 0 ) ), both.Rotate( ChVector3d( 1, 0, 0 ) ) );
+        PatchLoad     l     = patch.press( was, place, nullptr );
+        load_Q.setZero();
+        if ( !place.touching ) return;
+
+        // On the belt at the place's origin, and the opposite on the ground.
+        ChVector3d force  = place.x * l.force.x() + place.y * l.force.y() + tire.normal * l.force.z();
+        ChVector3d moment = place.x * l.moment.x() + place.y * l.moment.y() + tire.normal * l.moment.z();
+        ChVector3d about  = moment + place.origin.Cross( force );                      // about the ground body's origin
+        ChVector3d arm    = rotation[1].Rotate( place.origin ) + position[1] - position[0];
+        ChVector3d pull   = rotation[1].Rotate( force );
+        load_Q.segment( 0, 3 ) = pull.eigen();
+        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( rotation[1].Rotate( moment ) + arm.Cross( pull ) ).eigen();
+        load_Q.segment( 6, 3 ) = ( -pull ).eigen();
+        load_Q.segment( 9, 3 ) = ( -about ).eigen();
+    }
+
+    // It doesn't depend on the velocities, and moving both bodies together changes
+    // nothing, so nine columns give the whole Jacobian.
+    void ComputeJacobian( ChState *x, ChStateDelta *w ) override
+    {
+        const double      delta = 1e-8;
+        ChVectorDynamic<> q0    = load_Q;
+        ChState           moved( LoadGetNumCoordsPosLevel(), nullptr );
+        ChStateDelta      step( LoadGetNumCoordsVelLevel(), nullptr );
+        m_jacobians->K.setZero();
+        m_jacobians->R.setZero();
+        m_jacobians->M.setZero();
+        step.setZero( LoadGetNumCoordsVelLevel(), nullptr );
+        for ( int i = 0 ; i < 12 ; i++ )
+        {
+            if ( i >= 6 && i < 9 )
+            {
+                m_jacobians->K.col( i ) = -m_jacobians->K.col( i - 6 );
+                continue;
+            }
+            step( i ) = delta;
+            LoadStateIncrement( *x, step, moved );
+            ComputeQ( &moved, w );
+            m_jacobians->K.col( i ) = ( q0 - load_Q ) / delta;
+            step( i ) = 0;
+        }
+        load_Q = q0;
+    }
+};
+
+// lf_tire's profile: the map treadShape, m, from the offset to the drop in radius
+const double Tire_0_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.12065, -0.08889999999999999, -0.0508, 0, 0.0508, 0.08889999999999999, 0.12065, 0.14604999999999999, 0.15875 }, { 0.038099999999999995, 0.037592, 0.032004, 0.02286, 0.01397, 0, 0.01397, 0.02286, 0.032004, 0.037592, 0.038099999999999995 } };
+
+// rf_tire's profile: the map treadShape, m, from the offset to the drop in radius
+const double Tire_1_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.12065, -0.08889999999999999, -0.0508, 0, 0.0508, 0.08889999999999999, 0.12065, 0.14604999999999999, 0.15875 }, { 0.038099999999999995, 0.037592, 0.032004, 0.02286, 0.01397, 0, 0.01397, 0.02286, 0.032004, 0.037592, 0.038099999999999995 } };
+
+// lr_tire's profile: the map treadShape, m, from the offset to the drop in radius
+const double Tire_2_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.12065, -0.08889999999999999, -0.0508, 0, 0.0508, 0.08889999999999999, 0.12065, 0.14604999999999999, 0.15875 }, { 0.038099999999999995, 0.037592, 0.032004, 0.02286, 0.01397, 0, 0.01397, 0.02286, 0.032004, 0.037592, 0.038099999999999995 } };
+
+// rr_tire's profile: the map treadShape, m, from the offset to the drop in radius
+const double Tire_3_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.12065, -0.08889999999999999, -0.0508, 0, 0.0508, 0.08889999999999999, 0.12065, 0.14604999999999999, 0.15875 }, { 0.038099999999999995, 0.037592, 0.032004, 0.02286, 0.01397, 0, 0.01397, 0.02286, 0.032004, 0.037592, 0.038099999999999995 } };
+
+// lockupCtl's outputs, by its state: locked
+const double Fsm_2_outputs[2][1] =
+{
+    { 0 },  // open
+    { 1 },  // locked
+};
+
+// A pid's gains and limits, in SI (D79, D235).
+struct PidGains
+{
+    double kp, ki, kd;
+    double low, high;
+};
+
+double Pid_limit( const PidGains &g, double output )
+{
+    return output > g.high ? g.high : output < g.low ? g.low : output;
+}
+
+// idleGov: kp, ki, kd and its limits
+const PidGains Pid_1 = { 0.023873241463784303, 0.009549296585513721, 0, 0, 0.3 };
+
+// The signal graph (U17): one member per node, evaluated in index order.
+struct Signals
+{
+    double     s0;  // no signal
+    double     s1;  // throttle
+    double     s2;  // brake
+    double     s3;  // steer
+    double     s4;
+    double     s5;
+    double     s6;
+    double     s7;  // rack_shift
+    double     s8;
+    double     s9;  // idle_target
+    double     s10;
+    double     s11;  // throttle_cmd
+    double     s12;
+    double     s13;
+    double     s14;
+    double     s15;
+    double     s16;
+    double     s17;  // sr
+    double     s18;
+};
+
+void Signals_evaluate( const Model *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = model->throttle;
+    s->s2 = model->brake;
+    s->s3 = model->steer;
+    s->s4 = model->shifter;
+    s->s5 = Fsm_2_outputs[model->lockupCtl][0];
+    s->s6 = -0.06095999999999999;
+    s->s7 = s->s6 * s->s3;
+    s->s8 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s9 = 83.7758040957278;
+    s->s10 = Pid_limit( Pid_1, Pid_1.kp * ( s->s9 - s->s8 ) + model->idleGov->GetPosDt() );
+    s->s11 = fmax( s->s1, s->s10 );
+    s->s12 = model->converter_turbine->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s13 = model->converter_turbine->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s14 = model->engine_crank->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s15 = s->s13 / s->s14;
+    s->s16 = 0;
+    s->s17 = isfinite( s->s15 ) ? s->s15 : s->s16;
+    s->s18 = model->converter_turbine->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+}
+
+// jRack.disp.pos <- #7
+double Driver_0( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s7;
+}
+
+// A bushing (D62, D224): a copy of the mount's frame is fixed to each body as
+// assembled, and a spring and damper per axis hold the two copies together.
+// The axes are the left copy's. Both forces act at the right copy's origin, so
+// the loads on the two bodies balance.
+struct BushingLoad : public ChLoadCustomMultiple
+{
+    ChFramed   leftMount, rightMount;        // the copies, in the bodies' frames
+    ChVector3d stiffness, rotaryStiffness;   // N/m, N m/rad
+    ChVector3d damping, rotaryDamping;       // N s/m, N m s/rad
+
+    // `mount` is in the root frame, and the bodies are where they are assembled.
+    BushingLoad( std::shared_ptr<ChBody> left, std::shared_ptr<ChBody> right, const ChFramed &mount, const ChVector3d &k,
+                 const ChVector3d &kRotary, const ChVector3d &c, const ChVector3d &cRotary )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( left ), std::static_pointer_cast<ChLoadable>( right ) ),
+          stiffness( k ), rotaryStiffness( kRotary ), damping( c ), rotaryDamping( cRotary )
+    {
+        leftMount  = ChFramed( left->GetPos(), left->GetRot() ).TransformParentToLocal( mount );
+        rightMount = ChFramed( right->GetPos(), right->GetRot() ).TransformParentToLocal( mount );
+    }
+    BushingLoad *Clone() const override { return new BushingLoad( *this ); }
+    bool IsStiff() override { return true; }     // the stiffness and damping reach HHT's Newton steps
+
+    // A body's state is its position and rotation, then its linear velocity and
+    // its angular one, which is in its own frame. Q is laid out as the velocities.
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        ChVector3d    position[2], velocity[2], spin[2];
+        ChQuaterniond rotation[2];
+        for ( int i = 0 ; i < 2 ; i++ )
+        {
+            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );
+            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();
+            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();
+            velocity[i] = w != nullptr ? ChVector3d( w->segment( 6 * i, 3 ) ) : body->GetPosDt();
+            spin[i]     = rotation[i].Rotate( w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal() );
+        }
+
+        // From each body's origin to the right copy's, and the left copy's axes.
+        ChVector3d    rightArm = rotation[1].Rotate( rightMount.GetPos() );
+        ChVector3d    leftArm  = position[1] + rightArm - position[0];
+        ChQuaterniond axes     = rotation[0] * leftMount.GetRot();
+
+        // The right copy's turn from the left one. q and -q are the same turn, and
+        // GetRotVec() takes the shorter way round, 180 degrees at most, from e0 >= 0.
+        ChQuaterniond turn = axes.GetConjugate() * rotation[1] * rightMount.GetRot();
+        if ( turn.e0() < 0 ) turn = -turn;
+
+        // How far the right copy has moved and turned, and how fast, as the left body sees it.
+        ChVector3d moved   = axes.RotateBack( leftArm - rotation[0].Rotate( leftMount.GetPos() ) );
+        ChVector3d turned  = turn.GetRotVec();
+        ChVector3d moving  = axes.RotateBack( velocity[1] + spin[1].Cross( rightArm ) - velocity[0] - spin[0].Cross( leftArm ) );
+        ChVector3d turning = axes.RotateBack( spin[1] - spin[0] );
+
+        // On the right body; the left gets the opposite at the same point.
+        ChVector3d force  = axes.Rotate( -( stiffness * moved + damping * moving ) );
+        ChVector3d torque = axes.Rotate( -( rotaryStiffness * turned + rotaryDamping * turning ) );
+        load_Q.segment( 0, 3 ) = ( -force ).eigen();
+        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( -torque - leftArm.Cross( force ) ).eigen();
+        load_Q.segment( 6, 3 ) = force.eigen();
+        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque + rightArm.Cross( force ) ).eigen();
+    }
+};
+
+// One of a differential's own shafts: massless, but Chrono ignores a zero (U23).
+std::shared_ptr<ChShaft> Differential_shaft( ChSystem &system, const std::string &name )
+{
+    auto shaft = chrono_types::make_shared<ChShaft>();
+    shaft->SetName( name );
+    shaft->SetInertia( 1e-06 );
+    system.AddShaft( shaft );
+    return shaft;
+}
+
+// Tie a shaft to the case's spin about `axis`, in the case's frame.
+std::shared_ptr<ChShaftBodyRotation> Differential_tie( ChSystem &system, std::shared_ptr<ChShaft> shaft, std::shared_ptr<ChBody> body,
+                                                       const ChVector3d &axis )
+{
+    auto tie = chrono_types::make_shared<ChShaftBodyRotation>();
+    tie->Initialize( shaft, body, axis );
+    system.Add( tie );
+    return tie;
+}
+
+// r1 w1 + r2 w2 + r3 w3 = 0, on three shafts' speeds.
+std::shared_ptr<ChShaftsPlanetary> Differential_gear( ChSystem &system, std::shared_ptr<ChShaft> shaft1, std::shared_ptr<ChShaft> shaft2,
+                                                      std::shared_ptr<ChShaft> shaft3, double r1, double r2, double r3 )
+{
+    auto gear = chrono_types::make_shared<ChShaftsPlanetary>();
+    gear->Initialize( shaft1, shaft2, shaft3 );
+    gear->SetTransmissionRatios( r1, r2, r3 );
+    system.Add( gear );
+    return gear;
+}
+
+// An open differential: relative to its case, left + right = 2 input / ratio.
+// The case takes the reaction about both axes, through the shafts tied to it.
+// Chrono's ChShaftsGearboxAngled turns the case the wrong way (U25).
+void Differential_build( ChSystem &system, Differential *d, const std::string &name, std::shared_ptr<ChShaft> input, std::shared_ptr<ChShaft> left,
+                         std::shared_ptr<ChShaft> right, std::shared_ptr<ChBody> body, const ChVector3d &axis, const ChVector3d &outputAxis, double ratio )
+{
+    d->caseInput     = Differential_shaft( system, name + ".caseInput" );
+    d->caseOutput    = Differential_shaft( system, name + ".caseOutput" );
+    d->pinion        = Differential_shaft( system, name + ".pinion" );
+    d->carrier       = Differential_shaft( system, name + ".carrier" );
+    d->caseInputTie  = Differential_tie( system, d->caseInput, body, axis );
+    d->caseOutputTie = Differential_tie( system, d->caseOutput, body, outputAxis );
+    d->relative      = Differential_gear( system, d->pinion, input, d->caseInput, -1, 1, -1 );
+    d->finalDrive    = Differential_gear( system, d->carrier, d->caseOutput, d->pinion, -1, 1, 1 / ratio );
+    d->split         = Differential_gear( system, d->carrier, left, right, -2, 1, 1 );
+}
+
+// Where x falls in a strictly increasing grid: between entries *i and *j, a
+// fraction *f of the way along, and held at its ends (clamp).
+void Map_locate( const double *grid, int count, double x, int *i, int *j, double *f )
+{
+    *i = 0;
+    *f = 0;
+    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;
+    *j = *i < count - 1 ? *i + 1 : *i;
+    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );
+}
+
+// A map over two axes, linear between its entries: values has a row for each
+// entry of `rows` and a column for each entry of `columns`.
+double Map_lookup( const double *rows, int rowCount, const double *columns, int columnCount, const double *values, double a, double b )
+{
+    int    r0, r1, c0, c1;
+    double f, g;
+    Map_locate( rows, rowCount, a, &r0, &r1, &f );
+    Map_locate( columns, columnCount, b, &c0, &c1, &g );
+    const double *low  = values + r0 * columnCount;
+    const double *high = values + r1 * columnCount;
+    return ( 1 - f ) * ( ( 1 - g ) * low[c0] + g * low[c1] ) + f * ( ( 1 - g ) * high[c0] + g * high[c1] );
+}
+
+// An engine's torque: on its shaft, and the opposite on its case, about an
+// axis fixed in the case (D50, D57). `spin` is the shaft's, relative to the case.
+struct EngineLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *torque )( const Model *model, double t, double spin );
+    ChVector3d axis;                         // in the case's frame
+
+    EngineLoad( const Model *m, std::shared_ptr<ChShaft> shaft, std::shared_ptr<ChBody> engineCase, const ChVector3d &a,
+                double ( *law )( const Model *, double, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( shaft ), std::static_pointer_cast<ChLoadable>( engineCase ) ),
+          model( m ), torque( law ), axis( a )
+    {
+    }
+    EngineLoad *Clone() const override { return new EngineLoad( *this ); }
+    bool IsStiff() override { return true; }     // the torque's slope reaches HHT's Newton steps
+
+    // The speeds are the shaft's one, then the case's linear three and its
+    // angular three, which are in its own frame. Q is laid out the same way.
+    void ComputeQ( ChState *, ChStateDelta *w ) override
+    {
+        double     shaft = w != nullptr ? ( *w )( 0 ) : std::dynamic_pointer_cast<ChShaft>( loadables[0] )->GetPosDt();
+        ChVector3d turn  = w != nullptr ? ChVector3d( ( *w )( 4 ), ( *w )( 5 ), ( *w )( 6 ) )
+                                        : std::dynamic_pointer_cast<ChBody>( loadables[1] )->GetAngVelLocal();
+        double     value = torque( model, GetChTime(), shaft - turn.Dot( axis ) );
+        load_Q.setZero();
+        load_Q( 0 ) = value;
+        load_Q( 4 ) = -value * axis.x();
+        load_Q( 5 ) = -value * axis.y();
+        load_Q( 6 ) = -value * axis.z();
+    }
+};
+
+// engine.torque: the map engineTorque, N m, over throttle and spin (rad/s); engine.throttle <- #11
+double Engine_0( const Model *model, double t, double spin )
+{
+    static const double rows[]    = { 0, 1 };
+    static const double columns[] = { 0, 83.7758040957278, 104.71975511965977, 136.1356816555577, 167.5516081914556, 209.43951023931953, 240.85543677521747, 261.79938779914943, 282.7433388230814 };
+    static const double values[]  = { 0, -46, -50, -56, -62, -70, -76, -80, -84,  309, 336, 529, 690, 731, 658, 552, 478, -484 };
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return Map_lookup( rows, 2, columns, 9, values, s.s11, spin );
+}
+
+// One of a torque converter's curves, over the speed ratio.
+struct ConverterCurve
+{
+    const double *ratios;
+    const double *values;
+    int           count;
+};
+
+double ConverterCurve_read( const ConverterCurve &curve, double ratio )
+{
+    int    i, j;
+    double f;
+    Map_locate( curve.ratios, curve.count, ratio, &i, &j, &f );
+    return ( 1 - f ) * curve.values[i] + f * curve.values[j];
+}
+
+// Torque over speed squared, 1 / K^2. From the curve's last point it falls in a
+// straight line to zero at a ratio of 1, where nothing slips (D227).
+double ConverterCurve_capacity( const ConverterCurve &curve, double ratio )
+{
+    double last = curve.ratios[curve.count - 1];
+    double fade = ratio > last ? ( 1 - ratio ) / ( 1 - last ) : 1;
+    double k    = ConverterCurve_read( curve, ratio );
+    return fade / ( k * k );
+}
+
+// A torque converter (D58, D227), between its pump's shaft, its turbine's and its
+// case, about an axis fixed in the case. The speeds in its law are relative to
+// the case, which takes what the two shafts leave.
+struct ConverterLoad : public ChLoadCustomMultiple
+{
+    ChVector3d     axis;                     // in the case's frame
+    ConverterCurve capacity, coastCapacity;  // rad/s per (N m)^(1/2)
+    ConverterCurve torqueRatio;
+
+    ConverterLoad( std::shared_ptr<ChShaft> pump, std::shared_ptr<ChShaft> turbine, std::shared_ptr<ChBody> converterCase, const ChVector3d &a,
+                   const ConverterCurve &drive, const ConverterCurve &coast, const ConverterCurve &gain )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( pump ), std::static_pointer_cast<ChLoadable>( turbine ),
+                                std::static_pointer_cast<ChLoadable>( converterCase ) ),
+          axis( a ), capacity( drive ), coastCapacity( coast ), torqueRatio( gain )
+    {
+    }
+    ConverterLoad *Clone() const override { return new ConverterLoad( *this ); }
+    bool IsStiff() override { return true; }     // the torques' slopes reach HHT's Newton steps
+
+    // The speeds are the two shafts' one each, then the case's linear three and
+    // its angular three, which are in its own frame. Q is laid out the same way.
+    void ComputeQ( ChState *, ChStateDelta *w ) override
+    {
+        double     speed[2];
+        for ( int i = 0 ; i < 2 ; i++ ) speed[i] = w != nullptr ? ( *w )( i ) : std::dynamic_pointer_cast<ChShaft>( loadables[i] )->GetPosDt();
+        ChVector3d turn  = w != nullptr ? ChVector3d( ( *w )( 5 ), ( *w )( 6 ), ( *w )( 7 ) )
+                                        : std::dynamic_pointer_cast<ChBody>( loadables[2] )->GetAngVelLocal();
+        double     pump      = speed[0] - turn.Dot( axis );
+        double     turbine   = speed[1] - turn.Dot( axis );
+        double     onPump    = 0;
+        double     onTurbine = 0;
+        if ( pump >= turbine && pump > 0 )       // drive
+        {
+            double ratio = turbine / pump;
+            onPump    = -ConverterCurve_capacity( capacity, ratio ) * pump * pump;
+            onTurbine = -ConverterCurve_read( torqueRatio, ratio ) * onPump;
+        }
+        else if ( turbine > pump && turbine > 0 )    // coast: the stator runs free, so there is no gain
+        {
+            onPump    = ConverterCurve_capacity( coastCapacity, pump / turbine ) * turbine * turbine;
+            onTurbine = -onPump;
+        }
+        double onCase = -( onPump + onTurbine );
+        load_Q.setZero();
+        load_Q( 0 ) = onPump;
+        load_Q( 1 ) = onTurbine;
+        load_Q( 5 ) = onCase * axis.x();
+        load_Q( 6 ) = onCase * axis.y();
+        load_Q( 7 ) = onCase * axis.z();
+    }
+};
+
+// converter's capacity: the map tcCapacity, rad/s per (N m)^(1/2), over the speed ratio
+const double Converter_0_capacity[2][4] = { { 0, 0.5, 0.75, 0.9 }, { 15, 15, 16, 18 } };
+
+// converter's torque_ratio: the map tcTorqueRatio, dimensionless, over the speed ratio
+const double Converter_0_torque_ratio[2][5] = { { 0, 0.25, 0.5, 0.75, 1 }, { 2, 1.8, 1.5, 1.15, 1 } };
+
+// Dry friction, sticking or slipping (D75, D76). While it sticks, a stiff spring
+// and damper hold the two sides together; while it slips, it pulls with its whole
+// limit. It twists 1e-4 rad at full capacity, and doesn't creep. Chrono's own
+// ChShaftsClutch needs an iterative solver: under a direct one it never slips.
+struct StickSlip
+{
+    double capacity;                         // N m
+    double stiffness, damping;               // N m/rad, N m s/rad
+    int    mode   = 0;                       // 0 sticks; +1 and -1 slip, by the slip speed's sign
+    int    flips  = 0;                       // the mode's changes in this step
+    double limit  = 0;                       // N m: the capacity times the command
+    double anchor = 0;                       // where the spring is at rest, rad
+    double angle  = 0;                       // the relative angle last seen
+    double speed  = 0;                       // and speed, rad/s
+    double time   = 0;
+    bool   frozen = false;                   // keep this mode and limit, while accelerations are found
+
+    explicit StickSlip( double c ) : capacity( c ), stiffness( c / 1e-4 ), damping( 0.01 * stiffness ) {}
+
+    double spring( double x, double v ) const { return stiffness * remainder( x - anchor, 2 * CH_PI ) + damping * v; }
+
+    // The torque that the first side puts on the second.
+    double torque( double x, double v ) const { return limit == 0 ? 0 : mode != 0 ? mode * limit : spring( x, v ); }
+
+    // Each of HHT's iterations gives a new relative angle and speed. Choose the
+    // mode there, once, so that its Jacobian and its forces agree on it.
+    void choose( double t, double x, double v, double command )
+    {
+        speed = v;
+        if ( frozen )
+        {
+            angle = x;
+            return;
+        }
+        double newLimit = capacity * fmin( fmax( command, 0 ), 1 );    // held to 0 to 1 (D230)
+        if ( t < time )                      // back to the start, from finding its accelerations
+        {
+            mode   = 0;
+            flips  = 0;
+            anchor = x;
+            time   = t;
+        }
+        else if ( t > time + 1e-9 )          // a new step: the last one is done
+        {
+            if ( mode != 0 ) anchor = angle - mode * limit / stiffness;
+            flips = 0;
+            time  = t;
+        }
+        else if ( flips < 8 )                // enough to settle, and it can't cycle for ever
+        {
+            if ( t == 0 || limit == 0 ) anchor = x;    // nothing is wound up at the start, nor while it's open
+            int    was  = mode;
+            double hold = spring( x, v );
+            if ( mode != 0 )                                 mode = mode * v < 0 ? 0 : mode;
+            else if ( fabs( hold ) > newLimit * ( 1 + 1e-9 ) ) mode = hold > 0 ? 1 : -1;
+            if ( mode != was ) flips++;
+        }
+        angle = x;
+        limit = newLimit;
+    }
+};
+
+// A brake (D76, D228): friction between a wheel and its carrier, about an axis
+// fixed in the wheel. The torques on the two bodies are equal and opposite.
+struct BrakeLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *command )( const Model *model, double t );
+    ChVector3d axis;                         // in the wheel's frame
+    StickSlip  friction;
+
+    BrakeLoad( const Model *m, std::shared_ptr<ChBody> wheel, std::shared_ptr<ChBody> carrier, const ChVector3d &a, double capacity,
+               double ( *cmd )( const Model *, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( wheel ), std::static_pointer_cast<ChLoadable>( carrier ) ),
+          model( m ), command( cmd ), axis( a ), friction( capacity )
+    {
+    }
+    BrakeLoad *Clone() const override { return new BrakeLoad( *this ); }
+    bool IsStiff() override { return true; }     // the spring and damper reach HHT's Newton steps
+
+    // How far the wheel has turned about the axis, as the carrier sees it, and how
+    // fast. The angular velocities are each in its own body's frame.
+    void slip( const ChQuaterniond rotation[2], const ChVector3d spin[2], double *angle, double *speed ) const
+    {
+        ChQuaterniond turn = rotation[1].GetConjugate() * rotation[0];
+        *angle = 2 * atan2( turn.GetVector().Dot( axis ), turn.e0() );
+        *speed = spin[0].Dot( axis ) - rotation[1].Rotate( spin[1] ).Dot( rotation[0].Rotate( axis ) );
+    }
+
+    void Update( double t, UpdateFlags flags ) override
+    {
+        auto          wheel       = std::dynamic_pointer_cast<ChBody>( loadables[0] );
+        auto          carrier     = std::dynamic_pointer_cast<ChBody>( loadables[1] );
+        ChQuaterniond rotation[2] = { wheel->GetRot(), carrier->GetRot() };
+        ChVector3d    spin[2]     = { wheel->GetAngVelLocal(), carrier->GetAngVelLocal() };
+        double        angle, speed;
+        slip( rotation, spin, &angle, &speed );
+        friction.choose( t, angle, speed, command( model, t ) );
+        ChLoadCustomMultiple::Update( t, flags );
+    }
+
+    // A body's state is its position and rotation, then its linear velocity and
+    // its angular one, which is in its own frame. Q is laid out as the velocities.
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        ChQuaterniond rotation[2];
+        ChVector3d    spin[2];
+        for ( int i = 0 ; i < 2 ; i++ )
+        {
+            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );
+            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();
+            spin[i]     = w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal();
+        }
+        double angle, speed;
+        slip( rotation, spin, &angle, &speed );
+        ChVector3d torque = axis * friction.torque( angle, speed );    // on the carrier, in the wheel's frame
+        load_Q.setZero();
+        load_Q.segment( 3, 3 ) = ( -torque ).eigen();
+        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( rotation[0].Rotate( torque ) ).eigen();
+    }
+};
+
+// A clutch (D74): friction between two shafts, whose axes point the same way.
+struct ClutchLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *command )( const Model *model, double t );
+    StickSlip friction;
+
+    ClutchLoad( const Model *m, std::shared_ptr<ChShaft> a, std::shared_ptr<ChShaft> b, double capacity, double ( *cmd )( const Model *, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( a ), std::static_pointer_cast<ChLoadable>( b ) ),
+          model( m ), command( cmd ), friction( capacity )
+    {
+    }
+    ClutchLoad *Clone() const override { return new ClutchLoad( *this ); }
+    bool IsStiff() override { return true; }     // the spring and damper reach HHT's Newton steps
+
+    void Update( double t, UpdateFlags flags ) override
+    {
+        auto a = std::dynamic_pointer_cast<ChShaft>( loadables[0] );
+        auto b = std::dynamic_pointer_cast<ChShaft>( loadables[1] );
+        friction.choose( t, a->GetPos() - b->GetPos(), a->GetPosDt() - b->GetPosDt(), command( model, t ) );
+        ChLoadCustomMultiple::Update( t, flags );
+    }
+
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        auto   a     = std::dynamic_pointer_cast<ChShaft>( loadables[0] );
+        auto   b     = std::dynamic_pointer_cast<ChShaft>( loadables[1] );
+        double angle = x != nullptr ? ( *x )( 0 ) - ( *x )( 1 ) : a->GetPos() - b->GetPos();
+        double speed = w != nullptr ? ( *w )( 0 ) - ( *w )( 1 ) : a->GetPosDt() - b->GetPosDt();
+        load_Q( 1 ) = friction.torque( angle, speed );
+        load_Q( 0 ) = -load_Q( 1 );
+    }
+};
+
+// A transmission that can slip (D59, D232): friction between its input and what
+// its output's speed, times the ratio, asks of it. Both speeds are relative to
+// its case, which takes the torque that the two shafts leave. The case is a
+// massless shaft that turns with it, about the transmission's axis.
+struct GearLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    double ( *ratioNow )( const Model *model, double t );
+    double    ratio = 0;                     // input / output; 0 before the first gear
+    StickSlip friction;
+
+    GearLoad( const Model *m, std::shared_ptr<ChShaft> input, std::shared_ptr<ChShaft> output, std::shared_ptr<ChShaft> gearCase, double capacity,
+              double ( *now )( const Model *, double ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( input ), std::static_pointer_cast<ChLoadable>( output ),
+                                std::static_pointer_cast<ChLoadable>( gearCase ) ),
+          model( m ), ratioNow( now ), friction( capacity )
+    {
+    }
+    GearLoad *Clone() const override { return new GearLoad( *this ); }
+    bool IsStiff() override { return true; }     // the spring and damper reach HHT's Newton steps
+
+    double slip( double input, double output, double gearCase ) const { return input - gearCase - ratio * ( output - gearCase ); }
+    void   slip( double *angle, double *speed ) const
+    {
+        auto input    = std::dynamic_pointer_cast<ChShaft>( loadables[0] );
+        auto output   = std::dynamic_pointer_cast<ChShaft>( loadables[1] );
+        auto gearCase = std::dynamic_pointer_cast<ChShaft>( loadables[2] );
+        *angle = slip( input->GetPos(), output->GetPos(), gearCase->GetPos() );
+        *speed = slip( input->GetPosDt(), output->GetPosDt(), gearCase->GetPosDt() );
+    }
+
+    void Update( double t, UpdateFlags flags ) override
+    {
+        double now  = ratioNow( model, t );
+        bool   same = now == ratio;
+        double angle, speed;
+        ratio = now;
+        slip( &angle, &speed );
+        if ( !same )                         // another gear takes hold where it is, with nothing wound up
+        {
+            friction.mode   = 0;
+            friction.flips  = 0;
+            friction.anchor = angle;
+        }
+        friction.choose( t, angle, speed, 1 );
+        ChLoadCustomMultiple::Update( t, flags );
+    }
+
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        double angle, speed;
+        slip( &angle, &speed );
+        if ( x != nullptr ) angle = slip( ( *x )( 0 ), ( *x )( 1 ), ( *x )( 2 ) );
+        if ( w != nullptr ) speed = slip( ( *w )( 0 ), ( *w )( 1 ), ( *w )( 2 ) );
+        double torque = friction.torque( angle, speed );
+        load_Q( 0 ) = -torque;
+        load_Q( 1 ) = ratio * torque;
+        load_Q( 2 ) = ( 1 - ratio ) * torque;
+    }
+};
+
+// lf_brake.cmd <- #2
+double Brake_0( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s2;
+}
+
+// rf_brake.cmd <- #2
+double Brake_1( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s2;
+}
+
+// lr_brake.cmd <- #2
+double Brake_2( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s2;
+}
+
+// rr_brake.cmd <- #2
+double Brake_3( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s2;
+}
+
+// converter.lockup <- #5
+double Clutch_0( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s5;
+}
+
+// gearbox's ratio in the gear it's in; gearbox.gear <- #4
+double Gear_0( const Model *model, double t )
+{
+    static const double ratios[] = { 2.48, 1.48, 1 };  // of gear 1 on
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return ratios[(int)s.s4 - 1];
+}
+
+// Every friction device's state.
+std::vector<StickSlip *> Model_frictions( const Model *model )
+{
+    std::vector<StickSlip *> all;
+    all.push_back( &static_cast<BrakeLoad &>( *model->lf_brake ).friction );
+    all.push_back( &static_cast<BrakeLoad &>( *model->rf_brake ).friction );
+    all.push_back( &static_cast<BrakeLoad &>( *model->lr_brake ).friction );
+    all.push_back( &static_cast<BrakeLoad &>( *model->rr_brake ).friction );
+    all.push_back( &static_cast<ClutchLoad &>( *model->converter_lockup ).friction );
+    all.push_back( &static_cast<GearLoad &>( *model->gearbox ).friction );
+    return all;
+}
+
+// A continuous pid's integral, solved along with the motion (D70, D235). It's the
+// speed of a shaft of unit inertia that is no part of the driveline, so this
+// torque is the rate that it grows at: ki times the error, but not while the
+// output is at a limit and that would push it further past.
+struct PidLoad : public ChLoadCustom
+{
+    enum Mode
+    {
+        GROWS,
+        AT_LIMIT,                            // it grows just enough to keep the output there
+        PAUSED,                              // the output would be past the limit without it
+    };
+
+    const Model    *model;
+    const PidGains &gains;
+    double ( *errorNow )( const Model *model, double t );
+    Mode   mode  = GROWS;
+    int    flips = 0;                        // the mode's changes in this step
+    double time  = 0;
+    double rate  = 0;                        // ki times the error
+    double full  = 0;                        // the integral that puts the output at the limit
+
+    PidLoad( const Model *m, std::shared_ptr<ChShaft> integral, const PidGains &g, double ( *error )( const Model *, double ) )
+        : ChLoadCustom( integral ), model( m ), gains( g ), errorNow( error )
+    {
+    }
+    PidLoad *Clone() const override { return new PidLoad( *this ); }
+    bool IsStiff() override { return true; }     // at a limit, the rate depends steeply on the integral
+
+    // Within 1e-6 s of the limit's own value.
+    double pull( double integral ) const { return ( full - integral ) / 1e-6; }
+
+    // Each of HHT's iterations gives a new state. Choose the mode there, once, so
+    // that its Jacobian and its rate agree on it.
+    void Update( double t, UpdateFlags flags ) override
+    {
+        double error    = errorNow( model, t );
+        double integral = std::dynamic_pointer_cast<ChShaft>( loadable )->GetPosDt();
+        rate = gains.ki * error;
+        double side = rate < 0 ? -1 : 1;
+        full = ( rate < 0 ? gains.low : gains.high ) - gains.kp * error;
+        if ( fabs( t - time ) > 1e-9 )       // a new step
+        {
+            flips = 0;
+            time  = t;
+        }
+        if ( flips < 8 )                     // enough to settle, and it can't cycle for ever
+        {
+            Mode   was   = mode;
+            double past  = side * ( integral - full );
+            double needs = side * pull( integral );
+            if      ( mode == GROWS && past > 0 )   mode = AT_LIMIT;
+            else if ( mode == PAUSED && past < 0 )  mode = AT_LIMIT;
+            else if ( mode == AT_LIMIT )            mode = needs < 0 ? PAUSED : needs > side * rate ? GROWS : AT_LIMIT;
+            if ( mode != was ) flips++;
+        }
+        ChLoadCustom::Update( t, flags );
+    }
+
+    void ComputeQ( ChState *, ChStateDelta *w ) override
+    {
+        double integral = w != nullptr ? ( *w )( 0 ) : std::dynamic_pointer_cast<ChShaft>( loadable )->GetPosDt();
+        load_Q( 0 ) = mode == GROWS ? rate : mode == PAUSED ? 0 : pull( integral );
+    }
+};
+
+// idleGov's error: its setpoint #9 less its input #8
+double Pid_1_error( const Model *model, double t )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    return s.s9 - s.s8;
+}
+
+// One sample of an fsm in one of its states: take the transition whose guard is
+// true, if one is. Two at once are an error (D157).
+int Fsm_take( const char *fsm, const char *stateName, int state, const bool guards[], const char *const texts[], const int targets[], int count, double t )
+{
+    int taken = -1;
+    for ( int i = 0 ; i < count ; i++ )
+    {
+        if ( !guards[i] ) continue;
+        if ( taken >= 0 )
+        {
+            throw std::runtime_error( std::string( "the fsm '" ) + fsm + "', in state '" + stateName + "' at t = " + std::to_string( t ) +
+                                      " s, has two guards that are true: '" + texts[taken] + "' and '" + texts[i] + "' (D157)" );
+        }
+        taken = i;
+    }
+    return taken >= 0 ? targets[taken] : state;
+}
+
+// One sample of a shift_logic: up or down one gear, or neither (D68, D233).
+int Shift_take( int gear, double speed, const double up[], const double down[], int count )
+{
+    if ( gear <= count && speed > up[gear - 1] ) return gear + 1;
+    if ( gear > 1 && speed < down[gear - 2] ) return gear - 1;
+    return gear;
+}
+
+// shifter: its speed is #12; the thresholds are SI
+int Controller_0( const Signals &s, int gear )
+{
+    static const double up[]   = { 230.3834612632515, 230.3834612632515 };
+    static const double down[] = { 115.19173063162575, 125.66370614359172 };
+    return Shift_take( gear, s.s12, up, down, 2 );
+}
+
+// lockupCtl: sr is #17, throttle is #1, turbine is #18
+int Controller_2( const Signals &s, int state, double t )
+{
+    (void)s;
+    (void)t;
+    switch ( state )
+    {
+    case 0:  // open
+    {
+        static const char *const texts[]   = { "sr > 0.92 and throttle < 0.8 and turbine > 1400" };
+        static const int         targets[] = { 1 };
+        const bool               guards[]  = { ( ( s.s17 > 0.92 ) && ( s.s1 < 0.8 ) ) && ( s.s18 > 146.60765716752368 ) };
+        return Fsm_take( "lockupCtl", "open", state, guards, texts, targets, 1, t );
+    }
+    case 1:  // locked
+    {
+        static const char *const texts[]   = { "sr < 0.85 or  throttle > 0.9 or  turbine < 1100" };
+        static const int         targets[] = { 0 };
+        const bool               guards[]  = { ( ( s.s17 < 0.85 ) || ( s.s1 > 0.9 ) ) || ( s.s18 < 115.19173063162575 ) };
+        return Fsm_take( "lockupCtl", "locked", state, guards, texts, targets, 1, t );
+    }
+    default:
+        return state;
+    }
+}
+
+// Is a controller's next sample due? Samples are at 0, period, 2 period, ... Two
+// times within this many seconds are the same instant, as steps add up inexactly.
+const double SAME_INSTANT = 1e-8;
+
+bool Sample_isDue( long long *samples, double period, double t )
+{
+    if ( (double)*samples * period > t + SAME_INSTANT ) return false;
+    *samples = (long long)floor( ( t + SAME_INSTANT ) / period ) + 1;
+    return true;
+}
+
+// Take the samples that are due at time t, and say whether any changed anything.
+// All of them read the values from before this instant (D231).
+bool Controllers_sample( Model *model, double t )
+{
+    bool due[2];
+    bool any = false;
+    due[0] = Sample_isDue( &model->samples[0], 0.05, t );
+    any = any || due[0];
+    due[1] = Sample_isDue( &model->samples[1], 0.02, t );
+    any = any || due[1];
+    if ( !any ) return false;
+
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    bool changed = false;
+    if ( due[0] )
+    {
+        int next = Controller_0( s, model->shifter );
+        changed  = changed || next != model->shifter;
+        model->shifter = next;
+    }
+    if ( due[1] )
+    {
+        int next = Controller_2( s, model->lockupCtl, t );
+        changed  = changed || next != model->lockupCtl;
+        model->lockupCtl = next;
+    }
+    return changed;
+}
+
+// When the next sample is.
+double Controllers_next( const Model *model )
+{
+    double next = INFINITY;
+    next = fmin( next, (double)model->samples[0] * 0.05 );
+    next = fmin( next, (double)model->samples[1] * 0.02 );
+    return next;
+}
+
+}  // namespace
+
+void build( ChSystem &system, Model *model )
+{
+    system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.80694 ) );
+
+    // Bodies: mass, the inertia about the cg in root axes (diagonal, then
+    // xy xz yz), and the cg.
+    model->world = chrono_types::make_shared<ChBody>();
+    model->world->SetName( "world" );
+    model->world->SetFixed( true );
+    system.AddBody( model->world );
+
+    // bGround
+    model->bGround = chrono_types::make_shared<ChBody>();
+    model->bGround->SetName( "bGround" );
+    model->bGround->SetMass( 453.59237 );
+    model->bGround->SetInertia( ChMatrix33d( ChVector3d( 292.6396534292, 292.6396534292, 292.6396534292 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bGround->SetPos( ChVector3d( 0, 0, 0 ) );
+    system.AddBody( model->bGround );
+
+    // bChassis
+    model->bChassis = chrono_types::make_shared<ChBody>();
+    model->bChassis->SetName( "bChassis" );
+    model->bChassis->SetMass( 2992.34886489 );
+    model->bChassis->SetInertia( ChMatrix33d( ChVector3d( 1267.3638110711793, 3974.339133221965, 4601.875606035542 ), ChVector3d( 13.607743884457799, -519.7982580070822, -5.4138335884402 ) ) );
+    model->bChassis->SetPos( ChVector3d( -3.389249, -0.0174498, 1.7053306 ) );
+    system.AddBody( model->bChassis );
+
+    // bRack
+    model->bRack = chrono_types::make_shared<ChBody>();
+    model->bRack->SetName( "bRack" );
+    model->bRack->SetMass( 11.33980925 );
+    model->bRack->SetInertia( ChMatrix33d( ChVector3d( 0.787200667724548, 0.00731599133573, 0.787200667724548 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bRack->SetPos( ChVector3d( -1.2099289999999998, 0, 0.835787 ) );
+    system.AddBody( model->bRack );
+
+    // lf_bUCA
+    model->lf_bUCA = chrono_types::make_shared<ChBody>();
+    model->lf_bUCA->SetName( "lf_bUCA" );
+    model->lf_bUCA->SetMass( 5.4431084400000005 );
+    model->lf_bUCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lf_bUCA->SetPos( ChVector3d( -1.0651490000000001, 0.5886831, 0.9993502999999999 ) );
+    system.AddBody( model->lf_bUCA );
+
+    // lf_bLCA
+    model->lf_bLCA = chrono_types::make_shared<ChBody>();
+    model->lf_bLCA->SetName( "lf_bLCA" );
+    model->lf_bLCA->SetMass( 16.329325320000002 );
+    model->lf_bLCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lf_bLCA->SetPos( ChVector3d( -0.959612, 0.5467985, 0.722503 ) );
+    system.AddBody( model->lf_bLCA );
+
+    // lf_bUpr
+    model->lf_bUpr = chrono_types::make_shared<ChBody>();
+    model->lf_bUpr->SetName( "lf_bUpr" );
+    model->lf_bUpr->SetMass( 10.43262451 );
+    model->lf_bUpr->SetInertia( ChMatrix33d( ChVector3d( 0.093644689097344, 0.105350275234512, 0.023411172274336 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lf_bUpr->SetPos( ChVector3d( -0.9999979999999999, 0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->lf_bUpr );
+
+    // lf_bWhl
+    model->lf_bWhl = chrono_types::make_shared<ChBody>();
+    model->lf_bWhl->SetName( "lf_bWhl" );
+    model->lf_bWhl->SetMass( 32.658650640000005 );
+    model->lf_bWhl->SetInertia( ChMatrix33d( ChVector3d( 0.42432749747234, 0.5852793068584, 0.42432749747234 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lf_bWhl->SetPos( ChVector3d( -0.9999979999999999, 0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->lf_bWhl );
+
+    // rf_bUCA
+    model->rf_bUCA = chrono_types::make_shared<ChBody>();
+    model->rf_bUCA->SetName( "rf_bUCA" );
+    model->rf_bUCA->SetMass( 5.4431084400000005 );
+    model->rf_bUCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rf_bUCA->SetPos( ChVector3d( -1.0651490000000001, -0.5886831, 0.9993502999999999 ) );
+    system.AddBody( model->rf_bUCA );
+
+    // rf_bLCA
+    model->rf_bLCA = chrono_types::make_shared<ChBody>();
+    model->rf_bLCA->SetName( "rf_bLCA" );
+    model->rf_bLCA->SetMass( 16.329325320000002 );
+    model->rf_bLCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rf_bLCA->SetPos( ChVector3d( -0.959612, -0.5467985, 0.722503 ) );
+    system.AddBody( model->rf_bLCA );
+
+    // rf_bUpr
+    model->rf_bUpr = chrono_types::make_shared<ChBody>();
+    model->rf_bUpr->SetName( "rf_bUpr" );
+    model->rf_bUpr->SetMass( 10.43262451 );
+    model->rf_bUpr->SetInertia( ChMatrix33d( ChVector3d( 0.093644689097344, 0.105350275234512, 0.023411172274336 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rf_bUpr->SetPos( ChVector3d( -0.9999979999999999, -0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->rf_bUpr );
+
+    // rf_bWhl
+    model->rf_bWhl = chrono_types::make_shared<ChBody>();
+    model->rf_bWhl->SetName( "rf_bWhl" );
+    model->rf_bWhl->SetMass( 32.658650640000005 );
+    model->rf_bWhl->SetInertia( ChMatrix33d( ChVector3d( 0.42432749747234, 0.5852793068584, 0.42432749747234 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rf_bWhl->SetPos( ChVector3d( -0.9999979999999999, -0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->rf_bWhl );
+
+    // lr_bUCA
+    model->lr_bUCA = chrono_types::make_shared<ChBody>();
+    model->lr_bUCA->SetName( "lr_bUCA" );
+    model->lr_bUCA->SetMass( 5.4431084400000005 );
+    model->lr_bUCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lr_bUCA->SetPos( ChVector3d( -4.2132249999999996, 0.5888355, 1.0023475 ) );
+    system.AddBody( model->lr_bUCA );
+
+    // lr_bLCA
+    model->lr_bLCA = chrono_types::make_shared<ChBody>();
+    model->lr_bLCA->SetName( "lr_bLCA" );
+    model->lr_bLCA->SetMass( 16.329325320000002 );
+    model->lr_bLCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lr_bLCA->SetPos( ChVector3d( -4.3375580000000005, 0.5467985, 0.722503 ) );
+    system.AddBody( model->lr_bLCA );
+
+    // lr_bUpr
+    model->lr_bUpr = chrono_types::make_shared<ChBody>();
+    model->lr_bUpr->SetName( "lr_bUpr" );
+    model->lr_bUpr->SetMass( 10.43262451 );
+    model->lr_bUpr->SetInertia( ChMatrix33d( ChVector3d( 0.093644689097344, 0.105350275234512, 0.023411172274336 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lr_bUpr->SetPos( ChVector3d( -4.301998, 0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->lr_bUpr );
+
+    // lr_bWhl
+    model->lr_bWhl = chrono_types::make_shared<ChBody>();
+    model->lr_bWhl->SetName( "lr_bWhl" );
+    model->lr_bWhl->SetMass( 32.658650640000005 );
+    model->lr_bWhl->SetInertia( ChMatrix33d( ChVector3d( 0.42432749747234, 0.5852793068584, 0.42432749747234 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lr_bWhl->SetPos( ChVector3d( -4.301998, 0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->lr_bWhl );
+
+    // rr_bUCA
+    model->rr_bUCA = chrono_types::make_shared<ChBody>();
+    model->rr_bUCA->SetName( "rr_bUCA" );
+    model->rr_bUCA->SetMass( 5.4431084400000005 );
+    model->rr_bUCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rr_bUCA->SetPos( ChVector3d( -4.2132249999999996, -0.5888355, 1.0023475 ) );
+    system.AddBody( model->rr_bUCA );
+
+    // rr_bLCA
+    model->rr_bLCA = chrono_types::make_shared<ChBody>();
+    model->rr_bLCA->SetName( "rr_bLCA" );
+    model->rr_bLCA->SetMass( 16.329325320000002 );
+    model->rr_bLCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rr_bLCA->SetPos( ChVector3d( -4.3375580000000005, -0.5467985, 0.722503 ) );
+    system.AddBody( model->rr_bLCA );
+
+    // rr_bUpr
+    model->rr_bUpr = chrono_types::make_shared<ChBody>();
+    model->rr_bUpr->SetName( "rr_bUpr" );
+    model->rr_bUpr->SetMass( 10.43262451 );
+    model->rr_bUpr->SetInertia( ChMatrix33d( ChVector3d( 0.093644689097344, 0.105350275234512, 0.023411172274336 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rr_bUpr->SetPos( ChVector3d( -4.301998, -0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->rr_bUpr );
+
+    // rr_bWhl
+    model->rr_bWhl = chrono_types::make_shared<ChBody>();
+    model->rr_bWhl->SetName( "rr_bWhl" );
+    model->rr_bWhl->SetMass( 32.658650640000005 );
+    model->rr_bWhl->SetInertia( ChMatrix33d( ChVector3d( 0.42432749747234, 0.5852793068584, 0.42432749747234 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rr_bWhl->SetPos( ChVector3d( -4.301998, -0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->rr_bWhl );
+
+    // engine.case
+    model->engine_case = chrono_types::make_shared<ChBody>();
+    model->engine_case->SetName( "engine.case" );
+    model->engine_case->SetMass( 294.8350405 );
+    model->engine_case->SetInertia( ChMatrix33d( ChVector3d( 11.705586137168, 17.558379205752, 16.095180938606 ), ChVector3d( 0, 0, 0 ) ) );
+    model->engine_case->SetPos( ChVector3d( -1.1683999999999999, 0, 1.0668 ) );
+    system.AddBody( model->engine_case );
+
+    // converter.case
+    model->converter_case = chrono_types::make_shared<ChBody>();
+    model->converter_case->SetName( "converter.case" );
+    model->converter_case->SetMass( 27.2155422 );
+    model->converter_case->SetInertia( ChMatrix33d( ChVector3d( 0.731599133573, 0.5852793068584, 0.5852793068584 ), ChVector3d( 0, 0, 0 ) ) );
+    model->converter_case->SetPos( ChVector3d( -1.6256, 0, 1.016 ) );
+    system.AddBody( model->converter_case );
+
+    // gearbox.case
+    model->gearbox_case = chrono_types::make_shared<ChBody>();
+    model->gearbox_case->SetName( "gearbox.case" );
+    model->gearbox_case->SetMass( 77.1107029 );
+    model->gearbox_case->SetInertia( ChMatrix33d( ChVector3d( 2.3411172274336, 5.852793068584, 5.852793068584 ), ChVector3d( 0, 0, 0 ) ) );
+    model->gearbox_case->SetPos( ChVector3d( -1.9304, 0, 0.9905999999999999 ) );
+    system.AddBody( model->gearbox_case );
+
+    // transfer.case
+    model->transfer_case = chrono_types::make_shared<ChBody>();
+    model->transfer_case->SetName( "transfer.case" );
+    model->transfer_case->SetMass( 45.359237 );
+    model->transfer_case->SetInertia( ChMatrix33d( ChVector3d( 1.463198267146, 1.463198267146, 1.463198267146 ), ChVector3d( 0, 0, 0 ) ) );
+    model->transfer_case->SetPos( ChVector3d( -2.413, 0, 0.9398 ) );
+    system.AddBody( model->transfer_case );
+
+    // diffFront.case
+    model->diffFront_case = chrono_types::make_shared<ChBody>();
+    model->diffFront_case->SetName( "diffFront.case" );
+    model->diffFront_case->SetMass( 38.55535145 );
+    model->diffFront_case->SetInertia( ChMatrix33d( ChVector3d( 0.8779189602876, 0.8779189602876, 0.8779189602876 ), ChVector3d( 0, 0, 0 ) ) );
+    model->diffFront_case->SetPos( ChVector3d( -1.1176, 0, 0.8382 ) );
+    system.AddBody( model->diffFront_case );
+
+    // diffRear.case
+    model->diffRear_case = chrono_types::make_shared<ChBody>();
+    model->diffRear_case->SetName( "diffRear.case" );
+    model->diffRear_case->SetMass( 38.55535145 );
+    model->diffRear_case->SetInertia( ChMatrix33d( ChVector3d( 0.8779189602876, 0.8779189602876, 0.8779189602876 ), ChVector3d( 0, 0, 0 ) ) );
+    model->diffRear_case->SetPos( ChVector3d( -4.191, 0, 0.8382 ) );
+    system.AddBody( model->diffRear_case );
+
+    // lf_hub.case
+    model->lf_hub_case = chrono_types::make_shared<ChBody>();
+    model->lf_hub_case->SetName( "lf_hub.case" );
+    model->lf_hub_case->SetMass( 9.071847400000001 );
+    model->lf_hub_case->SetInertia( ChMatrix33d( ChVector3d( 0.0731599133573, 0.08779189602876, 0.020484775740044 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lf_hub_case->SetPos( ChVector3d( -0.9999979999999999, 0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->lf_hub_case );
+
+    // rf_hub.case
+    model->rf_hub_case = chrono_types::make_shared<ChBody>();
+    model->rf_hub_case->SetName( "rf_hub.case" );
+    model->rf_hub_case->SetMass( 9.071847400000001 );
+    model->rf_hub_case->SetInertia( ChMatrix33d( ChVector3d( 0.0731599133573, 0.08779189602876, 0.020484775740044 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rf_hub_case->SetPos( ChVector3d( -0.9999979999999999, -0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->rf_hub_case );
+
+    // lr_hub.case
+    model->lr_hub_case = chrono_types::make_shared<ChBody>();
+    model->lr_hub_case->SetName( "lr_hub.case" );
+    model->lr_hub_case->SetMass( 9.071847400000001 );
+    model->lr_hub_case->SetInertia( ChMatrix33d( ChVector3d( 0.0731599133573, 0.08779189602876, 0.020484775740044 ), ChVector3d( 0, 0, 0 ) ) );
+    model->lr_hub_case->SetPos( ChVector3d( -4.301998, 0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->lr_hub_case );
+
+    // rr_hub.case
+    model->rr_hub_case = chrono_types::make_shared<ChBody>();
+    model->rr_hub_case->SetName( "rr_hub.case" );
+    model->rr_hub_case->SetMass( 9.071847400000001 );
+    model->rr_hub_case->SetInertia( ChMatrix33d( ChVector3d( 0.0731599133573, 0.08779189602876, 0.020484775740044 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rr_hub_case->SetPos( ChVector3d( -4.301998, -0.9097009999999999, 0.755269 ) );
+    system.AddBody( model->rr_hub_case );
+
+    // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
+
+    // lock: lock, world -> bGround
+    model->lock = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->lock->Initialize( model->bGround, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->lock->SetName( "lock" );
+    system.AddLink( model->lock );
+
+    // jRack: prismatic, bChassis -> bRack; jRack.disp.pos <- #7
+    model->jRack = chrono_types::make_shared<ChLinkMotorLinearPosition>();
+    auto driver0 = chrono_types::make_shared<ChFunctionLambda>();
+    driver0->SetFunction( [model]( double t ) { return Driver_0( model, t ); } );
+    model->jRack->SetMotorFunction( driver0 );
+    model->jRack->Initialize( model->bRack, model->bChassis, ChFramed( ChVector3d( -1.2099289999999998, 0, 0.835787 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
+    model->jRack->SetName( "jRack" );
+    system.AddLink( model->jRack );
+
+    // lf_jUCA: revolute, bChassis -> lf_bUCA
+    model->lf_jUCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->lf_jUCA->Initialize( model->lf_bUCA, model->bChassis, ChFramed( ChVector3d( -1.007618, 0.44597319999999996, 1.02616 ), ChMatrix33d( ChVector3d( 0.1360974120668643, 0.9902315766813512, 0.030313676317258873 ), ChVector3d( 0.21740752248163614, 3.469446951953614e-18, -0.9760809234732524 ), ChVector3d( -0.9665461518195079, 0.13943250891799014, -0.21528379376937684 ) ) ) );
+    model->lf_jUCA->SetName( "lf_jUCA" );
+    system.AddLink( model->lf_jUCA );
+
+    // lf_jUBJ: spherical, lf_bUCA -> lf_bUpr
+    model->lf_jUBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->lf_jUBJ->Initialize( model->lf_bUpr, model->lf_bUCA, ChFramed( ChVector3d( -1.0126472, 0.715518, 0.9970515999999999 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->lf_jUBJ->SetName( "lf_jUBJ" );
+    system.AddLink( model->lf_jUBJ );
+
+    // lf_jLCA: revolute, bChassis -> lf_bLCA
+    model->lf_jLCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->lf_jLCA->Initialize( model->lf_bLCA, model->bChassis, ChFramed( ChVector3d( -0.736346, 0.30708599999999997, 0.781558 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( -1, 0, 0 ) ) ) );
+    model->lf_jLCA->SetName( "lf_jLCA" );
+    system.AddLink( model->lf_jLCA );
+
+    // lf_jLBJ: spherical, lf_bLCA -> lf_bUpr
+    model->lf_jLBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->lf_jLBJ->Initialize( model->lf_bUpr, model->lf_bLCA, ChFramed( ChVector3d( -0.995172, 0.786511, 0.663448 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->lf_jLBJ->SetName( "lf_jLBJ" );
+    system.AddLink( model->lf_jLBJ );
+
+    // lf_jTie: distance, lf_bUpr -> bRack
+    model->lf_jTie = chrono_types::make_shared<ChLinkDistance>();
+    model->lf_jTie->Initialize( model->lf_bUpr, model->bRack, false, ChVector3d( -1.1354308, 0.8211057999999999, 0.7652258 ), ChVector3d( -1.2099289999999998, 0.44843700000000003, 0.835787 ) );
+    model->lf_jTie->SetName( "lf_jTie" );
+    system.AddLink( model->lf_jTie );
+
+    // lf_jSpin: revolute, lf_bUpr -> lf_bWhl
+    model->lf_jSpin = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->lf_jSpin->Initialize( model->lf_bWhl, model->lf_bUpr, ChFramed( ChVector3d( -0.9999979999999999, 0.9097009999999999, 0.755269 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
+    model->lf_jSpin->SetName( "lf_jSpin" );
+    system.AddLink( model->lf_jSpin );
+
+    // rf_jUCA: revolute, bChassis -> rf_bUCA
+    model->rf_jUCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->rf_jUCA->Initialize( model->rf_bUCA, model->bChassis, ChFramed( ChVector3d( -1.007618, -0.44597319999999996, 1.02616 ), ChMatrix33d( ChVector3d( -0.1360974120668643, 0.9902315766813512, -0.030313676317258873 ), ChVector3d( 0.21740752248163614, -3.469446951953614e-18, -0.9760809234732524 ), ChVector3d( -0.9665461518195079, -0.13943250891799014, -0.21528379376937684 ) ) ) );
+    model->rf_jUCA->SetName( "rf_jUCA" );
+    system.AddLink( model->rf_jUCA );
+
+    // rf_jUBJ: spherical, rf_bUCA -> rf_bUpr
+    model->rf_jUBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->rf_jUBJ->Initialize( model->rf_bUpr, model->rf_bUCA, ChFramed( ChVector3d( -1.0126472, -0.715518, 0.9970515999999999 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->rf_jUBJ->SetName( "rf_jUBJ" );
+    system.AddLink( model->rf_jUBJ );
+
+    // rf_jLCA: revolute, bChassis -> rf_bLCA
+    model->rf_jLCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->rf_jLCA->Initialize( model->rf_bLCA, model->bChassis, ChFramed( ChVector3d( -0.736346, -0.30708599999999997, 0.781558 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( -1, 0, 0 ) ) ) );
+    model->rf_jLCA->SetName( "rf_jLCA" );
+    system.AddLink( model->rf_jLCA );
+
+    // rf_jLBJ: spherical, rf_bLCA -> rf_bUpr
+    model->rf_jLBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->rf_jLBJ->Initialize( model->rf_bUpr, model->rf_bLCA, ChFramed( ChVector3d( -0.995172, -0.786511, 0.663448 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->rf_jLBJ->SetName( "rf_jLBJ" );
+    system.AddLink( model->rf_jLBJ );
+
+    // rf_jTie: distance, rf_bUpr -> bRack
+    model->rf_jTie = chrono_types::make_shared<ChLinkDistance>();
+    model->rf_jTie->Initialize( model->rf_bUpr, model->bRack, false, ChVector3d( -1.1354308, -0.8211057999999999, 0.7652258 ), ChVector3d( -1.2099289999999998, -0.44843700000000003, 0.835787 ) );
+    model->rf_jTie->SetName( "rf_jTie" );
+    system.AddLink( model->rf_jTie );
+
+    // rf_jSpin: revolute, rf_bUpr -> rf_bWhl
+    model->rf_jSpin = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->rf_jSpin->Initialize( model->rf_bWhl, model->rf_bUpr, ChFramed( ChVector3d( -0.9999979999999999, -0.9097009999999999, 0.755269 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
+    model->rf_jSpin->SetName( "rf_jSpin" );
+    system.AddLink( model->rf_jSpin );
+
+    // lr_jUCA: revolute, bChassis -> lr_bUCA
+    model->lr_jUCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->lr_jUCA->Initialize( model->lr_bUCA, model->bChassis, ChFramed( ChVector3d( -3.987546, 0.462153, 1.007237 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( -1, 0, 0 ) ) ) );
+    model->lr_jUCA->SetName( "lr_jUCA" );
+    system.AddLink( model->lr_jUCA );
+
+    // lr_jUBJ: spherical, lr_bUCA -> lr_bUpr
+    model->lr_jUBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->lr_jUBJ->Initialize( model->lr_bUpr, model->lr_bUCA, ChFramed( ChVector3d( -4.301998, 0.715518, 0.9974580000000001 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->lr_jUBJ->SetName( "lr_jUBJ" );
+    system.AddLink( model->lr_jUBJ );
+
+    // lr_jLCA: revolute, bChassis -> lr_bLCA
+    model->lr_jLCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->lr_jLCA->Initialize( model->lr_bLCA, model->bChassis, ChFramed( ChVector3d( -4.114292, 0.30708599999999997, 0.781558 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( -1, 0, 0 ) ) ) );
+    model->lr_jLCA->SetName( "lr_jLCA" );
+    system.AddLink( model->lr_jLCA );
+
+    // lr_jLBJ: spherical, lr_bLCA -> lr_bUpr
+    model->lr_jLBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->lr_jLBJ->Initialize( model->lr_bUpr, model->lr_bLCA, ChFramed( ChVector3d( -4.301998, 0.786511, 0.663448 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->lr_jLBJ->SetName( "lr_jLBJ" );
+    system.AddLink( model->lr_jLBJ );
+
+    // lr_jTie: distance, lr_bUpr -> bChassis
+    model->lr_jTie = chrono_types::make_shared<ChLinkDistance>();
+    model->lr_jTie->Initialize( model->lr_bUpr, model->bChassis, false, ChVector3d( -4.1672763999999995, 0.8211057999999999, 0.772287 ), ChVector3d( -4.114292, 0.416052, 0.8402319999999999 ) );
+    model->lr_jTie->SetName( "lr_jTie" );
+    system.AddLink( model->lr_jTie );
+
+    // lr_jSpin: revolute, lr_bUpr -> lr_bWhl
+    model->lr_jSpin = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->lr_jSpin->Initialize( model->lr_bWhl, model->lr_bUpr, ChFramed( ChVector3d( -4.301998, 0.9097009999999999, 0.755269 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
+    model->lr_jSpin->SetName( "lr_jSpin" );
+    system.AddLink( model->lr_jSpin );
+
+    // rr_jUCA: revolute, bChassis -> rr_bUCA
+    model->rr_jUCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->rr_jUCA->Initialize( model->rr_bUCA, model->bChassis, ChFramed( ChVector3d( -3.987546, -0.462153, 1.007237 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( -1, 0, 0 ) ) ) );
+    model->rr_jUCA->SetName( "rr_jUCA" );
+    system.AddLink( model->rr_jUCA );
+
+    // rr_jUBJ: spherical, rr_bUCA -> rr_bUpr
+    model->rr_jUBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->rr_jUBJ->Initialize( model->rr_bUpr, model->rr_bUCA, ChFramed( ChVector3d( -4.301998, -0.715518, 0.9974580000000001 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->rr_jUBJ->SetName( "rr_jUBJ" );
+    system.AddLink( model->rr_jUBJ );
+
+    // rr_jLCA: revolute, bChassis -> rr_bLCA
+    model->rr_jLCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->rr_jLCA->Initialize( model->rr_bLCA, model->bChassis, ChFramed( ChVector3d( -4.114292, -0.30708599999999997, 0.781558 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( -1, 0, 0 ) ) ) );
+    model->rr_jLCA->SetName( "rr_jLCA" );
+    system.AddLink( model->rr_jLCA );
+
+    // rr_jLBJ: spherical, rr_bLCA -> rr_bUpr
+    model->rr_jLBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->rr_jLBJ->Initialize( model->rr_bUpr, model->rr_bLCA, ChFramed( ChVector3d( -4.301998, -0.786511, 0.663448 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->rr_jLBJ->SetName( "rr_jLBJ" );
+    system.AddLink( model->rr_jLBJ );
+
+    // rr_jTie: distance, rr_bUpr -> bChassis
+    model->rr_jTie = chrono_types::make_shared<ChLinkDistance>();
+    model->rr_jTie->Initialize( model->rr_bUpr, model->bChassis, false, ChVector3d( -4.1672763999999995, -0.8211057999999999, 0.772287 ), ChVector3d( -4.114292, -0.416052, 0.8402319999999999 ) );
+    model->rr_jTie->SetName( "rr_jTie" );
+    system.AddLink( model->rr_jTie );
+
+    // rr_jSpin: revolute, rr_bUpr -> rr_bWhl
+    model->rr_jSpin = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->rr_jSpin->Initialize( model->rr_bWhl, model->rr_bUpr, ChFramed( ChVector3d( -4.301998, -0.9097009999999999, 0.755269 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
+    model->rr_jSpin->SetName( "rr_jSpin" );
+    system.AddLink( model->rr_jSpin );
+
+    // fixed: lock, engine.case -> converter.case
+    model->fixed = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed->Initialize( model->converter_case, model->engine_case, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed->SetName( "fixed" );
+    system.AddLink( model->fixed );
+
+    // fixed: lock, converter.case -> gearbox.case
+    model->fixed_2 = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed_2->Initialize( model->gearbox_case, model->converter_case, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed_2->SetName( "fixed" );
+    system.AddLink( model->fixed_2 );
+
+    // fixed: lock, gearbox.case -> transfer.case
+    model->fixed_3 = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed_3->Initialize( model->transfer_case, model->gearbox_case, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed_3->SetName( "fixed" );
+    system.AddLink( model->fixed_3 );
+
+    // fixed: lock, bChassis -> diffFront.case
+    model->fixed_4 = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed_4->Initialize( model->diffFront_case, model->bChassis, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed_4->SetName( "fixed" );
+    system.AddLink( model->fixed_4 );
+
+    // fixed: lock, bChassis -> diffRear.case
+    model->fixed_5 = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed_5->Initialize( model->diffRear_case, model->bChassis, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed_5->SetName( "fixed" );
+    system.AddLink( model->fixed_5 );
+
+    // fixed: lock, lf_bUpr -> lf_hub.case
+    model->fixed_6 = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed_6->Initialize( model->lf_hub_case, model->lf_bUpr, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed_6->SetName( "fixed" );
+    system.AddLink( model->fixed_6 );
+
+    // fixed: lock, rf_bUpr -> rf_hub.case
+    model->fixed_7 = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed_7->Initialize( model->rf_hub_case, model->rf_bUpr, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed_7->SetName( "fixed" );
+    system.AddLink( model->fixed_7 );
+
+    // fixed: lock, lr_bUpr -> lr_hub.case
+    model->fixed_8 = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed_8->Initialize( model->lr_hub_case, model->lr_bUpr, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed_8->SetName( "fixed" );
+    system.AddLink( model->fixed_8 );
+
+    // fixed: lock, rr_bUpr -> rr_hub.case
+    model->fixed_9 = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, true );
+    model->fixed_9->Initialize( model->rr_hub_case, model->rr_bUpr, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->fixed_9->SetName( "fixed" );
+    system.AddLink( model->fixed_9 );
+
+    // Force elements, placed in the root frame, as assembled.
+
+    model->loads = chrono_types::make_shared<ChLoadContainer>();
+    system.Add( model->loads );
+
+    // lf_coil: TSDA from p1 on lf_bLCA to p2 on bChassis
+    model->lf_coil = chrono_types::make_shared<ChLinkTSDA>();
+    model->lf_coil->Initialize( model->lf_bLCA, model->bChassis, false, ChVector3d( -0.8624062, 0.543179, 0.734949 ), ChVector3d( -0.855599, 0.509778, 0.979043 ) );
+    model->lf_coil->SetRestLength( 0.339344 );  // m
+    model->lf_coil->SetSpringCoefficient( 167071.00082513844 );  // N/m
+    model->lf_coil->SetDampingCoefficient( 0 );  // N s/m
+    model->lf_coil->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->lf_coil->SetName( "lf_coil" );
+    system.AddLink( model->lf_coil );
+
+    // lf_shock: TSDA from p1 on lf_bLCA to p2 on bChassis
+    model->lf_shock = chrono_types::make_shared<ChLinkTSDA>();
+    model->lf_shock->Initialize( model->lf_bLCA, model->bChassis, false, ChVector3d( -0.8624062, 0.543941, 0.7431786 ), ChVector3d( -0.855599, 0.49778919999999993, 1.1046968 ) );
+    model->lf_shock->SetRestLength( 0 );  // m
+    model->lf_shock->SetSpringCoefficient( 0 );  // N/m
+    model->lf_shock->SetDampingCoefficient( 17495.17084112299 );  // N s/m
+    model->lf_shock->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->lf_shock->SetName( "lf_shock" );
+    system.AddLink( model->lf_shock );
+
+    // rf_coil: TSDA from p1 on rf_bLCA to p2 on bChassis
+    model->rf_coil = chrono_types::make_shared<ChLinkTSDA>();
+    model->rf_coil->Initialize( model->rf_bLCA, model->bChassis, false, ChVector3d( -0.8624062, -0.543179, 0.734949 ), ChVector3d( -0.855599, -0.509778, 0.979043 ) );
+    model->rf_coil->SetRestLength( 0.339344 );  // m
+    model->rf_coil->SetSpringCoefficient( 167071.00082513844 );  // N/m
+    model->rf_coil->SetDampingCoefficient( 0 );  // N s/m
+    model->rf_coil->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->rf_coil->SetName( "rf_coil" );
+    system.AddLink( model->rf_coil );
+
+    // rf_shock: TSDA from p1 on rf_bLCA to p2 on bChassis
+    model->rf_shock = chrono_types::make_shared<ChLinkTSDA>();
+    model->rf_shock->Initialize( model->rf_bLCA, model->bChassis, false, ChVector3d( -0.8624062, -0.543941, 0.7431786 ), ChVector3d( -0.855599, -0.49778919999999993, 1.1046968 ) );
+    model->rf_shock->SetRestLength( 0 );  // m
+    model->rf_shock->SetSpringCoefficient( 0 );  // N/m
+    model->rf_shock->SetDampingCoefficient( 17495.17084112299 );  // N s/m
+    model->rf_shock->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->rf_shock->SetName( "rf_shock" );
+    system.AddLink( model->rf_shock );
+
+    // lr_coil: TSDA from p1 on lr_bLCA to p2 on bChassis
+    model->lr_coil = chrono_types::make_shared<ChLinkTSDA>();
+    model->lr_coil->Initialize( model->lr_bLCA, model->bChassis, false, ChVector3d( -4.4347638, 0.543179, 0.734949 ), ChVector3d( -4.441571, 0.5015738, 1.0380472 ) );
+    model->lr_coil->SetRestLength( 0.381762 );  // m
+    model->lr_coil->SetSpringCoefficient( 369167.36869957217 );  // N/m
+    model->lr_coil->SetDampingCoefficient( 0 );  // N s/m
+    model->lr_coil->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->lr_coil->SetName( "lr_coil" );
+    system.AddLink( model->lr_coil );
+
+    // lr_shock: TSDA from p1 on lr_bLCA to p2 on bChassis
+    model->lr_shock = chrono_types::make_shared<ChLinkTSDA>();
+    model->lr_shock->Initialize( model->lr_bLCA, model->bChassis, false, ChVector3d( -4.4347638, 0.543941, 0.7431786 ), ChVector3d( -4.441571, 0.49778919999999993, 1.1046968 ) );
+    model->lr_shock->SetRestLength( 0 );  // m
+    model->lr_shock->SetSpringCoefficient( 0 );  // N/m
+    model->lr_shock->SetDampingCoefficient( 24780.447187376405 );  // N s/m
+    model->lr_shock->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->lr_shock->SetName( "lr_shock" );
+    system.AddLink( model->lr_shock );
+
+    // rr_coil: TSDA from p1 on rr_bLCA to p2 on bChassis
+    model->rr_coil = chrono_types::make_shared<ChLinkTSDA>();
+    model->rr_coil->Initialize( model->rr_bLCA, model->bChassis, false, ChVector3d( -4.4347638, -0.543179, 0.734949 ), ChVector3d( -4.441571, -0.5015738, 1.0380472 ) );
+    model->rr_coil->SetRestLength( 0.381762 );  // m
+    model->rr_coil->SetSpringCoefficient( 369167.36869957217 );  // N/m
+    model->rr_coil->SetDampingCoefficient( 0 );  // N s/m
+    model->rr_coil->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->rr_coil->SetName( "rr_coil" );
+    system.AddLink( model->rr_coil );
+
+    // rr_shock: TSDA from p1 on rr_bLCA to p2 on bChassis
+    model->rr_shock = chrono_types::make_shared<ChLinkTSDA>();
+    model->rr_shock->Initialize( model->rr_bLCA, model->bChassis, false, ChVector3d( -4.4347638, -0.543941, 0.7431786 ), ChVector3d( -4.441571, -0.49778919999999993, 1.1046968 ) );
+    model->rr_shock->SetRestLength( 0 );  // m
+    model->rr_shock->SetSpringCoefficient( 0 );  // N/m
+    model->rr_shock->SetDampingCoefficient( 24780.447187376405 );  // N s/m
+    model->rr_shock->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->rr_shock->SetName( "rr_shock" );
+    system.AddLink( model->rr_shock );
+
+    // engineMount: bushing, bChassis -> engine.case
+    model->engineMount = chrono_types::make_shared<BushingLoad>( model->bChassis, model->engine_case, ChFramed( ChVector3d( -1.1176, 0, 0.9144 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ),
+        ChVector3d( 1401014.681971811, 1401014.681971811, 1401014.681971811 ) /* N/m */,
+        ChVector3d( 16947.7243541425, 16947.7243541425, 16947.7243541425 ) /* N m/rad */,
+        ChVector3d( 10507.610114788582, 10507.610114788582, 10507.610114788582 ) /* N s/m */,
+        ChVector3d( 169.47724354142503, 169.47724354142503, 169.47724354142503 ) /* N m s/rad */ );
+    model->loads->Add( model->engineMount );
+
+    // transMount: bushing, bChassis -> transfer.case
+    model->transMount = chrono_types::make_shared<BushingLoad>( model->bChassis, model->transfer_case, ChFramed( ChVector3d( -2.2352, 0, 0.9144 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ),
+        ChVector3d( 1401014.681971811, 1401014.681971811, 1401014.681971811 ) /* N/m */,
+        ChVector3d( 16947.7243541425, 16947.7243541425, 16947.7243541425 ) /* N m/rad */,
+        ChVector3d( 10507.610114788582, 10507.610114788582, 10507.610114788582 ) /* N s/m */,
+        ChVector3d( 169.47724354142503, 169.47724354142503, 169.47724354142503 ) /* N m s/rad */ );
+    model->loads->Add( model->transMount );
+
+    // The driveline: shafts, the bodies that turn with them, gears and engines.
+
+    // engine.crank
+    model->engine_crank = chrono_types::make_shared<ChShaft>();
+    model->engine_crank->SetName( "engine_crank" );
+    model->engine_crank->SetInertia( 1.1 );  // kg m2
+    system.AddShaft( model->engine_crank );
+
+    // converter.turbine
+    model->converter_turbine = chrono_types::make_shared<ChShaft>();
+    model->converter_turbine->SetName( "converter_turbine" );
+    model->converter_turbine->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->converter_turbine );
+
+    // gearbox.output
+    model->gearbox_output = chrono_types::make_shared<ChShaft>();
+    model->gearbox_output->SetName( "gearbox_output" );
+    model->gearbox_output->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->gearbox_output );
+
+    // transfer.left
+    model->transfer_left = chrono_types::make_shared<ChShaft>();
+    model->transfer_left->SetName( "transfer_left" );
+    model->transfer_left->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->transfer_left );
+
+    // transfer.right
+    model->transfer_right = chrono_types::make_shared<ChShaft>();
+    model->transfer_right->SetName( "transfer_right" );
+    model->transfer_right->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->transfer_right );
+
+    // diffFront.left
+    model->diffFront_left = chrono_types::make_shared<ChShaft>();
+    model->diffFront_left->SetName( "diffFront_left" );
+    model->diffFront_left->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->diffFront_left );
+
+    // diffFront.right
+    model->diffFront_right = chrono_types::make_shared<ChShaft>();
+    model->diffFront_right->SetName( "diffFront_right" );
+    model->diffFront_right->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->diffFront_right );
+
+    // diffRear.left
+    model->diffRear_left = chrono_types::make_shared<ChShaft>();
+    model->diffRear_left->SetName( "diffRear_left" );
+    model->diffRear_left->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->diffRear_left );
+
+    // diffRear.right
+    model->diffRear_right = chrono_types::make_shared<ChShaft>();
+    model->diffRear_right->SetName( "diffRear_right" );
+    model->diffRear_right->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->diffRear_right );
+
+    // lf_hub.output
+    model->lf_hub_output = chrono_types::make_shared<ChShaft>();
+    model->lf_hub_output->SetName( "lf_hub_output" );
+    model->lf_hub_output->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->lf_hub_output );
+
+    // rf_hub.output
+    model->rf_hub_output = chrono_types::make_shared<ChShaft>();
+    model->rf_hub_output->SetName( "rf_hub_output" );
+    model->rf_hub_output->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->rf_hub_output );
+
+    // lr_hub.output
+    model->lr_hub_output = chrono_types::make_shared<ChShaft>();
+    model->lr_hub_output->SetName( "lr_hub_output" );
+    model->lr_hub_output->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->lr_hub_output );
+
+    // rr_hub.output
+    model->rr_hub_output = chrono_types::make_shared<ChShaft>();
+    model->rr_hub_output->SetName( "rr_hub_output" );
+    model->rr_hub_output->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)
+    system.AddShaft( model->rr_hub_output );
+
+    // lf_hub_output turns with lf_bWhl, about this axis of the body
+    model->lf_hub_output_lf_bWhl = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->lf_hub_output_lf_bWhl->Initialize( model->lf_hub_output, model->lf_bWhl, ChVector3d( 0, 1, 0 ) );
+    system.Add( model->lf_hub_output_lf_bWhl );
+
+    // rf_hub_output turns with rf_bWhl, about this axis of the body
+    model->rf_hub_output_rf_bWhl = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->rf_hub_output_rf_bWhl->Initialize( model->rf_hub_output, model->rf_bWhl, ChVector3d( 0, 1, 0 ) );
+    system.Add( model->rf_hub_output_rf_bWhl );
+
+    // lr_hub_output turns with lr_bWhl, about this axis of the body
+    model->lr_hub_output_lr_bWhl = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->lr_hub_output_lr_bWhl->Initialize( model->lr_hub_output, model->lr_bWhl, ChVector3d( 0, 1, 0 ) );
+    system.Add( model->lr_hub_output_lr_bWhl );
+
+    // rr_hub_output turns with rr_bWhl, about this axis of the body
+    model->rr_hub_output_rr_bWhl = chrono_types::make_shared<ChShaftBodyRotation>();
+    model->rr_hub_output_rr_bWhl->Initialize( model->rr_hub_output, model->rr_bWhl, ChVector3d( 0, 1, 0 ) );
+    system.Add( model->rr_hub_output_rr_bWhl );
+
+    // lf_hub in 1: input = 1.92 output, relative to lf_hub.case. Chrono's ratio is output over input.
+    ChVector3d axis1 = ChVector3d( 0, 1, 0 );
+    model->lf_hub = chrono_types::make_shared<ChShaftsGearbox>();
+    model->lf_hub->Initialize( model->diffFront_left, model->lf_hub_output, model->lf_hub_case, axis1 );
+    model->lf_hub->SetTransmissionRatio( 1 / 1.92 );
+    system.Add( model->lf_hub );
+
+    // rf_hub in 1: input = 1.92 output, relative to rf_hub.case. Chrono's ratio is output over input.
+    ChVector3d axis2 = ChVector3d( 0, 1, 0 );
+    model->rf_hub = chrono_types::make_shared<ChShaftsGearbox>();
+    model->rf_hub->Initialize( model->diffFront_right, model->rf_hub_output, model->rf_hub_case, axis2 );
+    model->rf_hub->SetTransmissionRatio( 1 / 1.92 );
+    system.Add( model->rf_hub );
+
+    // lr_hub in 1: input = 1.92 output, relative to lr_hub.case. Chrono's ratio is output over input.
+    ChVector3d axis3 = ChVector3d( 0, 1, 0 );
+    model->lr_hub = chrono_types::make_shared<ChShaftsGearbox>();
+    model->lr_hub->Initialize( model->diffRear_left, model->lr_hub_output, model->lr_hub_case, axis3 );
+    model->lr_hub->SetTransmissionRatio( 1 / 1.92 );
+    system.Add( model->lr_hub );
+
+    // rr_hub in 1: input = 1.92 output, relative to rr_hub.case. Chrono's ratio is output over input.
+    ChVector3d axis4 = ChVector3d( 0, 1, 0 );
+    model->rr_hub = chrono_types::make_shared<ChShaftsGearbox>();
+    model->rr_hub->Initialize( model->diffRear_right, model->rr_hub_output, model->rr_hub_case, axis4 );
+    model->rr_hub->SetTransmissionRatio( 1 / 1.92 );
+    system.Add( model->rr_hub );
+
+    // transfer: left + right = 2 input / 1, relative to transfer.case, which takes the reaction
+    Differential_build( system, &model->transfer, "transfer", model->gearbox_output, model->transfer_left, model->transfer_right, model->transfer_case,
+                        ChVector3d( 1, 0, 0 ), ChVector3d( 1, 0, 0 ), 1 );
+
+    // diffFront: left + right = 2 input / 2.73, relative to diffFront.case, which takes the reaction
+    Differential_build( system, &model->diffFront, "diffFront", model->transfer_left, model->diffFront_left, model->diffFront_right, model->diffFront_case,
+                        ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), 2.73 );
+
+    // diffRear: left + right = 2 input / 2.73, relative to diffRear.case, which takes the reaction
+    Differential_build( system, &model->diffRear, "diffRear", model->transfer_right, model->diffRear_left, model->diffRear_right, model->diffRear_case,
+                        ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), 2.73 );
+
+    // engine: its torque on engine_crank, and the reaction on engine.case
+    model->engine = chrono_types::make_shared<EngineLoad>( model, model->engine_crank, model->engine_case, ChVector3d( 1, 0, 0 ), Engine_0 );
+    model->loads->Add( model->engine );
+
+    // converter: between engine_crank and converter_turbine, and the reaction on converter.case; its curves are
+    // for driving, for coasting, and the gain in torque
+    model->converter = chrono_types::make_shared<ConverterLoad>( model->engine_crank, model->converter_turbine, model->converter_case, ChVector3d( 1, 0, 0 ),
+        ConverterCurve{ Converter_0_capacity[0], Converter_0_capacity[1], 4 },
+        ConverterCurve{ Converter_0_capacity[0], Converter_0_capacity[1], 4 },
+        ConverterCurve{ Converter_0_torque_ratio[0], Converter_0_torque_ratio[1], 5 } );
+    model->loads->Add( model->converter );
+
+    // converter's lock-up: engine_crank to converter_turbine, up to its capacity
+    model->converter_lockup = chrono_types::make_shared<ClutchLoad>( model, model->engine_crank, model->converter_turbine, 900 /* N m */, Clutch_0 );
+    model->loads->Add( model->converter_lockup );
+
+    // gearbox: converter_turbine to gearbox_output in the gear it's in, up to its capacity at the
+    // input, and the reaction on gearbox.case, through a massless shaft that turns with it
+    auto case0    = chrono_types::make_shared<ChShaft>();
+    auto case0Tie = chrono_types::make_shared<ChShaftBodyRotation>();
+    case0->SetName( "gearbox.case" );
+    case0->SetInertia( 1e-06 );
+    system.AddShaft( case0 );
+    case0Tie->Initialize( case0, model->gearbox_case, ChVector3d( 1, 0, 0 ) );
+    system.Add( case0Tie );
+    model->gearbox = chrono_types::make_shared<GearLoad>( model, model->converter_turbine, model->gearbox_output, case0, 1500 /* N m */, Gear_0 );
+    model->loads->Add( model->gearbox );
+
+    // lf_brake: brake, lf_bWhl -> lf_bUpr, about this axis of the wheel, up to its capacity
+    model->lf_brake = chrono_types::make_shared<BrakeLoad>( model, model->lf_bWhl, model->lf_bUpr, ChVector3d( 0, 1, 0 ), 3999.6629475776303 /* N m */, Brake_0 );
+    model->loads->Add( model->lf_brake );
+
+    // rf_brake: brake, rf_bWhl -> rf_bUpr, about this axis of the wheel, up to its capacity
+    model->rf_brake = chrono_types::make_shared<BrakeLoad>( model, model->rf_bWhl, model->rf_bUpr, ChVector3d( 0, 1, 0 ), 3999.6629475776303 /* N m */, Brake_1 );
+    model->loads->Add( model->rf_brake );
+
+    // lr_brake: brake, lr_bWhl -> lr_bUpr, about this axis of the wheel, up to its capacity
+    model->lr_brake = chrono_types::make_shared<BrakeLoad>( model, model->lr_bWhl, model->lr_bUpr, ChVector3d( 0, 1, 0 ), 3999.6629475776303 /* N m */, Brake_2 );
+    model->loads->Add( model->lr_brake );
+
+    // rr_brake: brake, rr_bWhl -> rr_bUpr, about this axis of the wheel, up to its capacity
+    model->rr_brake = chrono_types::make_shared<BrakeLoad>( model, model->rr_bWhl, model->rr_bUpr, ChVector3d( 0, 1, 0 ), 3999.6629475776303 /* N m */, Brake_3 );
+    model->loads->Add( model->rr_brake );
+
+    // lf_tire: tire, lf_bWhl -> bGround. Its belt, whose y is the spin axis; then its sidewall and tread
+    model->lf_tire_belt = chrono_types::make_shared<ChBody>();
+    model->lf_tire_belt->SetName( "lf_tire_belt" );
+    model->lf_tire_belt->SetMass( 36.287389600000004 );
+    model->lf_tire_belt->SetInertiaXX( ChVector3d( 2.28258929674776, 3.9342475007021647, 2.28258929674776 ) );
+    model->lf_tire_belt->SetPos( ChVector3d( -0.9999979999999999, 0.9097009999999999, 0.755269 ) );
+    model->lf_tire_belt->SetRot( ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) );
+    system.AddBody( model->lf_tire_belt );
+    TireParts tire0 = { model->lf_bWhl, model->lf_tire_belt, model->bGround,
+        ChVector3d( 0, 0, 0 ), ChVector3d( 0, 1, 0 ),  // its center and axis on the wheel
+        ChVector3d( 0, 0, 0.339852 ), ChVector3d( 0, 0, 1 ) };  // the ground's plane
+    model->lf_tire_sidewall = chrono_types::make_shared<SidewallLoad>( tire0,
+        ChVector3d( 472842.4551654862, 157614.15172182873, 1103299.062052801 ) /* N/m */,
+        ChVector3d( 67790.89741657, 67790.89741657, 67790.89741657 ) /* N m/rad */,
+        ChVector3d( 3502.5367049295273, 2626.9025286971455, 17512.683524647637 ) /* N s/m */,
+        ChVector3d( 282.4620725690417, 282.4620725690417, 282.4620725690417 ) /* N m s/rad */ );
+    TirePatch patch0 = { { 0.4610099999999999, 0.3175, 11, Tire_0_profile[0], Tire_0_profile[1] }, 137895.14586336722 /* Pa */, { 11400779.776105164, 13572356.876315672 } /* N/m3 */, 0.8 };  // its shape: radius, width and profile; pressure; bristles; friction
+    model->lf_tire_tread = chrono_types::make_shared<TreadLoad>( tire0, patch0, "lf_tire" );
+    model->loads->Add( model->lf_tire_sidewall );
+    model->loads->Add( model->lf_tire_tread );
+
+    // rf_tire: tire, rf_bWhl -> bGround. Its belt, whose y is the spin axis; then its sidewall and tread
+    model->rf_tire_belt = chrono_types::make_shared<ChBody>();
+    model->rf_tire_belt->SetName( "rf_tire_belt" );
+    model->rf_tire_belt->SetMass( 36.287389600000004 );
+    model->rf_tire_belt->SetInertiaXX( ChVector3d( 2.28258929674776, 3.9342475007021647, 2.28258929674776 ) );
+    model->rf_tire_belt->SetPos( ChVector3d( -0.9999979999999999, -0.9097009999999999, 0.755269 ) );
+    model->rf_tire_belt->SetRot( ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) );
+    system.AddBody( model->rf_tire_belt );
+    TireParts tire1 = { model->rf_bWhl, model->rf_tire_belt, model->bGround,
+        ChVector3d( 0, 0, 0 ), ChVector3d( 0, 1, 0 ),  // its center and axis on the wheel
+        ChVector3d( 0, 0, 0.339852 ), ChVector3d( 0, 0, 1 ) };  // the ground's plane
+    model->rf_tire_sidewall = chrono_types::make_shared<SidewallLoad>( tire1,
+        ChVector3d( 472842.4551654862, 157614.15172182873, 1103299.062052801 ) /* N/m */,
+        ChVector3d( 67790.89741657, 67790.89741657, 67790.89741657 ) /* N m/rad */,
+        ChVector3d( 3502.5367049295273, 2626.9025286971455, 17512.683524647637 ) /* N s/m */,
+        ChVector3d( 282.4620725690417, 282.4620725690417, 282.4620725690417 ) /* N m s/rad */ );
+    TirePatch patch1 = { { 0.4610099999999999, 0.3175, 11, Tire_1_profile[0], Tire_1_profile[1] }, 137895.14586336722 /* Pa */, { 11400779.776105164, 13572356.876315672 } /* N/m3 */, 0.8 };  // its shape: radius, width and profile; pressure; bristles; friction
+    model->rf_tire_tread = chrono_types::make_shared<TreadLoad>( tire1, patch1, "rf_tire" );
+    model->loads->Add( model->rf_tire_sidewall );
+    model->loads->Add( model->rf_tire_tread );
+
+    // lr_tire: tire, lr_bWhl -> bGround. Its belt, whose y is the spin axis; then its sidewall and tread
+    model->lr_tire_belt = chrono_types::make_shared<ChBody>();
+    model->lr_tire_belt->SetName( "lr_tire_belt" );
+    model->lr_tire_belt->SetMass( 36.287389600000004 );
+    model->lr_tire_belt->SetInertiaXX( ChVector3d( 2.28258929674776, 3.9342475007021647, 2.28258929674776 ) );
+    model->lr_tire_belt->SetPos( ChVector3d( -4.301998, 0.9097009999999999, 0.755269 ) );
+    model->lr_tire_belt->SetRot( ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) );
+    system.AddBody( model->lr_tire_belt );
+    TireParts tire2 = { model->lr_bWhl, model->lr_tire_belt, model->bGround,
+        ChVector3d( 0, 0, 0 ), ChVector3d( 0, 1, 0 ),  // its center and axis on the wheel
+        ChVector3d( 0, 0, 0.339852 ), ChVector3d( 0, 0, 1 ) };  // the ground's plane
+    model->lr_tire_sidewall = chrono_types::make_shared<SidewallLoad>( tire2,
+        ChVector3d( 472842.4551654862, 157614.15172182873, 1103299.062052801 ) /* N/m */,
+        ChVector3d( 67790.89741657, 67790.89741657, 67790.89741657 ) /* N m/rad */,
+        ChVector3d( 3502.5367049295273, 2626.9025286971455, 17512.683524647637 ) /* N s/m */,
+        ChVector3d( 282.4620725690417, 282.4620725690417, 282.4620725690417 ) /* N m s/rad */ );
+    TirePatch patch2 = { { 0.4610099999999999, 0.3175, 11, Tire_2_profile[0], Tire_2_profile[1] }, 206842.7187950508 /* Pa */, { 11400779.776105164, 13572356.876315672 } /* N/m3 */, 0.8 };  // its shape: radius, width and profile; pressure; bristles; friction
+    model->lr_tire_tread = chrono_types::make_shared<TreadLoad>( tire2, patch2, "lr_tire" );
+    model->loads->Add( model->lr_tire_sidewall );
+    model->loads->Add( model->lr_tire_tread );
+
+    // rr_tire: tire, rr_bWhl -> bGround. Its belt, whose y is the spin axis; then its sidewall and tread
+    model->rr_tire_belt = chrono_types::make_shared<ChBody>();
+    model->rr_tire_belt->SetName( "rr_tire_belt" );
+    model->rr_tire_belt->SetMass( 36.287389600000004 );
+    model->rr_tire_belt->SetInertiaXX( ChVector3d( 2.28258929674776, 3.9342475007021647, 2.28258929674776 ) );
+    model->rr_tire_belt->SetPos( ChVector3d( -4.301998, -0.9097009999999999, 0.755269 ) );
+    model->rr_tire_belt->SetRot( ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) );
+    system.AddBody( model->rr_tire_belt );
+    TireParts tire3 = { model->rr_bWhl, model->rr_tire_belt, model->bGround,
+        ChVector3d( 0, 0, 0 ), ChVector3d( 0, 1, 0 ),  // its center and axis on the wheel
+        ChVector3d( 0, 0, 0.339852 ), ChVector3d( 0, 0, 1 ) };  // the ground's plane
+    model->rr_tire_sidewall = chrono_types::make_shared<SidewallLoad>( tire3,
+        ChVector3d( 472842.4551654862, 157614.15172182873, 1103299.062052801 ) /* N/m */,
+        ChVector3d( 67790.89741657, 67790.89741657, 67790.89741657 ) /* N m/rad */,
+        ChVector3d( 3502.5367049295273, 2626.9025286971455, 17512.683524647637 ) /* N s/m */,
+        ChVector3d( 282.4620725690417, 282.4620725690417, 282.4620725690417 ) /* N m s/rad */ );
+    TirePatch patch3 = { { 0.4610099999999999, 0.3175, 11, Tire_3_profile[0], Tire_3_profile[1] }, 206842.7187950508 /* Pa */, { 11400779.776105164, 13572356.876315672 } /* N/m3 */, 0.8 };  // its shape: radius, width and profile; pressure; bristles; friction
+    model->rr_tire_tread = chrono_types::make_shared<TreadLoad>( tire3, patch3, "rr_tire" );
+    model->loads->Add( model->rr_tire_sidewall );
+    model->loads->Add( model->rr_tire_tread );
+
+    // idleGov: its integral is this shaft's speed
+    model->idleGov = chrono_types::make_shared<ChShaft>();
+    model->idleGov->SetName( "idleGov" );
+    model->idleGov->SetInertia( 1 );
+    system.AddShaft( model->idleGov );
+    model->loads->Add( chrono_types::make_shared<PidLoad>( model, model->idleGov, Pid_1, Pid_1_error ) );
+}
+
+void configureSolver( ChSystem &system )
+{
+    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
+    system.SetTimestepperType( ChTimestepper::Type::HHT );
+    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
+    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
+    hht->SetMaxIters( 20 );
+    hht->SetAbsTolerances( 1e-6, 1e-4 );    // of the accelerations, and of the joints' forces: below these, rounding decides whether a step converges (U30)
+    hht->SetStepControl( false );
+
+    // A brake or clutch may turn from sticking to slipping between two iterations,
+    // and its slope with it, so each iteration needs a fresh Jacobian (U27).
+    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
+}
+
+void start( ChSystem &system )
+{
+    // jRack.disp.pos <- may ask for a position or speed the model isn't at,
+    // which no finite acceleration reaches: the starting accelerations stay
+    // at zero, and the run lags by half a step (Unreal.md U21, Open).
+    system.Update();                         // where the tires stand
+}
+
+void placeTires( Model *model )
+{
+    static_cast<SidewallLoad &>( *model->lf_tire_sidewall ).place();
+    static_cast<SidewallLoad &>( *model->rf_tire_sidewall ).place();
+    static_cast<SidewallLoad &>( *model->lr_tire_sidewall ).place();
+    static_cast<SidewallLoad &>( *model->rr_tire_sidewall ).place();
+}
+
+void step( ChSystem &system, Model *model, double h )
+{
+    double t   = system.GetChTime();
+    double end = t + h;
+    for ( ;; )
+    {
+        Controllers_sample( model, t );      // a driven position or speed may jump: as at the start, no new accelerations
+        double next = Controllers_next( model );
+        if ( next > end - SAME_INSTANT ) break;
+        system.DoStepDynamics( next - t );
+        t = system.GetChTime();
+    }
+    system.DoStepDynamics( end - t );
+}
+
+}  // namespace hmmwv
+
+//// hmmwv_ombd.cpp
+// hmmwv_ombd.cpp -- the OMBD adapter over hmmwv_chrono.h, written by
+// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.
+//
+// It implements ombd_adapter.h, the C interface every engine's adapter
+// shares, so a driver runs hmmwv.ombd without knowing it's Chrono underneath.
+// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it
+// statically with an OMBD_FUNCTION_PREFIX.
+
+#include "ombd_adapter.h"
+#include "hmmwv_chrono.h"
+
+#include <exception>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "chrono/physics/ChLinkDistance.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono/timestepper/ChTimestepperImplicit.h"
+
+using namespace chrono;
+
+// One run of the model: the system it owns, and the model's parts.
+struct OmbdInstance
+{
+    ChSystemNSC system;
+    hmmwv::Model model;
+};
+
+namespace {
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+enum Kind
+{
+    JOINT_LOCK,
+    JOINT_REVOLUTE,
+    JOINT_PRISMATIC,
+    JOINT_SPHERICAL,
+    JOINT_UNIVERSAL,
+    JOINT_DISTANCE,
+    JOINT_PLANAR,
+};
+
+// The angle between two directions, rad; robust near 0 and pi.
+double angleBetween( const ChVector3d &a, const ChVector3d &b )
+{
+    return atan2( a.Cross( b ).Length(), a.Dot( b ) );
+}
+
+// The angle of the rotation that takes frame 2's axes to frame 1's, rad.
+double rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )
+{
+    ChMatrix33d r   = r2.transpose() * r1;
+    double      sx  = r( 2, 1 ) - r( 1, 2 );
+    double      sy  = r( 0, 2 ) - r( 2, 0 );
+    double      sz  = r( 1, 0 ) - r( 0, 1 );
+    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );
+    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );
+    return atan2( sin, cos );
+}
+
+// How far a joint has drifted from what it constrains, measured from its
+// two frames rather than from Chrono's own residuals: `pos` in m (the gap
+// in the directions it holds) and `rot` in rad (the angle by which the
+// axes it holds have turned apart). Zero for a joint exactly closed.
+void drift( const ChLink &link, Kind kind, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+
+    if ( kind == JOINT_DISTANCE )
+    {
+        const ChLinkDistance &distance = static_cast<const ChLinkDistance &>( link );
+        *pos = fabs( distance.GetCurrentDistance() - distance.GetImposedDistance() );
+        return;
+    }
+
+    ChFramed    frame1 = link.GetFrame1Abs();
+    ChFramed    frame2 = link.GetFrame2Abs();
+    ChMatrix33d r1     = frame1.GetRotMat();
+    ChMatrix33d r2     = frame2.GetRotMat();
+    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();
+
+    switch ( kind )
+    {
+    case JOINT_LOCK:
+        *pos = gap.Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    case JOINT_REVOLUTE:
+        // The axes stay parallel; the angle about them is the free DOF.
+        *pos = gap.Length();
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_PRISMATIC:
+    {
+        // The gap off the axis, and any turn at all (rz is held too).
+        ChVector3d z = r2.GetAxisZ();
+        *pos = ( gap - z * gap.Dot( z ) ).Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    }
+    case JOINT_SPHERICAL:
+        *pos = gap.Length();
+        break;
+    case JOINT_UNIVERSAL:
+        // Frame 1 is the base: its x pin stays square to the follower's y pin.
+        *pos = gap.Length();
+        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case JOINT_PLANAR:
+        // Frame 1's origin stays in the plane, and the normals parallel.
+        *pos = fabs( gap.Dot( r2.GetAxisZ() ) );
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_DISTANCE:
+        break;
+    }
+}
+
+// Fold one joint's drift into the worst so far.
+void worstDrift( const ChLink &link, Kind kind, double *worstPos, double *worstRot )
+{
+    double pos = 0;
+    double rot = 0;
+    drift( link, kind, &pos, &rot );
+    if ( pos > *worstPos ) *worstPos = pos;
+    if ( rot > *worstRot ) *worstRot = rot;
+}
+
+// Set a revolute or prismatic joint's DOF before the run starts, by moving
+// its follower about or along the joint axis, then re-assembling. A harness
+// hook, until the language spells initial conditions (D32).
+void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool revolute, double value )
+{
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d origin = frame2.GetPos();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+
+    if ( revolute )
+    {
+        ChQuaterniond turn;
+        turn.SetFromAngleAxis( value, z );
+        follower.SetPos( origin + turn.Rotate( follower.GetPos() - origin ) );
+        follower.SetRot( turn * follower.GetRot() );
+    }
+    else
+    {
+        follower.SetPos( follower.GetPos() + z * value );
+    }
+
+    // The motor of a driven DOF would fight this, and other joints on the
+    // follower may now be violated: let Chrono close them.
+    system.DoAssembly( AssemblyAnalysis::Level::POSITION );
+}
+
+// The revolute and prismatic joints' DOFs, in IR order.
+const char *const jointNames[] = { "jRack.disp", "lf_jUCA.angle", "lf_jLCA.angle", "lf_jSpin.angle", "rf_jUCA.angle", "rf_jLCA.angle", "rf_jSpin.angle", "lr_jUCA.angle", "lr_jLCA.angle", "lr_jSpin.angle", "rr_jUCA.angle", "rr_jLCA.angle", "rr_jSpin.angle" };
+
+const char *const inputNames[] = { "throttle", "brake", "steer" };
+
+const OmbdDescription description =
+{
+    OMBD_ADAPTER_VERSION,
+    "hmmwv",
+    "hmmwv.ombd",
+    "chrono",
+    0,  // horizon, s (0: none given)
+    0,  // output period, s (0: none given)
+    0, nullptr,  // outputs: none
+    3, inputNames,
+    0, nullptr,  // knobs (D35): none yet
+    13, jointNames,
+};
+
+// Say what went wrong: the interface returns only that something did.
+int fail( const std::exception &error )
+{
+    fprintf( stderr, "%s: %s\n", description.model, error.what() );
+    return OMBD_ERROR;
+}
+
+}  // namespace
+
+int OMBD_NAME( ombd_version )( void )
+{
+    return OMBD_ADAPTER_VERSION;
+}
+
+const OmbdDescription *OMBD_NAME( ombd_describe )( void )
+{
+    return &description;
+}
+
+OmbdInstance *OMBD_NAME( ombd_instantiate )( void )
+{
+    OmbdInstance *instance = nullptr;
+    try
+    {
+        instance = new OmbdInstance();
+        hmmwv::build( instance->system, &instance->model );
+        hmmwv::configureSolver( instance->system );
+        return instance;
+    }
+    catch ( ... )
+    {
+        delete instance;
+        return nullptr;
+    }
+}
+
+void OMBD_NAME( ombd_free )( OmbdInstance *instance )
+{
+    delete instance;
+}
+
+int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )
+{
+    (void)instance;
+    (void)name;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )
+{
+    hmmwv::Model &m = instance->model;
+    try
+    {
+        if ( strcmp( joint, "jRack" ) == 0 )
+        {
+            setInitial( instance->system, *m.jRack, *m.bRack, false, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "lf_jUCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.lf_jUCA, *m.lf_bUCA, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "lf_jLCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.lf_jLCA, *m.lf_bLCA, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "lf_jSpin" ) == 0 )
+        {
+            setInitial( instance->system, *m.lf_jSpin, *m.lf_bWhl, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "rf_jUCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.rf_jUCA, *m.rf_bUCA, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "rf_jLCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.rf_jLCA, *m.rf_bLCA, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "rf_jSpin" ) == 0 )
+        {
+            setInitial( instance->system, *m.rf_jSpin, *m.rf_bWhl, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "lr_jUCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.lr_jUCA, *m.lr_bUCA, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "lr_jLCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.lr_jLCA, *m.lr_bLCA, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "lr_jSpin" ) == 0 )
+        {
+            setInitial( instance->system, *m.lr_jSpin, *m.lr_bWhl, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "rr_jUCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.rr_jUCA, *m.rr_bUCA, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "rr_jLCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.rr_jLCA, *m.rr_bLCA, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "rr_jSpin" ) == 0 )
+        {
+            setInitial( instance->system, *m.rr_jSpin, *m.rr_bWhl, true, value );
+            hmmwv::placeTires( &m );
+            return OMBD_OK;
+        }
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_start )( OmbdInstance *instance )
+{
+    try
+    {
+        hmmwv::start( instance->system );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )
+{
+    instance->model.throttle = values[0];
+    instance->model.brake = values[1];
+    instance->model.steer = values[2];
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
+{
+    try
+    {
+        hmmwv::step( instance->system, &instance->model, h );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
+{
+    return instance->system.GetChTime();
+}
+
+int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
+{
+    (void)instance;
+    (void)values;
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )
+{
+    const hmmwv::Model &m = instance->model;
+    values[0] = dof( *m.jRack, *m.bChassis, *m.bRack, false, LEVEL_POS );
+    values[1] = dof( *m.lf_jUCA, *m.bChassis, *m.lf_bUCA, true, LEVEL_POS );
+    values[2] = dof( *m.lf_jLCA, *m.bChassis, *m.lf_bLCA, true, LEVEL_POS );
+    values[3] = dof( *m.lf_jSpin, *m.lf_bUpr, *m.lf_bWhl, true, LEVEL_POS );
+    values[4] = dof( *m.rf_jUCA, *m.bChassis, *m.rf_bUCA, true, LEVEL_POS );
+    values[5] = dof( *m.rf_jLCA, *m.bChassis, *m.rf_bLCA, true, LEVEL_POS );
+    values[6] = dof( *m.rf_jSpin, *m.rf_bUpr, *m.rf_bWhl, true, LEVEL_POS );
+    values[7] = dof( *m.lr_jUCA, *m.bChassis, *m.lr_bUCA, true, LEVEL_POS );
+    values[8] = dof( *m.lr_jLCA, *m.bChassis, *m.lr_bLCA, true, LEVEL_POS );
+    values[9] = dof( *m.lr_jSpin, *m.lr_bUpr, *m.lr_bWhl, true, LEVEL_POS );
+    values[10] = dof( *m.rr_jUCA, *m.bChassis, *m.rr_bUCA, true, LEVEL_POS );
+    values[11] = dof( *m.rr_jLCA, *m.bChassis, *m.rr_bLCA, true, LEVEL_POS );
+    values[12] = dof( *m.rr_jSpin, *m.rr_bUpr, *m.rr_bWhl, true, LEVEL_POS );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+    const hmmwv::Model &m = instance->model;
+    worstDrift( *m.lock, JOINT_LOCK, pos, rot );
+    worstDrift( *m.jRack, JOINT_PRISMATIC, pos, rot );
+    worstDrift( *m.lf_jUCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.lf_jUBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.lf_jLCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.lf_jLBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.lf_jTie, JOINT_DISTANCE, pos, rot );
+    worstDrift( *m.lf_jSpin, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.rf_jUCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.rf_jUBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.rf_jLCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.rf_jLBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.rf_jTie, JOINT_DISTANCE, pos, rot );
+    worstDrift( *m.rf_jSpin, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.lr_jUCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.lr_jUBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.lr_jLCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.lr_jLBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.lr_jTie, JOINT_DISTANCE, pos, rot );
+    worstDrift( *m.lr_jSpin, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.rr_jUCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.rr_jUBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.rr_jLCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.rr_jLBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.rr_jTie, JOINT_DISTANCE, pos, rot );
+    worstDrift( *m.rr_jSpin, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.fixed, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed_2, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed_3, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed_4, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed_5, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed_6, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed_7, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed_8, JOINT_LOCK, pos, rot );
+    worstDrift( *m.fixed_9, JOINT_LOCK, pos, rot );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *steps )
+{
+    auto stepper = std::dynamic_pointer_cast<ChTimestepperImplicit>( instance->system.GetTimestepper() );
+    *steps       = stepper ? stepper->GetNumTerminated() : 0;
+    return OMBD_OK;
+}

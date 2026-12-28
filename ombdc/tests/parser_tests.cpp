@@ -790,5 +790,6 @@ void parser_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAst( examplesDir, goldenDir, "AutoShift" );
     test_goldenAst( examplesDir, goldenDir, "SpeedHold" );
     test_goldenAst( examplesDir, goldenDir, "wheeled/tire_slope" );
+    test_goldenAst( examplesDir, goldenDir, "wheeled/hmmwv" );
     ut_endModule();
 }

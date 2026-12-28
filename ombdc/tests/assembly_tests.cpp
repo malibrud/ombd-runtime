@@ -387,5 +387,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "AutoShift" );
     test_goldenAssembly( examplesDir, goldenDir, "SpeedHold" );
     test_goldenAssembly( examplesDir, goldenDir, "wheeled/tire_slope" );
+    test_goldenAssembly( examplesDir, goldenDir, "wheeled/hmmwv" );
     ut_endModule();
 }

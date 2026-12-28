@@ -1,0 +1,117 @@
+// m12_corner.ombd -- a test of the HMMWV's suspension (Unreal.md U31), not an example.
+//
+// The left corners of Examples/wheeled/hmmwv.ombd, front and rear, on a chassis that doesn't
+// move. Each lower arm is swung through its travel, and the rack slides at another rate, so the
+// run covers bump and steer together. The points MUST be hmmwv.ombd's. m12_check solves the same
+// linkages from the points alone.
+//
+// Each excitation starts at rest: sin(wt) - sin(2wt)/2 has no speed at t = 0.
+
+gravity: [0, 0, -386.1] in/s2;
+
+system m12_corner {
+
+  units: in, lb;
+  axes: FLU;
+
+  points {
+    rack_center  = ( -47.635,   0.000, 32.905);
+
+    lf_uca_front = ( -39.670,  17.558, 40.400);
+    lf_uca_rear  = ( -48.335,  18.808, 38.470);
+    lf_uca_outer = ( -39.868,  28.170, 39.254);
+    lf_lca_front = ( -28.990,  12.090, 30.770);
+    lf_lca_rear  = ( -46.570,  12.090, 30.770);
+    lf_lca_outer = ( -39.180,  30.965, 26.120);
+    lf_tie_outer = ( -44.702,  32.327, 30.127);
+    lf_tie_inner = ( -47.635,  17.655, 32.905);
+    lf_spring_lo = ( -33.953,  21.385, 28.935);
+    lf_wheel     = ( -39.370,  35.815, 29.735);
+
+    lr_uca_front = (-156.990,  18.195, 39.655);
+    lr_uca_rear  = (-167.770,  18.195, 39.655);
+    lr_uca_outer = (-169.370,  28.170, 39.270);
+    lr_lca_front = (-161.980,  12.090, 30.770);
+    lr_lca_rear  = (-179.560,  12.090, 30.770);
+    lr_lca_outer = (-169.370,  30.965, 26.120);
+    lr_tie_outer = (-164.066,  32.327, 30.405);
+    lr_tie_inner = (-161.980,  16.380, 33.080);
+    lr_spring_lo = (-174.597,  21.385, 28.935);
+    lr_wheel     = (-169.370,  35.815, 29.735);
+  }
+
+  bodies {
+    bChassis { mass: 4600 lb; cg: (-102.085, 0, 39.144); inertia: diag(3.7e6, 1.0e7, 1.2e7) lb-in2; }
+    bRack    { mass: 20 lb;   cg: rack_center;           inertia: diag(4000, 50, 4000) lb-in2; }
+
+    lf_bUCA { mass: 13 lb; cg: avg(lf_uca_front, lf_uca_rear, lf_uca_outer); inertia: diag(100, 100, 210) lb-in2; }
+    lf_bLCA { mass: 53 lb; cg: avg(lf_lca_front, lf_lca_rear, lf_lca_outer); inertia: diag(1370, 1370, 3050) lb-in2;
+              points { seat = lf_spring_lo; } }
+    lf_bUpr { mass: 43 lb; cg: mid(lf_uca_outer, lf_lca_outer);              inertia: diag(570, 660, 150) lb-in2;
+              points { hub = lf_wheel;  tip = (-39.370, 45.815, 29.735); } }     // the spindle's axis, 10 in of it
+
+    lr_bUCA { mass: 13 lb; cg: avg(lr_uca_front, lr_uca_rear, lr_uca_outer); inertia: diag(100, 100, 210) lb-in2; }
+    lr_bLCA { mass: 53 lb; cg: avg(lr_lca_front, lr_lca_rear, lr_lca_outer); inertia: diag(1370, 1370, 3050) lb-in2;
+              points { seat = lr_spring_lo; } }
+    lr_bUpr { mass: 43 lb; cg: mid(lr_uca_outer, lr_lca_outer);              inertia: diag(570, 660, 150) lb-in2;
+              points { hub = lr_wheel;  tip = (-169.370, 45.815, 29.735); } }
+  }
+
+  joints {
+    jRack:   prismatic, at: rack_center, axis: [0, 1, 0];
+
+    lf_jUCA: revolute,  at: lf_uca_front, axis: lf_uca_rear - lf_uca_front;
+    lf_jLCA: revolute,  at: lf_lca_front, axis: lf_lca_rear - lf_lca_front;
+    lf_jUBJ: spherical, at: lf_uca_outer;
+    lf_jLBJ: spherical, at: lf_lca_outer;
+    lf_jTie: distance,  lf_tie_outer, lf_tie_inner;
+
+    lr_jUCA: revolute,  at: lr_uca_front, axis: lr_uca_rear - lr_uca_front;
+    lr_jLCA: revolute,  at: lr_lca_front, axis: lr_lca_rear - lr_lca_front;
+    lr_jUBJ: spherical, at: lr_uca_outer;
+    lr_jLBJ: spherical, at: lr_lca_outer;
+    lr_jTie: distance,  lr_tie_outer, lr_tie_inner;
+  }
+
+  assembly {
+    world <lock> bChassis;
+    bChassis <jRack> bRack;
+
+    bChassis <lf_jUCA> lf_bUCA <lf_jUBJ> lf_bUpr;
+    bChassis <lf_jLCA> lf_bLCA <lf_jLBJ> lf_bUpr;
+    lf_bUpr <lf_jTie> bRack;
+
+    bChassis <lr_jUCA> lr_bUCA <lr_jUBJ> lr_bUpr;
+    bChassis <lr_jLCA> lr_bLCA <lr_jLBJ> lr_bUpr;
+    lr_bUpr <lr_jTie> bChassis;
+  }
+
+  signals {
+    swing = 8 deg * (sin(180 deg/s * time) - sin(360 deg/s * time) / 2);    // up to 10.4 deg each way
+    slide = 2 in * (sin(540 deg/s * time) - sin(1080 deg/s * time) / 2);    // up to 2.6 in each way
+
+    rack   = jRack.disp.pos;
+    lf_arm = lf_jLCA.angle.pos;
+    lr_arm = lr_jLCA.angle.pos;
+  }
+
+  drivers {
+    lf_jLCA.angle.pos <- swing;
+    lr_jLCA.angle.pos <- swing;
+    jRack.disp.pos    <- slide;
+  }
+}
+
+simulation {
+  horizon: 2 s;
+  outputs {
+    update: 10 ms;
+    rack;  lf_arm;  lr_arm;
+    lf_bUpr.hub.pos.x;  lf_bUpr.hub.pos.y;  lf_bUpr.hub.pos.z;
+    lf_bUpr.tip.pos.x;  lf_bUpr.tip.pos.y;  lf_bUpr.tip.pos.z;
+    lf_bLCA.seat.pos.x; lf_bLCA.seat.pos.y; lf_bLCA.seat.pos.z;
+    lr_bUpr.hub.pos.x;  lr_bUpr.hub.pos.y;  lr_bUpr.hub.pos.z;
+    lr_bUpr.tip.pos.x;  lr_bUpr.tip.pos.y;  lr_bUpr.tip.pos.z;
+    lr_bLCA.seat.pos.x; lr_bLCA.seat.pos.y; lr_bLCA.seat.pos.z;
+  }
+}

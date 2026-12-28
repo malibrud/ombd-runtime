@@ -895,5 +895,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "AutoShift" );
     test_goldenTypes( examplesDir, goldenDir, "SpeedHold" );
     test_goldenTypes( examplesDir, goldenDir, "wheeled/tire_slope" );
+    test_goldenTypes( examplesDir, goldenDir, "wheeled/hmmwv" );
     ut_endModule();
 }

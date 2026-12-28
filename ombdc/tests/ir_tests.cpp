@@ -665,5 +665,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "AutoShift" );
     test_goldenIr( examplesDir, goldenDir, "SpeedHold" );
     test_goldenIr( examplesDir, goldenDir, "wheeled/tire_slope" );
+    test_goldenIr( examplesDir, goldenDir, "wheeled/hmmwv" );
     ut_endModule();
 }
