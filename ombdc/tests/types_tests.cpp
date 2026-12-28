@@ -472,6 +472,19 @@ struct TypeErrorCase
 
 static TypeErrorCase typeErrorCases[] =
 {
+    // a joint's load (D241), a load's inputs (D242) and a TSDA's curve (D243)
+    { "system s {\nunits: m;\naxes: FLU;\nj: spherical, at: (0, 0, 0);\nx = j.force.w;\n}",          5, 13, "only a point or a vector has members" },
+    { "system s {\nunits: m;\naxes: FLU;\nj: spherical, at: (0, 0, 0);\nx = j.force + j.torque;\n}", 5, 13, "the units of '+' must agree" },
+    { "system s {\nunits: m;\naxes: FLU;\nj: spherical, at: (0, 0, 0);\nj.force <- [0, 0, 1] N;\n}", 5, 1,  "'j.force' is a measurement of the joint's load; a driver acts on one of its DOFs" },
+    { "system s {\nunits: m;\naxes: FLU;\nc: TSDA, damping: 1 N-s/m, p1: (0, 0, 0), p2: (0, 0, 1);\nx = c.force;\n}", 5, 7, "'c' is a TSDA, which has no addressable DOF 'force'" },
+    { "system s {\nunits: m;\naxes: FLU;\nj: lock;\nx = j.torque;\n}",       5, 7,  "not implemented yet: the torque of the lock 'j'; a lock has no point of its own" },
+    { "system s {\nunits: m;\naxes: FLU;\nw: load, at: (0, 0, 0);\nw.force <- 5 N;\n}",              5, 12, "'w.force' takes a vector of dimension L M T-2, as in 'F * [0, 0, 1]', and this is a scalar" },
+    { "system s {\nunits: m;\naxes: FLU;\nw: load, at: (0, 0, 0);\nw.torque <- [0, 0, 1] N;\n}",     5, 13, "'w.torque' takes a vector of dimension L2 M T-2" },
+    { "system s {\nunits: m;\naxes: FLU;\nw: load, at: (0, 0, 0);\nw.angle <- [0, 0, 1] N;\n}",      5, 3,  "the load 'w' has no port 'angle'" },
+    { "system s {\nunits: m;\naxes: FLU;\nq = map { in t: [0, 1] s; out f: [0, 1] N; }\nc: TSDA, force: q, p1: (0, 0, 0), p2: (0, 0, 1);\n}", 5, 17,
+      "'force' takes a map over one 'in' axis, the length from p1 to p2, and 'q' has one that isn't a length (§4.4, D243)" },
+    { "system s {\nunits: m;\naxes: FLU;\nq = map { in l: [0, 1]; out f: [0, 1] N/m; }\nc: TSDA, force: q, p1: (0, 0, 0), p2: (0, 0, 1);\n}", 5, 17, "'force' takes dimension L M T-2" },
+
     // `units:` (D147)
     { "system s {\nunits: N;\n}",                                  2, 8,  "'N' is not a unit of length" },
     { "system s {\nunits: rpm;\n}",                                2, 8,  "'rpm' is not a unit of length" },
@@ -896,5 +909,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "SpeedHold" );
     test_goldenTypes( examplesDir, goldenDir, "wheeled/tire_slope" );
     test_goldenTypes( examplesDir, goldenDir, "wheeled/hmmwv" );
+    test_goldenTypes( examplesDir, goldenDir, "wheeled/rear_suspension" );
     ut_endModule();
 }

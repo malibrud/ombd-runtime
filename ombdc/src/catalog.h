@@ -3,7 +3,7 @@
 // The grammar is vocabulary-free, so the words `revolute` and `mass` first
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
-// §4.3, TSDA, bushing and brake, `tire` and a body's `surface:` (§4.9, §4.10), maps, and the driveline's `engine`, `torque_converter`,
+// §4.3, TSDA, bushing, brake and load, `tire` and a body's `surface:` (§4.9, §4.10), maps, and the driveline's `engine`, `torque_converter`,
 // `transmission`, `differential`, `clutch`, `shaft` and `fixed` (§4.5), and the controllers `fsm` and
 // `shift_logic` (§4.7). Only §4.1's built-in names are complete, because the no-shadowing rule needs
 // all of them.
@@ -114,6 +114,8 @@ enum PortKind
     PORT_GEAR_OUTPUT,            // a gear, 1 to G
     PORT_READING,                // a tire's own measurement, a scalar (§4.8, D118, D240)
     PORT_FRAME,                  // a tire's `contact` frame (D118)
+    PORT_VECTOR,                 // a vector signal input, of a `load`, which needs only one of its two bound (§4.4, D242)
+    PORT_LOAD,                   // a joint's whole load on its right-hand body, a vector (§4.3, D241)
 };
 
 // A component's port (§4.5), addressed as `component.port`.
@@ -222,6 +224,10 @@ const PortInfo *ElementInfo_findPort( const ElementInfo *element, const char *na
 
 // The property of `element` with this name, or NULL.
 const PropertyInfo *ElementInfo_findProperty( const ElementInfo *element, const char *name, uint32_t length );
+
+// A joint's load of this name, `force` or `torque` (§4.3, D241), or NULL. It's
+// apart from ElementInfo_findPort, as a joint is no component.
+const PortInfo *ElementInfo_findLoad( const ElementInfo *element, const char *name, uint32_t length );
 
 // Does this port take a signal, bound with `<-`?
 bool PortInfo_isInput( const PortInfo *port );

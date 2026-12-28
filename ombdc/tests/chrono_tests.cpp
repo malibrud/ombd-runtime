@@ -37,6 +37,45 @@ struct ChronoCase
 
 static ChronoCase chronoCases[] =
 {
+    // a joint's load (D241): on the right-hand body, which is a mate's or motor's body 1 and a
+    // distance's body 2; an effort motor's driver goes with it, whatever order they are written in
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: spherical, at: (0, 0, 0);\nd: distance, (0, 0, 0), (0, 0, 1);\nk: revolute, at: (0, 0, 0), axis: [0, 1, 0];\np: prismatic, at: (0, 0, 0), axis: [0, 1, 0];\n"
+      "bodies { e " TEST_IR_BODY " f " TEST_IR_BODY " }\nassembly { world <j> a; world <d> b; world <k> e; world <p> f; }\n"
+      "k.angle.torque <- 3 N-m;\np.disp.force <- 4 N;\n}\n"
+      "simulation { outputs { j.force; d.force; d.torque; k.force; k.torque; p.force; p.torque; } }",
+      "    s->s3 = jointForce( *model->j, 1 );\n"
+      "    s->s4 = jointForce( *model->d, 2 );\n"
+      "    s->s5 = jointTorque( *model->d, 2 );\n"
+      "    s->s6 = jointForce( *model->k, 1 );\n"
+      "    s->s7 = jointTorque( *model->k, 1, s->s1 );\n"
+      "    s->s8 = jointForce( *model->p, 1, s->s2 );\n"
+      "    s->s9 = jointTorque( *model->p, 1 );\n"
+      "void Signals_evaluateLoads( const Model *model, double t, Signals *s )\n"
+      "    Signals_evaluateLoads( model, t, &s );" },
+
+    // a load (D242), and vectors
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nw: load, at: (0, 1, 2);\nassembly { a <w> b; }\nu: open;\nw.force <- u * [0, 1, u] N;\nx = a.cg.vel \\. b.cg.vel;\ny = a.cg.vel \\x b.cg.vel;\n}\nsimulation { outputs { x; y; } }",
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> w;  // load, a -> b\n"
+      "    std::shared_ptr<chrono::ChLoadContainer> loads;\n"
+      "// w.force <- #5\n"
+      "    s->s4 = ChVector3d( s->s2, s->s3, s->s1 );\n"
+      "    s->s5 = s->s1 * s->s4;\n"
+      "    s->s8 = s->s6.Dot( s->s7 );\n"
+      "    s->s11 = s->s9.Cross( s->s10 );\n"
+      "    *torque = ChVector3d( 0, 0, 0 );\n"
+      "    model->w = chrono_types::make_shared<AppliedLoad>( model, model->a, model->b, ChVector3d( 0, 1, 2 ), Load_0 );\n"
+      "    model->loads->Add( model->w );" },
+
+    // a TSDA whose spring is a curve (D243), and a table that goes on past its ends beside one that doesn't
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nq = map { in l: [1, 2] m; out f: [-5, 0] N; edges: extrapolate; }\nr = map { in l: [1, 3] m; out f: [-5, 0] N; }\n"
+      "c: TSDA, force: q, damping: 7 N-s/m, p1: (0, 0, 1), p2: (0, 0, 0);\nd: TSDA, force: r, p1: (0, 0, 1), p2: (0, 0, 0);\nassembly { world <c> a; world <d> b; }\n}",
+      "    static const double curve[2][2] = { { 1, 2 }, { -5, 0 } };\n"
+      "    return Map_extrapolate( curve[0], curve[1], 2, length );\n"
+      "    return Map_curve( curve[0], curve[1], 2, length );\n"
+      "    model->c->RegisterForceFunctor( chrono_types::make_shared<CurvedSpring>( Spring_0, 7 /* N s/m */ ) );\n"
+      "    model->d->RegisterForceFunctor( chrono_types::make_shared<CurvedSpring>( Spring_1, 0 /* N s/m */ ) );\n"
+      "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );" },
+
     // a body's inertia is its diagonal, then xy xz yz; the world is body 0
     { "system s { units: m; axes: FLU;\nbodies { a { mass: 2 kg; cg: (1, 2, 3); inertia: [[1 4 5; 4 2 6; 5 6 3]] kg-m2; } }\n}",
       "namespace s {\n"
@@ -479,6 +518,15 @@ struct ChronoErrorCase
 
 static ChronoErrorCase chronoErrorCases[] =
 {
+    // a driver that depends on a joint's load at the same instant (U32), however far round it goes
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\nk = j.torque.x;\nj.angle.torque <- 2 * k;\n}",
+      "not implemented yet: the driver of 'j' depends on a joint's load, which depends on it at the same instant; a sampled controller between them would break the loop" },
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: spherical, at: (0, 0, 0);\nw: load, at: (0, 0, 0);\nassembly { world <j> a; world <w> b; }\nw.torque <- j.torque;\n}",
+      "the torque of 'w' depends on a joint's load" },
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: spherical, at: (0, 0, 0);\nk: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; world <k> b; }\nc: pid { input: N; output: N-m; kp: 1; ki: 0; kd: 0; update: continuous; }\n"
+      "c.input <- j.force.x;\nc.setpoint <- 1 N;\nk.angle.torque <- c.output;\n}",
+      "the input of 'c' depends on a joint's load" },
+
     // Chrono's motors take a position, a speed or an effort
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
       "j.angle.acc <- 1 rad/s2;\n}",
@@ -638,5 +686,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "SpeedHold" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/tire_slope" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/hmmwv" );
+    test_goldenChrono( examplesDir, goldenDir, "wheeled/rear_suspension" );
     ut_endModule();
 }

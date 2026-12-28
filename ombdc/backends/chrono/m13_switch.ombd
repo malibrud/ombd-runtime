@@ -1,0 +1,65 @@
+// m13_switch.ombd -- a test of joint loads (Unreal.md U32, D241), not an example.
+//
+// A pendulum whose torque turns round once its own bearing carries more than 30 N. So a controller
+// samples a joint's load, and what it then does makes the load jump: the first step after the
+// sample must have the new one. The free pendulum beside it must not notice.
+
+gravity: [1.5, -2, -9.3] m/s2;
+
+system m13_switch {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    pSwitch = ( 0, 0, 0);
+    pRev    = (35, 0, 0);
+  }
+
+  bodies {
+    bSwitch { mass: 2 kg;  cg: pSwitch + [0.3, 0.1, 0.2];   inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+    bRev    { mass: 2 kg;  cg: pRev    + [0.3, 0.1, 0.2];   inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+  }
+
+  joints {
+    jSwitch: revolute, at: pSwitch, axis: [1, 2, 2];
+    jRev:    revolute, at: pRev,    axis: [1, 2, 2];
+  }
+
+  assembly {
+    world <jSwitch> bSwitch;
+    world <jRev>    bRev;
+  }
+
+  signals {
+    pull = sqrt((jSwitch.force \. jSwitch.force) / 1 N2) * 1 N;
+  }
+
+  controls {
+    turn: fsm {
+      inputs  { pull: N; }
+      outputs { torque: N-m; }
+      update:  10 ms;
+      initial: with;
+      states {
+        with    { torque: 1;   when pull > 30 -> against; }
+        against { torque: -2; }
+      }
+    }
+  }
+
+  drivers {
+    turn.pull            <- pull;
+    jSwitch.angle.torque <- turn.torque;
+  }
+}
+
+simulation {
+  horizon: 1 s;
+  outputs {
+    update: 1 ms;
+    bSwitch.cg.pos;  jSwitch.force;  jSwitch.torque;
+    bRev.cg.pos;     jRev.force;     jRev.torque;
+    turn.torque;     pull;
+  }
+}

@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U31) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U32) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -121,8 +121,14 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   through `--input` (at rest, launch, braking, a steady turn). `m12_check.cpp` checks each layer against its own calculation. It also
   runs `m12_corner.ombd`, a test-only model of both suspensions, against the linkages solved from their points. It takes about two
   minutes, at 2 ms, with its runs in parallel. The emitted model's own experiment, `hmmwv_sim.ombd`, runs too.
-- **`tire_check.h`** holds the CSV reader and the tire formulas that `m11_check.cpp` and `m12_check.cpp` share. A change to it means
-  running both.
+- **M13 (U32).** `backends\chrono\m13.bat` runs `Examples\wheeled\rear_suspension.ombd`, TACOM report 13337's static test, in six load
+  cases, and four test-only models of joint loads (`m13_joints.ombd`, `m13_switch.ombd`, `m13_driven.ombd`) and of applied loads and curved
+  springs (`m13_free.ombd`), against closed forms and for zero momentum. `m13_loop.ombd` must be refused. It takes about 20 seconds.
+  Don't remove `findReactions`: without it a joint's load is wrong just after a controller's change.
+- **`validation/tacom_static.cpp`** compares the six runs with the report's printed forces. It reads only `ombd_run`'s CSVs, so a new back
+  end runs it as it is. Keep every engine out of it. Its two "slips" are the report's, and aren't judged.
+- **`tire_check.h`** holds the CSV reader that `m11_check.cpp`, `m12_check.cpp` and `m13_check.cpp` share, and the first two's tire formulas.
+  A change to it means running all three.
 - **The driver warns when steps didn't converge (U30).** Don't tighten `SetAbsTolerances( 1e-6, 1e-4 )`: rounding would then
   count good steps as failures.
 - **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a

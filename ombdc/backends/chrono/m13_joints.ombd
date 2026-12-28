@@ -1,0 +1,122 @@
+// m13_joints.ombd -- a test of joint loads (Unreal.md U32, D241), not an example.
+//
+// Every sort of joint, each holding a body of its own whose motion has a closed form, so that
+// m13_check.cpp can say what the joint must carry. Nothing lines up with the axes, gravity included.
+// Most joints appear twice: with the body on the right, and with the world there (a name ending
+// in W), because the load is the one on the right-hand body.
+//
+//   jRev, jSph, jUni, jDist   pendulums, let go from rest
+//   jRevW, jPri               driven by a torque and by a force. m13_driven.ombd has driven motions,
+//                             and m13_switch.ombd a torque that a controller changes
+//   jPla                      blocks that slide down a tilted plane
+//   kNear, kFar               two weights locked to a swinging arm, one on either side of the `<lock>`
+//   jTwist                    a universal at rest, with a torque about the axis that it locks
+
+gravity: [1.5, -2, -9.3] m/s2;
+
+system m13_joints {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    pRev    = ( 0, 0, 0);     pRevW  = ( 0, 5, 0);
+    pSph    = ( 5, 0, 0);     pSphW  = ( 5, 5, 0);
+    pUni    = (10, 0, 0);     pUniW  = (10, 5, 0);     pTwist = (10, 10, 0);
+    pDist   = (15, 0, 0);     pDistW = (15, 5, 0);
+    pHang   = (15.4, 0.2, -0.1);     pHangW = (15.1, 5.4, 0.2);
+    pPri    = (20, 0, 0);
+    pPla    = (25, 0, 0);     pPlaW  = (25, 5, 0);
+    pArm    = (30, 0, 0);
+  }
+
+  frames {
+    // Gravity is square to e = (0.8, 0.6, 0), the pin fixed in the world: x of the first, y of the second.
+    fUni   = <[ pUni,   <| pUni,   pUni   + [0.8, 0.6, 0],       pUni   + [-0.36, 0.48, 0.8], "OXY" |> ]>;
+    fUniW  = <[ pUniW,  <| pUniW,  pUniW  + [0.36, -0.48, -0.8], pUniW  + [0.8, 0.6, 0],      "OXY" |> ]>;
+    fTwist = <[ pTwist, <| pTwist, pTwist + [0.8, 0.6, 0],       pTwist + [-0.36, 0.48, 0.8], "OXY" |> ]>;
+  }
+
+  bodies {
+    bRev   { mass: 2 kg;    cg: pRev   + [0.3, 0.1, 0.2];       inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+    bRevW  { mass: 1.5 kg;  cg: pRevW  + [0.2, -0.3, 0.1];      inertia: diag(0.04, 0.04, 0.04) kg-m2; }
+    bSph   { mass: 2 kg;    cg: pSph   + [0.3, 0.1, 0.2];       inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+    bSphW  { mass: 1 kg;    cg: pSphW  + [-0.2, 0.3, 0.1];      inertia: diag(0.02, 0.02, 0.02) kg-m2; }
+    bUni   { mass: 2 kg;    cg: pUni   + [-0.18, 0.24, 0.1];    inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+    bUniW  { mass: 3 kg;    cg: pUniW  + [0.18, -0.24, 0.05];   inertia: diag(0.06, 0.06, 0.06) kg-m2; }
+    bTwist { mass: 3 kg;    cg: pTwist;                         inertia: diag(0.06, 0.06, 0.06) kg-m2; }
+    bDist  { mass: 2 kg;    cg: pHang;                         inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+    bDistW { mass: 1 kg;    cg: pHangW;                        inertia: diag(0.02, 0.02, 0.02) kg-m2; }
+    bPri   { mass: 2 kg;    cg: pPri   + [0.1, -0.2, 0.3];      inertia: diag(0.05, 0.06, 0.07) kg-m2; }
+    bPla   { mass: 2 kg;    cg: pPla   + [0.1, 0.2, 0.3];       inertia: diag(0.05, 0.06, 0.07) kg-m2; }
+    bPlaW  { mass: 3 kg;    cg: pPlaW  + [0.2, -0.1, 0.1];      inertia: diag(0.05, 0.06, 0.07) kg-m2; }
+    bArm   { mass: 2 kg;    cg: pArm   + [0.2, 0.1, 0];         inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+    bNear  { mass: 1 kg;    cg: pArm   + [0.4, 0.1, 0.1];       inertia: diag(0.01, 0.01, 0.01) kg-m2; }
+    bFar   { mass: 0.5 kg;  cg: pArm   + [0.3, 0.5, -0.2];      inertia: diag(0.02, 0.02, 0.02) kg-m2; }
+  }
+
+  joints {
+    jRev:    revolute,  at: pRev,    axis: [1, 2, 2];
+    jRevW:   revolute,  at: pRevW,   axis: [2, -1, 2];
+    jSph:    spherical, at: pSph;
+    jSphW:   spherical, at: pSphW;
+    jUni:    universal, frame: fUni;
+    jUniW:   universal, frame: fUniW;
+    jTwist:  universal, frame: fTwist;
+    jDist:   distance,  pDist, pHang;
+    jDistW:  distance,  pHangW, pDistW;
+    jPri:    prismatic, at: pPri,    axis: [1, 2, 2];
+    jPla:    planar,    at: pPla,    normal: [1, 2, 2],  axis: [2, -2, 1];
+    jPlaW:   planar,    at: pPlaW,   normal: [2, -1, 2], axis: [1, 2, 0];
+    jArm:    revolute,  at: pArm,    axis: [1, 2, 2];
+    kNear:   lock;
+    kFar:    lock;
+    twist:   load,      at: pTwist;
+  }
+
+  assembly {
+    world  <jRev>    bRev;
+    bRevW  <jRevW>   world;
+    world  <jSph>    bSph;
+    bSphW  <jSphW>   world;
+    world  <jUni>    bUni;
+    bUniW  <jUniW>   world;
+    world  <jTwist>  bTwist;
+    world  <twist>   bTwist;
+    world  <jDist>   bDist;
+    bDistW <jDistW>  world;
+    world  <jPri>    bPri;
+    world  <jPla>    bPla;
+    bPlaW  <jPlaW>   world;
+    world  <jArm>    bArm <kNear> bNear;
+    bFar   <kFar>    bArm;
+  }
+
+  drivers {
+    jRevW.angle.torque <- 4 N-m;
+    jPri.disp.force   <- 5 N;
+    twist.torque       <- 4 N-m * [0.48, -0.64, 0.6];
+  }
+}
+
+simulation {
+  horizon: 1 s;
+  outputs {
+    update: 1 ms;
+    bRev.cg.pos;    jRev.force;    jRev.torque;
+    bRevW.cg.pos;   jRevW.force;   jRevW.torque;
+    bSph.cg.pos;    jSph.force;    jSph.torque;
+    bSphW.cg.pos;   jSphW.force;   jSphW.torque;
+    bUni.cg.pos;    jUni.force;    jUni.torque;
+    bUniW.cg.pos;   jUniW.force;   jUniW.torque;
+    bTwist.cg.pos;  jTwist.force;  jTwist.torque;
+    bDist.cg.pos;   jDist.force;   jDist.torque;
+    bDistW.cg.pos;  jDistW.force;  jDistW.torque;
+    bPri.cg.pos;    jPri.force;    jPri.torque;
+    bPla.cg.pos;    jPla.force;    jPla.torque;
+    bPlaW.cg.pos;   jPlaW.force;   jPlaW.torque;
+    bArm.cg.pos;    jArm.force;    jArm.torque;
+    bNear.cg.pos;   kNear.force;
+    bFar.cg.pos;    kFar.force;
+  }
+}

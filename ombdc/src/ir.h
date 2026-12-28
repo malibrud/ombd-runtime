@@ -96,6 +96,7 @@ enum IrForceKind
 {
     IR_FORCE_TSDA,
     IR_FORCE_BUSHING,
+    IR_FORCE_LOAD,
 
     IR_FORCE_KIND_COUNT          // the number of kinds; not a kind
 };
@@ -105,6 +106,7 @@ enum IrForceKind
 //   TSDA   a force along the line from p1 to p2, as the two bodies carry
 //          them: -rate (length - free) - damping (d length / dt), positive
 //          pushing the points apart. An absent `rate` or `damping` is 0 (D158).
+//          With `hasCurve`, -curve(length) stands in for the first term (D243).
 //   bushing  a force and a torque between a copy of `frame` fixed to each body.
 //          In the axes of body1's copy, with u and θ body2's displacement and
 //          rotation vector, and v and ω its velocities as body1 sees them, body2
@@ -112,6 +114,8 @@ enum IrForceKind
 //          -(spring θ + damper ω), axis by axis, the linear three entries first.
 //          body1 gets the opposite, at the same point: the origin of body2's
 //          copy (D224). An absent `stiffness` or `damping` is 0 (D165).
+//   load   the vectors `force` and `torque`, in the system's axes, on body2 at p1 as
+//          body2 carries it. body1 gets the opposite, at the same place (D242).
 // (A brake is its own array, below: its law switches between slipping and locked.)
 struct IrForce
 {
@@ -126,6 +130,10 @@ struct IrForce
     double       rate;           // N/m
     double       damping;        // N·s/m
     double       free;           // m; 0 when there is no `rate`
+    bool         hasCurve;       // TSDA: its spring is a map, and `rate` is 0
+    uint32_t     curve;          // into maps: N over m, positive pulling the points together
+    uint32_t     force;          // load: vector signals, or 0 for none
+    uint32_t     torque;
     IrFrame      frame;          // bushing: root frame, at assembly, where it's unloaded; the rest are 0
     double       spring[6];      // N/m three times, then N·m/rad
     double       damper[6];      // N·s/m three times, then N·m·s/rad
@@ -298,8 +306,8 @@ struct IrConverter
     uint32_t    body;            // the case
 };
 
-// A map (§4.6), linear between its entries and clamped beyond them, in SI.
-// Nothing else is lowered yet.
+// A map (§4.6), linear between its entries, in SI. Beyond them it is clamped, or
+// with `extrapolates` goes on along its end segments. Nothing else is lowered yet.
 struct IrMap
 {
     const char *name;
@@ -308,6 +316,7 @@ struct IrMap
     uint32_t    counts[2];       // the entries along each `in` axis; counts[1] is 1 for one axis
     double     *grids[2];        // strictly increasing; grids[1] is NULL for one axis
     double     *values;          // counts[0] rows of counts[1]
+    bool        extrapolates;    // of one axis only
 };
 
 // An engine (D57): torque(throttle, spin) on its rotor, about the rotor's
@@ -343,10 +352,13 @@ enum IrSignalKind
     IR_SIGNAL_INPUT,             // an open signal, which the host sets (D80)
     IR_SIGNAL_SPIN,              // a rotor's spin about its axis, relative to a component's case (§4.8, D223)
     IR_SIGNAL_TIRE,              // a tire's own measurement (§4.8, D118, D240)
+    IR_SIGNAL_JOINT_LOAD,        // the whole force or torque of joint `joint` on its follower, drivers' included, at its point as
+                                 // the follower carries it (a distance's is `point`), in the system's axes (§4.3, D241)
     IR_SIGNAL_MAP,               // map `map` of one axis at signal a (D95)
+    IR_SIGNAL_VECTOR,            // [a, b, c]
     IR_SIGNAL_COMPONENT,         // .x, .y or .z of signal a
     IR_SIGNAL_NEGATE,            // -a
-    IR_SIGNAL_BINARY,            // a op b
+    IR_SIGNAL_BINARY,            // a op b, of any types that §3.4 has a scalar, point or vector result for
     IR_SIGNAL_CALL,              // a built-in function of a (and b, for atan2)
     IR_SIGNAL_DEFAULT,           // a, or b when a is undefined: not a finite number (D73)
     IR_SIGNAL_HELD,              // a controller's output, which only its samples change (§3.9, D231)
@@ -365,19 +377,20 @@ struct IrSignal
     double       value[3];       // CONSTANT: in SI
     uint32_t     a;              // operands: signal indices
     uint32_t     b;
+    uint32_t     c;              // VECTOR
     BinaryOp     op;             // BINARY
     const char  *function;       // CALL: the function's name, as "sin"
     uint32_t     body;           // POINT: the body the point is fixed to; SPIN: the case
     double       point[3];       // POINT: where it is at assembly, root frame
     uint32_t     system;         // POINT: the frame it reports in (D221)
-    uint32_t     joint;          // DOF
+    uint32_t     joint;          // DOF, JOINT_LOAD
     uint32_t     dof;            // DOF: an index into the joint type's DOFs
     IrLevel      level;          // POINT, DOF: never IR_LEVEL_EFFORT
     uint32_t     component;      // COMPONENT: 0, 1 or 2
     uint32_t     input;          // INPUT
     uint32_t     rotor;          // SPIN
     uint32_t     tire;           // TIRE
-    const PortInfo *port;        // TIRE: which measurement
+    const PortInfo *port;        // TIRE: which measurement; JOINT_LOAD: `force` or `torque`
     uint32_t     map;            // MAP
     uint32_t     output;         // HELD, CONTINUOUS: an index into controllerOutputs
     bool         partial;        // it may be undefined (D73), and nothing before its use catches that

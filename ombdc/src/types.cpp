@@ -2110,7 +2110,18 @@ static bool tryInferAccess( Checker *c, Site site, uint32_t node )
     }
     else if ( s != NULL && s->kind == SYM_INSTANCE && s->type != NULL && s->type->endpointCount > 0 )
     {
-        return tryInferDofPath( c, site, node, s, names, count );
+        uint32_t        length;
+        const char     *text = Checker_text( c, site.unit, Checker_node( c, site.unit, names[0] )->token, &length );
+        const PortInfo *load = ElementInfo_findLoad( s->type, text, length );
+        if ( load == NULL ) return tryInferDofPath( c, site, node, s, names, count );
+        if ( strcmp( s->type->name, "lock" ) == 0 && strcmp( load->name, "torque" ) == 0 )
+        {
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[0] ), "not implemented yet: the torque of the lock '%.*s'; a lock has no "
+                                   "point of its own, so what its torque is about isn't settled (§4.8, D241)", (int)s->length, s->name );
+        }
+        value.type      = TYPE_VECTOR;                           // the joint's whole load (D241)
+        value.dimension = ExpectedDimension_value( load->dimension );
+        next            = 1;
     }
     else if ( s != NULL && s->kind == SYM_VALUE )
     {
@@ -2610,6 +2621,24 @@ static bool tryCheckSpeedRatioMap( Checker *c, Site site, uint32_t value, const 
                            "and '%.*s' has %s (§4.5, D58)", property->name, (int)map->length, map->name, axes == 1 ? "one with a dimension" : "more than one" );
 }
 
+// A TSDA's `force:` (§4.4, D243): one `in` axis, the distance from p1 to p2.
+static bool tryCheckForceMap( Checker *c, Site site, uint32_t value )
+{
+    const Symbol *map    = &c->model->symbols[ Checker_mapRoot( c, Checker_info( c, site.unit, value )->symbol ) ];
+    Dimension     length = ExpectedDimension_value( DIM_LENGTH );
+    uint32_t      axes   = 0;
+    bool          fits   = true;
+    for ( uint32_t a = Checker_child( c, map->unit, Checker_mapBlock( c, map ) ) ; a != 0 ; a = Checker_next( c, map->unit, a ) )
+    {
+        if ( Checker_kind( c, map->unit, a ) != NODE_AXIS || !Checker_isIn( c, map->unit, a ) ) continue;
+        fits = fits && Dimension_equal( &Checker_value( c, map->unit, Checker_axisGrid( c, map->unit, a ) )->dimension, &length );
+        axes++;
+    }
+    if ( axes == 1 && fits ) return true;
+    return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "'force' takes a map over one 'in' axis, the length from p1 to p2, "
+                           "and '%.*s' has %s (§4.4, D243)", (int)map->length, map->name, axes == 1 ? "one that isn't a length" : "more than one" );
+}
+
 // A tire's `profile:` (§4.9, D111): one `in` axis `y`, a length, and an `out`
 // named `drop`. Its values are checked as the IR is lowered.
 static bool tryCheckProfileMap( Checker *c, Site site, uint32_t value )
@@ -2740,6 +2769,7 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
     }
     if ( property->type == TYPE_MAP && property->dimension == DIM_TORQUE ) return tryCheckTorqueMap( c, site, value );
     if ( property->type == TYPE_MAP && property->dimension == DIM_LENGTH ) return tryCheckProfileMap( c, site, value );
+    if ( property->type == TYPE_MAP && property->dimension == DIM_FORCE ) return tryCheckForceMap( c, site, value );
     if ( property->type == TYPE_MAP ) return tryCheckSpeedRatioMap( c, site, value, property );
     return true;
 }
@@ -2867,6 +2897,25 @@ static bool tryCheckGear( Checker *c, Site site, uint32_t component, uint32_t so
                            (int)length, label, (int)s->length, s->name );
 }
 
+// `push.force <- source;` (§4.4, D242): a vector in the system's axes.
+static bool tryCheckVectorDriver( Checker *c, Site site, const Symbol *s, const PortInfo *port, uint32_t source )
+{
+    Dimension wanted = ExpectedDimension_value( port->dimension );
+    if ( !tryInfer( c, site, source, &wanted ) ) return false;
+    ValueInfo *v = Checker_value( c, site.unit, source );
+    Checker_coerce( v, TYPE_VECTOR );
+    if ( v->type == TYPE_VECTOR && Dimension_equal( &v->dimension, &wanted ) ) return true;
+
+    char type[64];
+    char want[ DIMENSION_TEXT_SIZE ];
+    char got[ DIMENSION_TEXT_SIZE ];
+    ValueInfo_formatType( v, type, sizeof( type ) );
+    Dimension_format( &wanted, want, sizeof( want ) );
+    Dimension_format( &v->dimension, got, sizeof( got ) );
+    return Checker_failAt( c, site.unit, Checker_at( c, site.unit, source ), "'%.*s.%s' takes a vector of dimension %s, as in 'F * [0, 0, 1]', and this "
+                           "is a %s of dimension %s (§4.4, D242)", (int)s->length, s->name, port->name, want, type, got );
+}
+
 // `component.port <- source;` (§3.7): a signal input takes a signal of its own
 // dimension, a gear takes a label, and a friction device's command a
 // dimensionless signal or a `bool` (D230). An fsm's `bool` input takes only a
@@ -2874,6 +2923,7 @@ static bool tryCheckGear( Checker *c, Site site, uint32_t component, uint32_t so
 static bool tryCheckPortDriver( Checker *c, Site site, uint32_t target, const Symbol *s, const PortInfo *port, uint32_t source )
 {
     if ( port->kind == PORT_GEAR ) return tryCheckGear( c, site, (uint32_t)( s - c->model->symbols ), source );
+    if ( port->kind == PORT_VECTOR ) return tryCheckVectorDriver( c, site, s, port, source );
     bool takesBool = port->kind == PORT_COMMAND || port->kind == PORT_BOOL;
     if ( takesBool && Checker_info( c, site.unit, source )->role == ROLE_LABEL ) return true;
     if ( port->kind == PORT_OUTPUT || port->kind == PORT_BOOL_OUTPUT || port->kind == PORT_GEAR_OUTPUT )
@@ -2962,6 +3012,13 @@ static bool tryCheckDriver( Checker *c, Site site, uint32_t statement )
         {
             const PortInfo *port = Checker_port( c, site.unit, s, Checker_next( c, site.unit, base ) );
             return port != NULL && tryCheckPortDriver( c, site, target, s, port, source );
+        }
+        uint32_t    length;
+        const char *text = Checker_text( c, site.unit, Checker_node( c, site.unit, Checker_next( c, site.unit, base ) )->token, &length );
+        if ( s != NULL && s->kind == SYM_INSTANCE && s->type != NULL && ElementInfo_findLoad( s->type, text, length ) != NULL )
+        {
+            return Checker_failAt( c, site.unit, at, "'%.*s.%.*s' is a measurement of the joint's load; a driver acts on one of its DOFs, "
+                                   "'joint.dof.level' (§3.7, D241)", (int)s->length, s->name, (int)length, text );
         }
     }
 
@@ -3152,7 +3209,8 @@ static bool tryCheckOutput( Checker *c, Site site, uint32_t path )
     if ( ElementInfo_isController( s->type ) && !tryCheckController( c, component, site.unit, Checker_at( c, site.unit, path ) ) ) return false;
     double    factor;
     Dimension dimension = Checker_portBasis( c, s, port, &factor );
-    ValueType type      = port->kind == PORT_BOOL ? TYPE_BOOL : port->kind == PORT_GEAR ? TYPE_GEAR : TYPE_SCALAR;
+    ValueType type      = port->kind == PORT_BOOL ? TYPE_BOOL : port->kind == PORT_GEAR ? TYPE_GEAR
+                        : port->kind == PORT_VECTOR ? TYPE_VECTOR : TYPE_SCALAR;
     Checker_setValue( c, site.unit, path, type, dimension );
     return true;
 }

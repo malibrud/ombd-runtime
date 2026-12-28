@@ -40,6 +40,11 @@
 // and another that presses and drags its tread on the ground. Chrono::Vehicle's own
 // tires are other models, with parameters the language doesn't have.
 //
+// A joint's load (D241, U32) is Chrono's own reaction, turned to the root's axes, and a
+// force or torque motor's effort with it. A `load` (D242) is a generated ChLoad. A TSDA
+// whose spring is a curve (D243) is a ChLinkTSDA with a function for its force, whose
+// slope ChLinkTSDA finds by differences.
+//
 // Controllers (U28): the generated step() splits a step at each sample, and finds
 // the accelerations again when a sample changes something.
 //
@@ -79,6 +84,89 @@ static bool ChronoEmit_isContinuous( const IrController *c )
     return c->period == 0;
 }
 
+// Which signals depend on a joint's load at the same instant. A sampled controller's
+// output doesn't: it holds what an earlier sample gave.
+static bool *ChronoEmit_loadReaders( const IrModel *ir )
+{
+    bool *reads = (bool *)calloc( ir->signalCount, sizeof( bool ) );
+    if ( reads == NULL ) return NULL;
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )           // operands come first
+    {
+        const IrSignal *s = &ir->signals[i];
+        reads[i] = s->kind == IR_SIGNAL_JOINT_LOAD || reads[ s->a ] || reads[ s->b ] || reads[ s->c ];
+    }
+    return reads;
+}
+
+// A driver may not depend on a joint's load: the load depends on the driver within
+// the same instant, and nothing here solves for the two together (U32).
+static bool tryCheckLoadReaders( const IrModel *ir, BackendError *error )
+{
+    bool *reads = ChronoEmit_loadReaders( ir );
+    if ( reads == NULL ) return ChronoEmit_fail( error, "out of memory" );
+
+    const char *name   = NULL;                                   // what depends on one
+    uint32_t    length = 0;
+    const char *port   = "";
+    for ( uint32_t i = 0 ; i < ir->driverCount ; i++ )
+    {
+        if ( !reads[ ir->drivers[i].signal ] ) continue;
+        name   = ir->joints[ ir->drivers[i].joint ].name;
+        length = ir->joints[ ir->drivers[i].joint ].length;
+        port   = "driver";
+    }
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        if ( !reads[ ir->forces[i].force ] && !reads[ ir->forces[i].torque ] ) continue;
+        name   = ir->forces[i].name;
+        length = ir->forces[i].length;
+        port   = reads[ ir->forces[i].force ] ? "force" : "torque";
+    }
+    for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
+    {
+        if ( !reads[ ir->engines[i].throttle ] ) continue;
+        name   = ir->engines[i].name;
+        length = ir->engines[i].length;
+        port   = "throttle";
+    }
+    for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
+    {
+        if ( !reads[ ir->brakes[i].cmd ] ) continue;
+        name   = ir->brakes[i].name;
+        length = ir->brakes[i].length;
+        port   = "cmd";
+    }
+    for ( uint32_t i = 0 ; i < ir->clutchCount ; i++ )
+    {
+        if ( !reads[ ir->clutches[i].cmd ] ) continue;
+        name   = ir->clutches[i].name;
+        length = ir->clutches[i].length;
+        port   = "cmd";
+    }
+    for ( uint32_t i = 0 ; i < ir->gearCount ; i++ )
+    {
+        if ( !reads[ ir->gears[i].signal ] ) continue;
+        name   = ir->gears[i].name;
+        length = ir->gears[i].length;
+        port   = "gear";
+    }
+    for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
+    {
+        const IrController *c = &ir->controllers[i];
+        for ( uint32_t p = 0 ; p < c->inputCount && ChronoEmit_isContinuous( c ) ; p++ )
+        {
+            if ( !reads[ ir->controllerInputs[ c->firstInput + p ].signal ] ) continue;
+            name   = c->name;
+            length = c->length;
+            port   = "input";
+        }
+    }
+    free( reads );
+    if ( name == NULL ) return true;
+    return ChronoEmit_fail( error, "not implemented yet: the %s of '%.*s' depends on a joint's load, which depends on it at the same instant; "
+                                   "a sampled controller between them would break the loop", port, (int)length, name );
+}
+
 bool tryCheckChrono( const IrModel *ir, BackendError *error )
 {
     for ( uint32_t i = 1 ; i < ir->bodyCount ; i++ )
@@ -111,7 +199,7 @@ bool tryCheckChrono( const IrModel *ir, BackendError *error )
         }
 
         case IR_SIGNAL_BINARY:
-            if ( s->op > OP_MOD ) return ChronoEmit_fail( error, "not implemented yet: this operator in a signal (signal #%u)", i );
+            if ( s->op > OP_MOD && s->op != OP_DOT && s->op != OP_CROSS ) return ChronoEmit_fail( error, "not implemented yet: this operator in a signal (signal #%u)", i );
             break;
 
         default:
@@ -142,7 +230,7 @@ bool tryCheckChrono( const IrModel *ir, BackendError *error )
         const IrController *c = &ir->controllers[i];
         if ( !ChronoEmit_isContinuous( c ) && c->period < 1e-6 ) return ChronoEmit_fail( error, "'%.*s' updates more often than once a microsecond", (int)c->length, c->name );
     }
-    return true;
+    return tryCheckLoadReaders( ir, error );
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -529,11 +617,34 @@ static bool ChronoEmit_hasSampledPid( const IrModel *ir )
     return false;
 }
 
+// Is a map over one axis read, as a signal or as a TSDA's curve?
 static bool ChronoEmit_hasMapSignal( const IrModel *ir )
 {
     for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
     {
         if ( ir->signals[i].kind == IR_SIGNAL_MAP ) return true;
+    }
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        if ( ir->forces[i].hasCurve ) return true;
+    }
+    return false;
+}
+
+static bool ChronoEmit_hasJointLoad( const IrModel *ir )
+{
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
+    {
+        if ( ir->signals[i].kind == IR_SIGNAL_JOINT_LOAD ) return true;
+    }
+    return false;
+}
+
+static bool ChronoEmit_hasCurvedSpring( const IrModel *ir )
+{
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        if ( ir->forces[i].hasCurve ) return true;
     }
     return false;
 }
@@ -619,6 +730,25 @@ static const char chronoTextDof[] =
     "    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );\n"
     "    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );\n"
     "    }\n"
+    "}\n";
+
+static const char chronoTextJointLoad[] =
+    "// The whole load a joint puts on its right-hand body (D241), at the joint's point and\n"
+    "// along the root's axes. `right` is the link's body 1 or its body 2. A force or torque\n"
+    "// motor's effort is no part of Chrono's reaction, so it comes as `effort`, along the\n"
+    "// joint's axis on the right-hand body.\n"
+    "ChVector3d jointForce( const ChLink &link, int right, double effort = 0 )\n"
+    "{\n"
+    "    ChFramed   frame = right == 1 ? link.GetFrame1Abs() : link.GetFrame2Abs();\n"
+    "    ChVector3d load  = right == 1 ? link.GetReaction1().force : link.GetReaction2().force;\n"
+    "    return frame.TransformDirectionLocalToParent( load ) + link.GetFrame2Abs().GetRotMat().GetAxisZ() * effort;\n"
+    "}\n"
+    "\n"
+    "ChVector3d jointTorque( const ChLink &link, int right, double effort = 0 )\n"
+    "{\n"
+    "    ChFramed   frame = right == 1 ? link.GetFrame1Abs() : link.GetFrame2Abs();\n"
+    "    ChVector3d load  = right == 1 ? link.GetReaction1().torque : link.GetReaction2().torque;\n"
+    "    return frame.TransformDirectionLocalToParent( load ) + link.GetFrame2Abs().GetRotMat().GetAxisZ() * effort;\n"
     "}\n";
 
 static const char chronoTextKind[] =
@@ -778,6 +908,12 @@ static const char chronoTextConfigureTire[] =
     "    // falls with it, so each iteration needs a fresh Jacobian (U30).\n"
     "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n";
 
+static const char chronoTextConfigureCurve[] =
+    "\n"
+    "    // A spring that follows a curve may stiffen between two iterations, so each\n"
+    "    // iteration needs a fresh Jacobian (U32).\n"
+    "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );\n";
+
 static const char chronoTextMap[] =
     "// Where x falls in a strictly increasing grid: between entries *i and *j, a\n"
     "// fraction *f of the way along, and held at its ends (clamp).\n"
@@ -798,6 +934,18 @@ static const char chronoTextMapCurve[] =
     "    double f;\n"
     "    Map_locate( grid, count, x, &i, &j, &f );\n"
     "    return ( 1 - f ) * values[i] + f * values[j];\n"
+    "}\n";
+
+static const char chronoTextMapExtrapolate[] =
+    "// The same, but past either end it goes on along the last segment (extrapolate).\n"
+    "double Map_extrapolate( const double *grid, const double *values, int count, double x )\n"
+    "{\n"
+    "    int    i, j;\n"
+    "    double f;\n"
+    "    Map_locate( grid, count, x, &i, &j, &f );\n"
+    "    if ( i > count - 2 ) i = count - 2;\n"
+    "    f = ( x - grid[i] ) / ( grid[i + 1] - grid[i] );\n"
+    "    return ( 1 - f ) * values[i] + f * values[i + 1];\n"
     "}\n";
 
 static const char chronoTextMapLookup[] =
@@ -871,6 +1019,67 @@ static const char chronoTextBushing[] =
     "        // On the right body; the left gets the opposite at the same point.\n"
     "        ChVector3d force  = axes.Rotate( -( stiffness * moved + damping * moving ) );\n"
     "        ChVector3d torque = axes.Rotate( -( rotaryStiffness * turned + rotaryDamping * turning ) );\n"
+    "        load_Q.segment( 0, 3 ) = ( -force ).eigen();\n"
+    "        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( -torque - leftArm.Cross( force ) ).eigen();\n"
+    "        load_Q.segment( 6, 3 ) = force.eigen();\n"
+    "        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque + rightArm.Cross( force ) ).eigen();\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextCurvedSpring[] =
+    "// A TSDA whose spring follows a curve (D243): N over the length between its points, m,\n"
+    "// positive pulling them together. ChLinkTSDA's own force is positive pushing them apart.\n"
+    "struct CurvedSpring : public ChLinkTSDA::ForceFunctor\n"
+    "{\n"
+    "    double ( *spring )( double length );\n"
+    "    double damping;                          // N s/m\n"
+    "\n"
+    "    CurvedSpring( double ( *law )( double ), double c ) : spring( law ), damping( c ) {}\n"
+    "    double evaluate( double, double, double length, double speed, const ChLinkTSDA & ) override\n"
+    "    {\n"
+    "        return -spring( length ) - damping * speed;\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextAppliedLoad[] =
+    "// A `load` (D242): a force and a torque on the right body, at a point it carries, and\n"
+    "// the opposite ones on the left body, at the same place. They are along the root's axes.\n"
+    "struct AppliedLoad : public ChLoadCustomMultiple\n"
+    "{\n"
+    "    const Model *model;\n"
+    "    void ( *law )( const Model *model, double t, ChVector3d *force, ChVector3d *torque );\n"
+    "    ChVector3d point;                        // in the right body's frame\n"
+    "    ChVector3d force, torque;                // now\n"
+    "\n"
+    "    // `at` is in the root frame, and the bodies are where they are assembled.\n"
+    "    AppliedLoad( const Model *m, std::shared_ptr<ChBody> left, std::shared_ptr<ChBody> right, const ChVector3d &at,\n"
+    "                 void ( *l )( const Model *, double, ChVector3d *, ChVector3d * ) )\n"
+    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( left ), std::static_pointer_cast<ChLoadable>( right ) ),\n"
+    "          model( m ), law( l ), point( right->TransformPointParentToLocal( at ) )\n"
+    "    {\n"
+    "    }\n"
+    "    AppliedLoad *Clone() const override { return new AppliedLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }     // the point moves as the bodies turn\n"
+    "\n"
+    "    void Update( double t, UpdateFlags flags ) override\n"
+    "    {\n"
+    "        law( model, t, &force, &torque );\n"
+    "        ChLoadCustomMultiple::Update( t, flags );\n"
+    "    }\n"
+    "\n"
+    "    // Q is each body's force, then its torque in its own frame.\n"
+    "    void ComputeQ( ChState *x, ChStateDelta * ) override\n"
+    "    {\n"
+    "        ChVector3d    position[2];\n"
+    "        ChQuaterniond rotation[2];\n"
+    "        for ( int i = 0 ; i < 2 ; i++ )\n"
+    "        {\n"
+    "            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );\n"
+    "            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();\n"
+    "            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();\n"
+    "        }\n"
+    "        ChVector3d rightArm = rotation[1].Rotate( point );\n"
+    "        ChVector3d leftArm  = position[1] + rightArm - position[0];\n"
     "        load_Q.segment( 0, 3 ) = ( -force ).eigen();\n"
     "        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( -torque - leftArm.Cross( force ) ).eigen();\n"
     "        load_Q.segment( 6, 3 ) = force.eigen();\n"
@@ -2048,8 +2257,58 @@ static const char chronoTextStart[] =
     "    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );\n"
     "    system.StateGatherAcceleration( a );\n"
     "    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
+    "    system.StateScatterAcceleration( a );\n";
+
+// Before start(), for a model that reads a joint's load and drives a motion or samples.
+static const char chronoTextReactions[] =
+    "// Find the joints' reactions now, and leave them in the links: from the forces now, and\n"
+    "// constraints that hold a moment later too. No step has solved for them where a motion is\n"
+    "// driven from the start, nor just after a sample's change (U32).\n"
+    "static void findReactions( ChSystem &system )\n"
+    "{\n"
+    "    const double dt = 1e-6;\n"
+    "    system.DescriptorPrepareInject();        // or a new system's first solve gives zeros\n"
+    "    system.Setup();\n"
+    "    system.Update();\n"
+    "    ChState           x( system.GetNumCoordsPosLevel(), &system ), later( system.GetNumCoordsPosLevel(), &system );\n"
+    "    ChStateDelta      v( system.GetNumCoordsVelLevel(), &system ), a( system.GetNumCoordsVelLevel(), &system );\n"
+    "    ChStateDelta      clean( system.GetNumCoordsVelLevel(), &system ), speeds( system.GetNumCoordsVelLevel(), &system );\n"
+    "    ChVectorDynamic<> momentum  = ChVectorDynamic<>::Zero( system.GetNumCoordsVelLevel() );\n"
+    "    ChVectorDynamic<> driven    = ChVectorDynamic<>::Zero( system.GetNumConstraints() );\n"
+    "    ChVectorDynamic<> reactions = driven;\n"
+    "    double            t         = 0;\n"
+    "    system.StateGather( x, v, t );\n"
+    "    system.StateGatherAcceleration( a );\n"
+    "\n"
+    "    // The speeds that the constraints allow now, from the ones the bodies have.\n"
+    "    system.LoadResidual_Mv( momentum, v, 1 );\n"
+    "    system.LoadConstraint_Ct( driven, 1, 1 );\n"
+    "    system.StateSolveCorrection( clean, reactions, momentum, driven, 1, 0, 0, x, v, t, true, UpdateFlags::UPDATE_ALL_NO_VISUAL, true, true );\n"
+    "\n"
+    "    // And the impulse of the reactions over dt.\n"
+    "    momentum.setZero();\n"
+    "    system.StateScatter( x, clean, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
+    "    system.LoadResidual_Mv( momentum, clean, 1 );\n"
+    "    system.LoadResidual_F( momentum, dt );\n"
+    "    ChStateDelta moved = clean;\n"
+    "    moved *= dt;\n"
+    "    system.StateIncrementX( later, x, moved );\n";
+static const char chronoTextReactionsDriven[] =
+    "    system.StateScatter( later, clean, t + dt, UpdateFlags::UPDATE_ALL_NO_VISUAL );   // where the drivers are by then\n"
+    "    driven.setZero();\n"
+    "    system.LoadConstraint_Ct( driven, 1, 1 );\n"
+    "    system.StateSolveCorrection( speeds, reactions, momentum, driven, 1, 0, 0, later, clean, t + dt, true, UpdateFlags::UPDATE_ALL_NO_VISUAL, true, true );\n";
+static const char chronoTextReactionsFree[] =
+    "    system.StateSolveCorrection( speeds, reactions, momentum, driven, 1, 0, 0, later, clean, t, true, UpdateFlags::UPDATE_ALL_NO_VISUAL, true, true );\n";
+static const char chronoTextReactionsEnd[] =
+    "    reactions *= 1 / dt;\n"
+    "\n"
+    "    // Everything else stays as it was.\n"
+    "    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );\n"
     "    system.StateScatterAcceleration( a );\n"
-    "}\n";
+    "    system.StateScatterReactions( reactions );\n"
+    "}\n"
+    "\n";
 
 static const char chronoTextCleanVelocities[] =
     "// The speeds a moment dt from now, under the forces now and on the constraints as\n"
@@ -2420,8 +2679,30 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
         ChronoEmit_append( w, "static_cast<const TreadLoad &>( *model->%s ).read().%s", ChronoNames_tread( names, s->tire ), s->port->name );
         break;
 
+    case IR_SIGNAL_JOINT_LOAD:
+    {
+        // The mates and motors hold the follower as their body 1, the other two as body 2.
+        IrJointKind     kind   = ir->joints[ s->joint ].kind;
+        uint32_t        driver = 0;
+        const IrDriver *d      = ChronoEmit_driverOf( ir, s->joint, &driver );
+        bool            force  = strcmp( s->port->name, "force" ) == 0;
+        ChronoEmit_append( w, "%s( *model->%s, %d", force ? "jointForce" : "jointTorque", ChronoNames_joint( names, s->joint ),
+                           kind == IR_JOINT_UNIVERSAL || kind == IR_JOINT_DISTANCE ? 2 : 1 );
+        if ( d != NULL && d->level == IR_LEVEL_EFFORT && force == ( kind == IR_JOINT_PRISMATIC ) )
+        {
+            ChronoEmit_append( w, ", s->s%u", d->signal );
+        }
+        ChronoEmit_append( w, " )" );
+        break;
+    }
+
+    case IR_SIGNAL_VECTOR:
+        ChronoEmit_append( w, "ChVector3d( s->s%u, s->s%u, s->s%u )", s->a, s->b, s->c );
+        break;
+
     case IR_SIGNAL_MAP:
-        ChronoEmit_append( w, "Map_curve( Map_%u[0], Map_%u[1], %u, s->s%u )", s->map, s->map, ir->maps[ s->map ].counts[0], s->a );
+        ChronoEmit_append( w, "%s( Map_%u[0], Map_%u[1], %u, s->s%u )", ir->maps[ s->map ].extrapolates ? "Map_extrapolate" : "Map_curve", s->map, s->map,
+                           ir->maps[ s->map ].counts[0], s->a );
         break;
 
     case IR_SIGNAL_COMPONENT:
@@ -2434,6 +2715,8 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
 
     case IR_SIGNAL_BINARY:
         if ( s->op == OP_MOD ) ChronoEmit_append( w, "fmod( s->s%u, s->s%u )", s->a, s->b );
+        else if ( s->op == OP_DOT )   ChronoEmit_append( w, "s->s%u.Dot( s->s%u )", s->a, s->b );
+        else if ( s->op == OP_CROSS ) ChronoEmit_append( w, "s->s%u.Cross( s->s%u )", s->a, s->b );
         else                   ChronoEmit_append( w, "s->s%u %s s->s%u", s->a, ChronoEmit_operator( s->op ), s->b );
         break;
 
@@ -2477,7 +2760,8 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
     }
     ChronoEmit_append( w, ";\n" );
     if ( !s->checked ) return;
-    ChronoEmit_append( w, "    Signal_require( s->s%u, ", index );
+    if ( ChronoEmit_isScalar( s->type ) ) ChronoEmit_append( w, "    Signal_require( s->s%u, ", index );
+    else ChronoEmit_append( w, "    Signal_require( s->s%u.x() + s->s%u.y() + s->s%u.z(), ", index, index, index );
     if ( s->name != NULL ) ChronoEmit_string( w, s->name, s->length, "" );
     else                   ChronoEmit_append( w, "\"signal #%u, a driver's source,\"", index );
     ChronoEmit_append( w, ", t );\n" );
@@ -2562,11 +2846,34 @@ static void ChronoEmit_curve( ChronoWriter *w, const IrMap *m )
     ChronoEmit_append( w, " } };\n" );
 }
 
-// The maps that drivers read at the time (D95).
-static void ChronoEmit_timeMaps( ChronoWriter *w, const IrModel *ir )
+static bool ChronoEmit_curveUsed( const IrModel *ir, uint32_t map )
+{
+    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
+    {
+        if ( ir->signals[i].kind == IR_SIGNAL_MAP && ir->signals[i].map == map ) return true;
+    }
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        if ( ir->forces[i].hasCurve && ir->forces[i].curve == map ) return true;
+    }
+    return false;
+}
+
+// The maps that drivers read at the time (D95), and the ones that springs follow (D243).
+static void ChronoEmit_curves( ChronoWriter *w, const IrModel *ir )
 {
     if ( !ChronoEmit_hasMapSignal( ir ) ) return;
-    ChronoEmit_append( w, "\n%s\n%s", chronoTextMap, chronoTextMapCurve );
+    bool clamps       = false;
+    bool extrapolates = false;
+    for ( uint32_t m = 0 ; m < ir->mapCount ; m++ )
+    {
+        if ( !ChronoEmit_curveUsed( ir, m ) ) continue;
+        if ( ir->maps[m].extrapolates ) extrapolates = true;
+        else                            clamps = true;
+    }
+    ChronoEmit_append( w, "\n%s", chronoTextMap );
+    if ( clamps )       ChronoEmit_append( w, "\n%s", chronoTextMapCurve );
+    if ( extrapolates ) ChronoEmit_append( w, "\n%s", chronoTextMapExtrapolate );
     for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
     {
         if ( ir->signals[i].kind != IR_SIGNAL_MAP ) continue;
@@ -2574,14 +2881,23 @@ static void ChronoEmit_timeMaps( ChronoWriter *w, const IrModel *ir )
         ChronoEmit_append( w, "\n// The map %.*s, over time, s\nconst double Map_%u", (int)m->length, m->name, ir->signals[i].map );
         ChronoEmit_curve( w, m );
     }
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        const IrForce *f = &ir->forces[i];
+        if ( !f->hasCurve ) continue;
+        const IrMap *m = &ir->maps[ f->curve ];
+        ChronoEmit_append( w, "\n// %.*s.force: the map %.*s, N, over the length between its points, m\n"
+                              "double Spring_%u( double length )\n"
+                              "{\n"
+                              "    static const double curve", (int)f->length, f->name, (int)m->length, m->name, i );
+        ChronoEmit_curve( w, m );
+        ChronoEmit_append( w, "    return %s( curve[0], curve[1], %u, length );\n}\n", m->extrapolates ? "Map_extrapolate" : "Map_curve", m->counts[0] );
+    }
 }
 
 // The graph and the drivers, inside the source's anonymous namespace.
 static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir, const ChronoNames *names )
 {
-    ChronoEmit_fsmOutputs( w, ir );
-    ChronoEmit_pidGains( w, ir );
-    ChronoEmit_timeMaps( w, ir );
     ChronoEmit_append( w, "\n// The signal graph (U17): one member per node, evaluated in index order.\n"
                           "struct Signals\n"
                           "{\n"
@@ -2600,8 +2916,33 @@ static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir, const Chrono
                           "    (void)model;\n"
                           "    (void)t;\n"
                           "    s->s0 = 0;\n" );
-    for ( uint32_t i = 1 ; i < ir->signalCount ; i++ ) ChronoEmit_signal( w, ir, names, i );
-    ChronoEmit_append( w, "}\n" );
+    if ( !ChronoEmit_hasJointLoad( ir ) )
+    {
+        for ( uint32_t i = 1 ; i < ir->signalCount ; i++ ) ChronoEmit_signal( w, ir, names, i );
+        ChronoEmit_append( w, "}\n" );
+    }
+    else
+    {
+        // No driver reads a load (tryCheckLoadReaders), so the loads wait for a call of
+        // their own: they aren't known while a step is being solved.
+        bool *reads = ChronoEmit_loadReaders( ir );
+        for ( uint32_t i = 1 ; i < ir->signalCount && reads != NULL ; i++ )
+        {
+            if ( !reads[i] ) ChronoEmit_signal( w, ir, names, i );
+        }
+        ChronoEmit_append( w, "}\n\n"
+                              "// The rest of the graph: the joints' loads, and what is worked out from them. They are\n"
+                              "// known between steps only, and no driver reads them. Call it after Signals_evaluate.\n"
+                              "void Signals_evaluateLoads( const Model *model, double t, Signals *s )\n"
+                              "{\n"
+                              "    (void)t;\n" );
+        for ( uint32_t i = 1 ; i < ir->signalCount && reads != NULL ; i++ )
+        {
+            if ( reads[i] ) ChronoEmit_signal( w, ir, names, i );
+        }
+        ChronoEmit_append( w, "}\n" );
+        free( reads );
+    }
 
     for ( uint32_t i = 0 ; i < ir->driverCount ; i++ )
     {
@@ -2615,6 +2956,33 @@ static void ChronoEmit_signals( ChronoWriter *w, const IrModel *ir, const Chrono
                               "    Signals_evaluate( model, t, &s );\n"
                               "    return s.s%u;\n"
                               "}\n", i, d->signal );
+    }
+}
+
+// Each `load`'s force and torque, now.
+static void ChronoEmit_appliedLoads( ChronoWriter *w, const IrModel *ir )
+{
+    ChronoEmit_append( w, "\n%s", chronoTextAppliedLoad );
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        const IrForce *f = &ir->forces[i];
+        if ( f->kind != IR_FORCE_LOAD ) continue;
+        ChronoEmit_append( w, "\n//" );
+        if ( f->force != 0 )  ChronoEmit_append( w, " %.*s.force <- #%u", (int)f->length, f->name, f->force );
+        if ( f->torque != 0 ) ChronoEmit_append( w, "%s %.*s.torque <- #%u", f->force != 0 ? ";" : "", (int)f->length, f->name, f->torque );
+        ChronoEmit_append( w, "\n"
+                              "void Load_%u( const Model *model, double t, ChVector3d *force, ChVector3d *torque )\n"
+                              "{\n"
+                              "    Signals s;\n"
+                              "    Signals_evaluate( model, t, &s );\n", i );
+        const uint32_t signals[2] = { f->force, f->torque };
+        for ( uint32_t k = 0 ; k < 2 ; k++ )
+        {
+            ChronoEmit_append( w, "    %s = ", k == 0 ? "*force " : "*torque" );
+            if ( signals[k] != 0 ) ChronoEmit_append( w, "s.s%u;\n", signals[k] );
+            else                   ChronoEmit_append( w, "ChVector3d( 0, 0, 0 );\n" );
+        }
+        ChronoEmit_append( w, "}\n" );
     }
 }
 
@@ -2846,7 +3214,8 @@ static void ChronoEmit_controllers( ChronoWriter *w, const IrModel *ir, const Ch
                           "\n"
                           "    Signals s;\n"
                           "    Signals_evaluate( model, t, &s );\n"
-                          "    bool changed = false;\n" );
+                          "%s"
+                          "    bool changed = false;\n", ChronoEmit_hasJointLoad( ir ) ? "    Signals_evaluateLoads( model, t, &s );\n" : "" );
     k = 0;
     for ( uint32_t i = 0 ; i < ir->controllerCount ; i++ )
     {
@@ -2985,13 +3354,14 @@ static bool ChronoEmit_hasFriction( const IrModel *ir )
 static bool ChronoEmit_hasLoads( const IrModel *ir )
 {
     return ir->engineCount > 0 || ir->converterCount > 0 || ir->tireCount > 0 || ChronoEmit_hasFriction( ir ) || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING )
+        || ChronoEmit_hasForce( ir, IR_FORCE_LOAD )
         || ChronoEmit_continuous( ir ) > 0;
 }
 
 // Do the parts that build() makes before the tires, or before the brakes, make it?
 static bool ChronoEmit_madeLoads( const IrModel *ir, bool withBrakes )
 {
-    return ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ir->engineCount > 0 || ir->converterCount > 0 || ir->clutchCount > 0
+    return ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ChronoEmit_hasForce( ir, IR_FORCE_LOAD ) || ir->engineCount > 0 || ir->converterCount > 0 || ir->clutchCount > 0
         || ChronoEmit_slippingGears( ir ) > 0 || ( withBrakes && ir->brakeCount > 0 );
 }
 
@@ -3216,7 +3586,9 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
                      : ir->tireCount > 0 ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
                                            "// or a tire may fail to converge as it starts to slide (U30).\n"
                      : ChronoEmit_continuous( ir ) > 0 ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
-                                                         "// or a continuous pid may fail to converge as it reaches its limit (U29).\n" : "" );
+                                                         "// or a continuous pid may fail to converge as it reaches its limit (U29).\n"
+                     : ChronoEmit_hasCurvedSpring( ir ) ? "// Settings of your own must refresh the Jacobian at every iteration, as these do,\n"
+                                                          "// or a step may fail to converge as a curved spring stiffens (U32).\n" : "" );
     if ( ir->tireCount > 0 )
     {
         ChronoEmit_append( w, "\n"
@@ -3367,6 +3739,18 @@ static void ChronoEmit_bushing( ChronoWriter *w, const IrModel *ir, const Chrono
     ChronoEmit_append( w, " );\n    model->%s->Add( model->%s );\n", names->members[ names->loads ], member );
 }
 
+static void ChronoEmit_appliedLoad( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, uint32_t i )
+{
+    const IrForce *f      = &ir->forces[i];
+    const char    *member = ChronoNames_force( names, i );
+    ChronoEmit_append( w, "\n    // %.*s: load, %.*s -> %.*s\n    model->%s = chrono_types::make_shared<AppliedLoad>( model, model->%s, model->%s, ",
+                       (int)f->length, f->name, (int)ir->bodies[ f->body1 ].length, ir->bodies[ f->body1 ].name,
+                       (int)ir->bodies[ f->body2 ].length, ir->bodies[ f->body2 ].name, member,
+                       ChronoNames_body( names, f->body1 ), ChronoNames_body( names, f->body2 ) );
+    ChronoEmit_vector( w, f->p1 );
+    ChronoEmit_append( w, ", Load_%u );\n    model->%s->Add( model->%s );\n", i, names->members[ names->loads ], member );
+}
+
 static void ChronoEmit_force( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, uint32_t i )
 {
     const IrForce *f      = &ir->forces[i];
@@ -3374,6 +3758,11 @@ static void ChronoEmit_force( ChronoWriter *w, const IrModel *ir, const ChronoNa
     if ( f->kind == IR_FORCE_BUSHING )
     {
         ChronoEmit_bushing( w, ir, names, i );
+        return;
+    }
+    if ( f->kind == IR_FORCE_LOAD )
+    {
+        ChronoEmit_appliedLoad( w, ir, names, i );
         return;
     }
 
@@ -3386,14 +3775,23 @@ static void ChronoEmit_force( ChronoWriter *w, const IrModel *ir, const ChronoNa
     ChronoEmit_vector( w, f->p1 );
     ChronoEmit_append( w, ", " );
     ChronoEmit_vector( w, f->p2 );
-    ChronoEmit_append( w, " );\n    model->%s->SetRestLength( ", member );
-    ChronoEmit_number( w, f->free );
-    ChronoEmit_append( w, " );  // m\n    model->%s->SetSpringCoefficient( ", member );
-    ChronoEmit_number( w, f->rate );
-    ChronoEmit_append( w, " );  // N/m\n    model->%s->SetDampingCoefficient( ", member );
-    ChronoEmit_number( w, f->damping );
-    ChronoEmit_append( w, " );  // N s/m\n"
-                          "    model->%s->IsStiff( true );  // its Jacobians reach HHT's Newton steps\n"
+    if ( f->hasCurve )
+    {
+        ChronoEmit_append( w, " );\n    model->%s->RegisterForceFunctor( chrono_types::make_shared<CurvedSpring>( Spring_%u, ", member, i );
+        ChronoEmit_number( w, f->damping );
+        ChronoEmit_append( w, " /* N s/m */ ) );\n" );
+    }
+    else
+    {
+        ChronoEmit_append( w, " );\n    model->%s->SetRestLength( ", member );
+        ChronoEmit_number( w, f->free );
+        ChronoEmit_append( w, " );  // m\n    model->%s->SetSpringCoefficient( ", member );
+        ChronoEmit_number( w, f->rate );
+        ChronoEmit_append( w, " );  // N/m\n    model->%s->SetDampingCoefficient( ", member );
+        ChronoEmit_number( w, f->damping );
+        ChronoEmit_append( w, " );  // N s/m\n" );
+    }
+    ChronoEmit_append( w, "    model->%s->IsStiff( true );  // its Jacobians reach HHT's Newton steps\n"
                           "    model->%s->SetName( ", member, member );
     ChronoEmit_string( w, f->name, f->length, "" );
     ChronoEmit_append( w, " );\n    system.AddLink( model->%s );\n", member );
@@ -3475,7 +3873,7 @@ static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const Chro
 
     const char *loads = names->members[ names->loads ];
     if ( ir->engineCount == 0 && ir->converterCount == 0 && ir->clutchCount == 0 && ChronoEmit_slippingGears( ir ) == 0 ) return;
-    if ( !ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) ) ChronoEmit_loads( w, names );   // else the first bushing has made it
+    if ( !ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) && !ChronoEmit_hasForce( ir, IR_FORCE_LOAD ) ) ChronoEmit_loads( w, names );   // else it's made already
     for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
     {
         const IrEngine *e      = &ir->engines[i];
@@ -3687,6 +4085,7 @@ static void ChronoEmit_step( ChronoWriter *w, const IrModel *ir )
 {
     bool friction = ChronoEmit_hasFriction( ir );
     bool motion   = ChronoEmit_motionDriver( ir ) != NULL;
+    bool loads    = ChronoEmit_hasJointLoad( ir );
     if ( !motion ) ChronoEmit_append( w, "\n%s\n%s", chronoTextCleanVelocities, friction ? chronoTextRestartFriction : chronoTextRestart );
     ChronoEmit_append( w, "\n"
                           "void step( ChSystem &system, Model *model, double h )\n"
@@ -3704,6 +4103,16 @@ static void ChronoEmit_step( ChronoWriter *w, const IrModel *ir )
                           "    system.DoStepDynamics( end - t );\n"
                           "}\n",
                        motion   ? "        Controllers_sample( model, t );      // a driven position or speed may jump: as at the start, no new accelerations\n"
+                     : loads    ? friction ? "        if ( Controllers_sample( model, t ) )\n"
+                                             "        {\n"
+                                             "            restart( system, model );\n"
+                                             "            findReactions( system );\n"
+                                             "        }\n"
+                                           : "        if ( Controllers_sample( model, t ) )\n"
+                                             "        {\n"
+                                             "            restart( system );\n"
+                                             "            findReactions( system );\n"
+                                             "        }\n"
                      : friction ? "        if ( Controllers_sample( model, t ) ) restart( system, model );\n"
                                 : "        if ( Controllers_sample( model, t ) ) restart( system );\n" );
 }
@@ -3711,7 +4120,9 @@ static void ChronoEmit_step( ChronoWriter *w, const IrModel *ir )
 static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
 {
     const char *ns      = names->space;
-    bool        graph   = ir->driverCount > 0 || ir->outputCount > 0 || ir->engineCount > 0 || ChronoEmit_hasFriction( ir ) || ir->controllerCount > 0;
+    bool        applied = ChronoEmit_hasForce( ir, IR_FORCE_LOAD );
+    bool        curved  = ChronoEmit_hasCurvedSpring( ir );
+    bool        graph   = applied || ir->driverCount > 0 || ir->outputCount > 0 || ir->engineCount > 0 || ChronoEmit_hasFriction( ir ) || ir->controllerCount > 0;
     bool        lists   = ChronoEmit_sampled( ir ) > 0 && ChronoEmit_hasFriction( ir );   // of the friction devices
     bool        dofs    = ChronoEmit_hasDofSignal( ir );
     bool        mounts  = ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
@@ -3738,12 +4149,18 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                           "\n"
                           "namespace %s {\n", ns );
 
-    if ( graph || mounts || tires || ir->differentialCount > 0 || ir->converterCount > 0 )
+    if ( graph || mounts || curved || tires || ir->differentialCount > 0 || ir->converterCount > 0 )
     {
         ChronoEmit_append( w, "\nnamespace {\n" );
         if ( dofs ) ChronoEmit_append( w, "\n%s\n%s", chronoTextLevel, chronoTextDof );
+        if ( ChronoEmit_hasJointLoad( ir ) ) ChronoEmit_append( w, "\n%s", chronoTextJointLoad );
         if ( tires ) ChronoEmit_tireLaws( w, ir );               // before the signals, which may read them
+        if ( graph ) ChronoEmit_fsmOutputs( w, ir );
+        if ( graph ) ChronoEmit_pidGains( w, ir );
+        ChronoEmit_curves( w, ir );
         if ( graph ) ChronoEmit_signals( w, ir, names );
+        if ( curved ) ChronoEmit_append( w, "\n%s", chronoTextCurvedSpring );
+        if ( applied ) ChronoEmit_appliedLoads( w, ir );
         if ( mounts ) ChronoEmit_append( w, "\n%s", chronoTextBushing );
         if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextDifferentialBuild );
         if ( ( ir->engineCount > 0 || ir->converterCount > 0 ) && !ChronoEmit_hasMapSignal( ir ) ) ChronoEmit_append( w, "\n%s", chronoTextMap );
@@ -3780,7 +4197,8 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                               "void outputs( const Model *model, double t, double values[] )\n"
                               "{\n"
                               "    Signals s;\n"
-                              "    Signals_evaluate( model, t, &s );\n" );
+                              "    Signals_evaluate( model, t, &s );\n"
+                              "%s", ChronoEmit_hasJointLoad( ir ) ? "    Signals_evaluateLoads( model, t, &s );\n" : "" );
         uint32_t column = 0;
         for ( uint32_t i = 0 ; i < ir->outputCount ; i++ )
         {
@@ -3817,7 +4235,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
     for ( uint32_t i = 0 ; i < ir->jointCount ; i++ ) ChronoEmit_joint( w, ir, names, i );
 
     if ( ir->forceCount > 0 ) ChronoEmit_append( w, "\n    // Force elements, placed in the root frame, as assembled.\n" );
-    if ( mounts ) ChronoEmit_loads( w, names );
+    if ( mounts || applied ) ChronoEmit_loads( w, names );
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoEmit_force( w, ir, names, i );
     if ( ir->rotorCount > 0 ) ChronoEmit_driveline( w, ir, names );
     if ( ir->brakeCount > 0 ) ChronoEmit_brakes( w, ir, names );
@@ -3825,12 +4243,17 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
     for ( uint32_t i = 0 ; i < ir->tireCount ; i++ ) ChronoEmit_tire( w, ir, names, i );
     if ( ChronoEmit_continuous( ir ) > 0 ) ChronoEmit_integrals( w, ir, names );
     ChronoEmit_append( w, "}\n\n%s%s}\n\n", chronoTextConfigureSolver, ChronoEmit_hasFriction( ir ) ? chronoTextConfigureFriction : tires ? chronoTextConfigureTire
-                                                                        : ChronoEmit_continuous( ir ) > 0 ? chronoTextConfigurePid : "" );
+                                                                        : ChronoEmit_continuous( ir ) > 0 ? chronoTextConfigurePid : curved ? chronoTextConfigureCurve : "" );
 
-    const IrDriver *motion = ChronoEmit_motionDriver( ir );
+    const IrDriver *motion    = ChronoEmit_motionDriver( ir );
+    const char     *reactions = ChronoEmit_hasJointLoad( ir ) && motion != NULL ? "    findReactions( system );\n" : "";
+    if ( ChronoEmit_hasJointLoad( ir ) && ( motion != NULL || ChronoEmit_sampled( ir ) > 0 ) )   // without a motion driver, start()'s assembly finds them
+    {
+        ChronoEmit_append( w, "%s%s%s", chronoTextReactions, motion != NULL ? chronoTextReactionsDriven : chronoTextReactionsFree, chronoTextReactionsEnd );
+    }
     if ( motion == NULL )
     {
-        ChronoEmit_append( w, "%s", chronoTextStart );
+        ChronoEmit_append( w, "%s}\n", chronoTextStart );
     }
     else
     {
@@ -3840,10 +4263,10 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
                               "    // %.*s.%s.%s <- may ask for a position or speed the model isn't at,\n"
                               "    // which no finite acceleration reaches: the starting accelerations stay\n"
                               "    // at zero, and the run lags by half a step (Unreal.md U21, Open).\n"
-                              "%s"
+                              "%s%s"
                               "}\n",
                            (int)j->length, j->name, j->type->dofs[ motion->dof ].name, ChronoEmit_levelName( j, motion ),
-                           tires ? "    system.Update();                         // where the tires stand\n" : "    (void)system;\n" );
+                           tires ? "    system.Update();                         // where the tires stand\n" : reactions[0] == '\0' ? "    (void)system;\n" : "", reactions );
     }
     if ( tires )
     {

@@ -265,6 +265,11 @@ static AssemblyErrorCase assemblyErrorCases[] =
     { "system s { units: m;\nbodies { a " TEST_BODY " }\nj: " TEST_JOINT ";\nassembly { world <j> a.flange; }\n}",
       4, 22, "not implemented yet: a path as an endpoint, other than a component's port" },
 
+    // a load has its force or its torque bound, or both, each once (D242)
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\nw: load, at: (0, 0, 0);\nassembly { world <w> a; }\n}", 3, 1, "nothing binds the load 'w'; it needs a force or a torque, or both, as in 'w.force <- F;' (§4.4, D242)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\nw: load, at: (0, 0, 0);\nw.force <- [0, 0, 1] N;\nw.force <- [0, 0, 2] N;\nassembly { world <w> a; }\n}", 5, 1, "'w.force' is already bound at 4:1" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_BODY " }\nassembly { world <load> a; }\n}", 3, 19, "a 'load' written in a slot is a fresh instance with no properties, and it requires 'at'" },
+
     // a pid's inputs, and an open signal that the experiment binds (§3.7, §3.8)
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nc.input <- 1;\n}", 4, 1, "'c.setpoint' is never bound; a signal input is bound exactly once, as in 'c.setpoint <- s;' (§3.7, D80)" },
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: 10 Hz; }\nc.input <- 1;\nc.setpoint <- 1;\nc.input <- 2;\n}", 7, 1, "'c.input' is already bound at 5:1; a signal input is bound exactly once (§3.7)" },
@@ -388,5 +393,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "SpeedHold" );
     test_goldenAssembly( examplesDir, goldenDir, "wheeled/tire_slope" );
     test_goldenAssembly( examplesDir, goldenDir, "wheeled/hmmwv" );
+    test_goldenAssembly( examplesDir, goldenDir, "wheeled/rear_suspension" );
     ut_endModule();
 }

@@ -1,0 +1,763 @@
+//// rear_suspension_chrono.h
+// rear_suspension_chrono.h -- rear_suspension.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone. Every number is SI, in the root system's frame
+// (U19), which is Chrono's absolute frame here: each body starts with its
+// reference frame at its cg and its axes along the root's.
+//
+//     rear_suspension::Model model;                 // must outlive the system's use of it
+//     rear_suspension::build( system, &model );     // adds the model to a ChSystem you own
+//     rear_suspension::configureSolver( system );   // optional: the reference settings (U14)
+//     rear_suspension::start( system );             // the starting state, before the first step
+//     system.DoStepDynamics( h );
+
+#pragma once
+#include <memory>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkDistance.h"
+#include "chrono/physics/ChLinkTSDA.h"
+#include "chrono/physics/ChLoad.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/physics/ChSystem.h"
+
+namespace rear_suspension {
+
+// The model's parts, by their names in rear_suspension.ombd. build() fills it.
+struct Model
+{
+    // Bodies. world is fixed.
+    std::shared_ptr<chrono::ChBody> world;
+    std::shared_ptr<chrono::ChBody> rr_bUCA;
+    std::shared_ptr<chrono::ChBody> rr_bLCA;
+    std::shared_ptr<chrono::ChBody> rr_bWhl;
+
+    // Joints: kind, base -> follower.
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jUCA;  // revolute, world -> rr_bUCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jUBJ;  // spherical, rr_bUCA -> rr_bWhl
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jLCA;  // revolute, world -> rr_bLCA
+    std::shared_ptr<chrono::ChLinkMateGeneric> rr_jLBJ;  // spherical, rr_bLCA -> rr_bWhl
+    std::shared_ptr<chrono::ChLinkDistance> rr_jRod;  // distance, world -> rr_bWhl
+
+    // Force elements: left body -> right.
+    std::shared_ptr<chrono::ChLinkTSDA> rr_coil;  // TSDA, rr_bLCA -> world
+    std::shared_ptr<chrono::ChLinkTSDA> rr_shock;  // TSDA, rr_bLCA -> world
+    std::shared_ptr<chrono::ChLoadCustomMultiple> rr_push;  // load, world -> rr_bWhl
+
+    // What holds the generated loads.
+    std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    // Inputs, which the host writes before start() and before each step (D80, U22):
+    // the model's open signals, dimensionless, held through the step.
+    double vertical = 0;
+    double forward = 0;
+    double outward = 0;
+};
+
+// The model has no `outputs` dataset (D82).
+const int outputCount = 0;
+
+// Add the model to `system`, as authored and at rest (D32): gravity, then the
+// bodies, joints and force elements. Its drivers read `model` as the system runs.
+void build( chrono::ChSystem &system, Model *model );
+
+// The reference solver settings (U14, U23): HHT with light numerical damping,
+// and a direct sparse solver. Optional, and numerics only (D35, D102).
+// Settings of your own must refresh the Jacobian at every iteration, as these do,
+// or a step may fail to converge as a curved spring stiffens (U32).
+void configureSolver( chrono::ChSystem &system );
+
+// The starting state's accelerations. Call it once, after build() and any
+// change to the starting position, before the first step: HHT reads them,
+// and left at zero the whole run lags by half a step (U21).
+void start( chrono::ChSystem &system );
+
+}  // namespace rear_suspension
+
+//// rear_suspension_chrono.cpp
+// rear_suspension_chrono.cpp -- rear_suspension.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone; rear_suspension_chrono.h says how to use it.
+
+#include "rear_suspension_chrono.h"
+
+#include <math.h>
+#include <stdexcept>
+#include <string>
+
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+
+using namespace chrono;
+
+namespace rear_suspension {
+
+namespace {
+
+// Where x falls in a strictly increasing grid: between entries *i and *j, a
+// fraction *f of the way along, and held at its ends (clamp).
+void Map_locate( const double *grid, int count, double x, int *i, int *j, double *f )
+{
+    *i = 0;
+    *f = 0;
+    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;
+    *j = *i < count - 1 ? *i + 1 : *i;
+    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );
+}
+
+// The same, but past either end it goes on along the last segment (extrapolate).
+double Map_extrapolate( const double *grid, const double *values, int count, double x )
+{
+    int    i, j;
+    double f;
+    Map_locate( grid, count, x, &i, &j, &f );
+    if ( i > count - 2 ) i = count - 2;
+    f = ( x - grid[i] ) / ( grid[i + 1] - grid[i] );
+    return ( 1 - f ) * values[i] + f * values[i + 1];
+}
+
+// rr_shock.force: the map shockStop, N, over the length between its points, m
+double Spring_1( double length )
+{
+    static const double curve[2][9] = { { 0.32063944, 0.32154368, 0.322199, 0.322834, 0.32348931999999997, 0.32426402, 0.32541464, 0.32586168, 0.3302 }, { -174361.39087498107, -146951.44928174585, -119550.40413174119, -92180.49653304333, -64850.622928882825, -37596.36909218174, -10506.6994552453, 0, 0 } };
+    return Map_extrapolate( curve[0], curve[1], 9, length );
+}
+
+// The signal graph (U17): one member per node, evaluated in index order.
+struct Signals
+{
+    double     s0;  // no signal
+    double     s1;  // vertical
+    double     s2;  // forward
+    double     s3;  // outward
+    double     s4;
+    double     s5;  // up
+    double     s6;
+    double     s7;
+    ChVector3d s8;
+    ChVector3d s9;
+    double     s10;
+    double     s11;  // side
+    double     s12;
+    ChVector3d s13;
+    ChVector3d s14;
+    ChVector3d s15;
+    double     s16;
+    ChVector3d s17;  // axle_nose
+    ChVector3d s18;
+};
+
+// A signal with no `default:` must have a finite value (D73).
+void Signal_require( double value, const char *name, double t )
+{
+    if ( isfinite( value ) ) return;
+    throw std::runtime_error( std::string( name ) + " is undefined at t = " + std::to_string( t ) + " s, and has no default (D73)" );
+}
+
+void Signals_evaluate( const Model *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = model->vertical;
+    s->s2 = model->forward;
+    s->s3 = model->outward;
+    s->s4 = 88964.43230521;
+    s->s5 = s->s1 * s->s4;
+    s->s6 = -s->s3;
+    s->s7 = 1;
+    s->s8 = ChVector3d( s->s2, s->s6, s->s7 );
+    s->s9 = s->s5 * s->s8;
+    s->s10 = -0.415417;
+    s->s11 = s->s3 * s->s5;
+    s->s12 = s->s10 * s->s11;
+    s->s13 = model->rr_bWhl->TransformPointLocalToParent( ChVector3d( 0.2539977139999996, -0.0010949940000000158, 0 ) );
+    s->s14 = model->rr_bWhl->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
+    s->s15 = s->s13 - s->s14;
+    s->s16 = 0.254;
+    s->s17 = s->s15 / s->s16;
+    Signal_require( s->s17.x() + s->s17.y() + s->s17.z(), "axle_nose", t );
+    s->s18 = s->s12 * s->s17;
+}
+
+// A TSDA whose spring follows a curve (D243): N over the length between its points, m,
+// positive pulling them together. ChLinkTSDA's own force is positive pushing them apart.
+struct CurvedSpring : public ChLinkTSDA::ForceFunctor
+{
+    double ( *spring )( double length );
+    double damping;                          // N s/m
+
+    CurvedSpring( double ( *law )( double ), double c ) : spring( law ), damping( c ) {}
+    double evaluate( double, double, double length, double speed, const ChLinkTSDA & ) override
+    {
+        return -spring( length ) - damping * speed;
+    }
+};
+
+// A `load` (D242): a force and a torque on the right body, at a point it carries, and
+// the opposite ones on the left body, at the same place. They are along the root's axes.
+struct AppliedLoad : public ChLoadCustomMultiple
+{
+    const Model *model;
+    void ( *law )( const Model *model, double t, ChVector3d *force, ChVector3d *torque );
+    ChVector3d point;                        // in the right body's frame
+    ChVector3d force, torque;                // now
+
+    // `at` is in the root frame, and the bodies are where they are assembled.
+    AppliedLoad( const Model *m, std::shared_ptr<ChBody> left, std::shared_ptr<ChBody> right, const ChVector3d &at,
+                 void ( *l )( const Model *, double, ChVector3d *, ChVector3d * ) )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( left ), std::static_pointer_cast<ChLoadable>( right ) ),
+          model( m ), law( l ), point( right->TransformPointParentToLocal( at ) )
+    {
+    }
+    AppliedLoad *Clone() const override { return new AppliedLoad( *this ); }
+    bool IsStiff() override { return true; }     // the point moves as the bodies turn
+
+    void Update( double t, UpdateFlags flags ) override
+    {
+        law( model, t, &force, &torque );
+        ChLoadCustomMultiple::Update( t, flags );
+    }
+
+    // Q is each body's force, then its torque in its own frame.
+    void ComputeQ( ChState *x, ChStateDelta * ) override
+    {
+        ChVector3d    position[2];
+        ChQuaterniond rotation[2];
+        for ( int i = 0 ; i < 2 ; i++ )
+        {
+            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );
+            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();
+            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();
+        }
+        ChVector3d rightArm = rotation[1].Rotate( point );
+        ChVector3d leftArm  = position[1] + rightArm - position[0];
+        load_Q.segment( 0, 3 ) = ( -force ).eigen();
+        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( -torque - leftArm.Cross( force ) ).eigen();
+        load_Q.segment( 6, 3 ) = force.eigen();
+        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque + rightArm.Cross( force ) ).eigen();
+    }
+};
+
+// rr_push.force <- #9; rr_push.torque <- #18
+void Load_2( const Model *model, double t, ChVector3d *force, ChVector3d *torque )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    *force  = s.s9;
+    *torque = s.s18;
+}
+
+}  // namespace
+
+void build( ChSystem &system, Model *model )
+{
+    system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.80694 ) );
+
+    // Bodies: mass, the inertia about the cg in root axes (diagonal, then
+    // xy xz yz), and the cg.
+    model->world = chrono_types::make_shared<ChBody>();
+    model->world->SetName( "world" );
+    model->world->SetFixed( true );
+    system.AddBody( model->world );
+
+    // rr_bUCA
+    model->rr_bUCA = chrono_types::make_shared<ChBody>();
+    model->rr_bUCA->SetName( "rr_bUCA" );
+    model->rr_bUCA->SetMass( 5.44673717896 );
+    model->rr_bUCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rr_bUCA->SetPos( ChVector3d( -4.2132249999999996, -0.5888355, 1.0023475 ) );
+    system.AddBody( model->rr_bUCA );
+
+    // rr_bLCA
+    model->rr_bLCA = chrono_types::make_shared<ChBody>();
+    model->rr_bLCA->SetName( "rr_bLCA" );
+    model->rr_bLCA->SetMass( 16.32252143445 );
+    model->rr_bLCA->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rr_bLCA->SetPos( ChVector3d( -4.3375580000000005, -0.5467985, 0.722503 ) );
+    system.AddBody( model->rr_bLCA );
+
+    // rr_bWhl
+    model->rr_bWhl = chrono_types::make_shared<ChBody>();
+    model->rr_bWhl->SetName( "rr_bWhl" );
+    model->rr_bWhl->SetMass( 88.37158707762 );
+    model->rr_bWhl->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
+    model->rr_bWhl->SetPos( ChVector3d( -4.301998, -0.9859009999999999, 0.755269 ) );
+    system.AddBody( model->rr_bWhl );
+
+    // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
+
+    // rr_jUCA: revolute, world -> rr_bUCA
+    model->rr_jUCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->rr_jUCA->Initialize( model->rr_bUCA, model->world, ChFramed( ChVector3d( -4.124452, -0.462153, 1.007237 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
+    model->rr_jUCA->SetName( "rr_jUCA" );
+    system.AddLink( model->rr_jUCA );
+
+    // rr_jUBJ: spherical, rr_bUCA -> rr_bWhl
+    model->rr_jUBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->rr_jUBJ->Initialize( model->rr_bWhl, model->rr_bUCA, ChFramed( ChVector3d( -4.301998, -0.715518, 0.9974580000000001 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->rr_jUBJ->SetName( "rr_jUBJ" );
+    system.AddLink( model->rr_jUBJ );
+
+    // rr_jLCA: revolute, world -> rr_bLCA
+    model->rr_jLCA = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, true, true, false );
+    model->rr_jLCA->Initialize( model->rr_bLCA, model->world, ChFramed( ChVector3d( -4.3375580000000005, -0.30708599999999997, 0.781558 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
+    model->rr_jLCA->SetName( "rr_jLCA" );
+    system.AddLink( model->rr_jLCA );
+
+    // rr_jLBJ: spherical, rr_bLCA -> rr_bWhl
+    model->rr_jLBJ = chrono_types::make_shared<ChLinkMateGeneric>( true, true, true, false, false, false );
+    model->rr_jLBJ->Initialize( model->rr_bWhl, model->rr_bLCA, ChFramed( ChVector3d( -4.301998, -0.786511, 0.663448 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ) ) ) );
+    model->rr_jLBJ->SetName( "rr_jLBJ" );
+    system.AddLink( model->rr_jLBJ );
+
+    // rr_jRod: distance, world -> rr_bWhl
+    model->rr_jRod = chrono_types::make_shared<ChLinkDistance>();
+    model->rr_jRod->Initialize( model->world, model->rr_bWhl, false, ChVector3d( -4.114292, -0.416052, 0.8402319999999999 ), ChVector3d( -4.1672763999999995, -0.8211057999999999, 0.772287 ) );
+    model->rr_jRod->SetName( "rr_jRod" );
+    system.AddLink( model->rr_jRod );
+
+    // Force elements, placed in the root frame, as assembled.
+
+    model->loads = chrono_types::make_shared<ChLoadContainer>();
+    system.Add( model->loads );
+
+    // rr_coil: TSDA from p1 on rr_bLCA to p2 on world
+    model->rr_coil = chrono_types::make_shared<ChLinkTSDA>();
+    model->rr_coil->Initialize( model->rr_bLCA, model->world, false, ChVector3d( -4.4347638, -0.543179, 0.734949 ), ChVector3d( -4.441571, -0.5015738, 1.0380472 ) );
+    model->rr_coil->SetRestLength( 0.381762 );  // m
+    model->rr_coil->SetSpringCoefficient( 369167.36869957217 );  // N/m
+    model->rr_coil->SetDampingCoefficient( 0 );  // N s/m
+    model->rr_coil->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->rr_coil->SetName( "rr_coil" );
+    system.AddLink( model->rr_coil );
+
+    // rr_shock: TSDA from p1 on rr_bLCA to p2 on world
+    model->rr_shock = chrono_types::make_shared<ChLinkTSDA>();
+    model->rr_shock->Initialize( model->rr_bLCA, model->world, false, ChVector3d( -4.4347638, -0.543941, 0.7431786 ), ChVector3d( -4.441571, -0.49778919999999993, 1.1046968 ) );
+    model->rr_shock->RegisterForceFunctor( chrono_types::make_shared<CurvedSpring>( Spring_1, 35025.36704929527 /* N s/m */ ) );
+    model->rr_shock->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->rr_shock->SetName( "rr_shock" );
+    system.AddLink( model->rr_shock );
+
+    // rr_push: load, world -> rr_bWhl
+    model->rr_push = chrono_types::make_shared<AppliedLoad>( model, model->world, model->rr_bWhl, ChVector3d( -4.301998, -0.9859009999999999, 0.755269 ), Load_2 );
+    model->loads->Add( model->rr_push );
+}
+
+void configureSolver( ChSystem &system )
+{
+    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
+    system.SetTimestepperType( ChTimestepper::Type::HHT );
+    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
+    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
+    hht->SetMaxIters( 20 );
+    hht->SetAbsTolerances( 1e-6, 1e-4 );    // of the accelerations, and of the joints' forces: below these, rounding decides whether a step converges (U30)
+    hht->SetStepControl( false );
+
+    // A spring that follows a curve may stiffen between two iterations, so each
+    // iteration needs a fresh Jacobian (U32).
+    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
+}
+
+void start( ChSystem &system )
+{
+    // Chrono's acceleration-level assembly finds them by finite differences,
+    // which moves the state a little: keep the accelerations, and put the
+    // positions and velocities back exactly.
+    system.Setup();
+    system.Update();
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );
+    double       t = 0;
+    system.StateGather( x, v, t );
+    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );
+    system.StateGatherAcceleration( a );
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    system.StateScatterAcceleration( a );
+}
+
+}  // namespace rear_suspension
+
+//// rear_suspension_ombd.cpp
+// rear_suspension_ombd.cpp -- the OMBD adapter over rear_suspension_chrono.h, written by
+// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.
+//
+// It implements ombd_adapter.h, the C interface every engine's adapter
+// shares, so a driver runs rear_suspension.ombd without knowing it's Chrono underneath.
+// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it
+// statically with an OMBD_FUNCTION_PREFIX.
+
+#include "ombd_adapter.h"
+#include "rear_suspension_chrono.h"
+
+#include <exception>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "chrono/physics/ChLinkDistance.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono/timestepper/ChTimestepperImplicit.h"
+
+using namespace chrono;
+
+// One run of the model: the system it owns, and the model's parts.
+struct OmbdInstance
+{
+    ChSystemNSC system;
+    rear_suspension::Model model;
+};
+
+namespace {
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+enum Kind
+{
+    JOINT_LOCK,
+    JOINT_REVOLUTE,
+    JOINT_PRISMATIC,
+    JOINT_SPHERICAL,
+    JOINT_UNIVERSAL,
+    JOINT_DISTANCE,
+    JOINT_PLANAR,
+};
+
+// The angle between two directions, rad; robust near 0 and pi.
+double angleBetween( const ChVector3d &a, const ChVector3d &b )
+{
+    return atan2( a.Cross( b ).Length(), a.Dot( b ) );
+}
+
+// The angle of the rotation that takes frame 2's axes to frame 1's, rad.
+double rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )
+{
+    ChMatrix33d r   = r2.transpose() * r1;
+    double      sx  = r( 2, 1 ) - r( 1, 2 );
+    double      sy  = r( 0, 2 ) - r( 2, 0 );
+    double      sz  = r( 1, 0 ) - r( 0, 1 );
+    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );
+    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );
+    return atan2( sin, cos );
+}
+
+// How far a joint has drifted from what it constrains, measured from its
+// two frames rather than from Chrono's own residuals: `pos` in m (the gap
+// in the directions it holds) and `rot` in rad (the angle by which the
+// axes it holds have turned apart). Zero for a joint exactly closed.
+void drift( const ChLink &link, Kind kind, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+
+    if ( kind == JOINT_DISTANCE )
+    {
+        const ChLinkDistance &distance = static_cast<const ChLinkDistance &>( link );
+        *pos = fabs( distance.GetCurrentDistance() - distance.GetImposedDistance() );
+        return;
+    }
+
+    ChFramed    frame1 = link.GetFrame1Abs();
+    ChFramed    frame2 = link.GetFrame2Abs();
+    ChMatrix33d r1     = frame1.GetRotMat();
+    ChMatrix33d r2     = frame2.GetRotMat();
+    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();
+
+    switch ( kind )
+    {
+    case JOINT_LOCK:
+        *pos = gap.Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    case JOINT_REVOLUTE:
+        // The axes stay parallel; the angle about them is the free DOF.
+        *pos = gap.Length();
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_PRISMATIC:
+    {
+        // The gap off the axis, and any turn at all (rz is held too).
+        ChVector3d z = r2.GetAxisZ();
+        *pos = ( gap - z * gap.Dot( z ) ).Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    }
+    case JOINT_SPHERICAL:
+        *pos = gap.Length();
+        break;
+    case JOINT_UNIVERSAL:
+        // Frame 1 is the base: its x pin stays square to the follower's y pin.
+        *pos = gap.Length();
+        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case JOINT_PLANAR:
+        // Frame 1's origin stays in the plane, and the normals parallel.
+        *pos = fabs( gap.Dot( r2.GetAxisZ() ) );
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_DISTANCE:
+        break;
+    }
+}
+
+// Fold one joint's drift into the worst so far.
+void worstDrift( const ChLink &link, Kind kind, double *worstPos, double *worstRot )
+{
+    double pos = 0;
+    double rot = 0;
+    drift( link, kind, &pos, &rot );
+    if ( pos > *worstPos ) *worstPos = pos;
+    if ( rot > *worstRot ) *worstRot = rot;
+}
+
+// Set a revolute or prismatic joint's DOF before the run starts, by moving
+// its follower about or along the joint axis, then re-assembling. A harness
+// hook, until the language spells initial conditions (D32).
+void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool revolute, double value )
+{
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d origin = frame2.GetPos();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+
+    if ( revolute )
+    {
+        ChQuaterniond turn;
+        turn.SetFromAngleAxis( value, z );
+        follower.SetPos( origin + turn.Rotate( follower.GetPos() - origin ) );
+        follower.SetRot( turn * follower.GetRot() );
+    }
+    else
+    {
+        follower.SetPos( follower.GetPos() + z * value );
+    }
+
+    // The motor of a driven DOF would fight this, and other joints on the
+    // follower may now be violated: let Chrono close them.
+    system.DoAssembly( AssemblyAnalysis::Level::POSITION );
+}
+
+// The revolute and prismatic joints' DOFs, in IR order.
+const char *const jointNames[] = { "rr_jUCA.angle", "rr_jLCA.angle" };
+
+const char *const inputNames[] = { "vertical", "forward", "outward" };
+
+const OmbdDescription description =
+{
+    OMBD_ADAPTER_VERSION,
+    "rear_suspension",
+    "rear_suspension.ombd",
+    "chrono",
+    0,  // horizon, s (0: none given)
+    0,  // output period, s (0: none given)
+    0, nullptr,  // outputs: none
+    3, inputNames,
+    0, nullptr,  // knobs (D35): none yet
+    2, jointNames,
+};
+
+// Say what went wrong: the interface returns only that something did.
+int fail( const std::exception &error )
+{
+    fprintf( stderr, "%s: %s\n", description.model, error.what() );
+    return OMBD_ERROR;
+}
+
+}  // namespace
+
+int OMBD_NAME( ombd_version )( void )
+{
+    return OMBD_ADAPTER_VERSION;
+}
+
+const OmbdDescription *OMBD_NAME( ombd_describe )( void )
+{
+    return &description;
+}
+
+OmbdInstance *OMBD_NAME( ombd_instantiate )( void )
+{
+    OmbdInstance *instance = nullptr;
+    try
+    {
+        instance = new OmbdInstance();
+        rear_suspension::build( instance->system, &instance->model );
+        rear_suspension::configureSolver( instance->system );
+        return instance;
+    }
+    catch ( ... )
+    {
+        delete instance;
+        return nullptr;
+    }
+}
+
+void OMBD_NAME( ombd_free )( OmbdInstance *instance )
+{
+    delete instance;
+}
+
+int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )
+{
+    (void)instance;
+    (void)name;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )
+{
+    rear_suspension::Model &m = instance->model;
+    try
+    {
+        if ( strcmp( joint, "rr_jUCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.rr_jUCA, *m.rr_bUCA, true, value );
+            return OMBD_OK;
+        }
+        if ( strcmp( joint, "rr_jLCA" ) == 0 )
+        {
+            setInitial( instance->system, *m.rr_jLCA, *m.rr_bLCA, true, value );
+            return OMBD_OK;
+        }
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_start )( OmbdInstance *instance )
+{
+    try
+    {
+        rear_suspension::start( instance->system );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )
+{
+    instance->model.vertical = values[0];
+    instance->model.forward = values[1];
+    instance->model.outward = values[2];
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
+{
+    try
+    {
+        instance->system.DoStepDynamics( h );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
+{
+    return instance->system.GetChTime();
+}
+
+int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
+{
+    (void)instance;
+    (void)values;
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )
+{
+    const rear_suspension::Model &m = instance->model;
+    values[0] = dof( *m.rr_jUCA, *m.world, *m.rr_bUCA, true, LEVEL_POS );
+    values[1] = dof( *m.rr_jLCA, *m.world, *m.rr_bLCA, true, LEVEL_POS );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+    const rear_suspension::Model &m = instance->model;
+    worstDrift( *m.rr_jUCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.rr_jUBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.rr_jLCA, JOINT_REVOLUTE, pos, rot );
+    worstDrift( *m.rr_jLBJ, JOINT_SPHERICAL, pos, rot );
+    worstDrift( *m.rr_jRod, JOINT_DISTANCE, pos, rot );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *steps )
+{
+    auto stepper = std::dynamic_pointer_cast<ChTimestepperImplicit>( instance->system.GetTimestepper() );
+    *steps       = stepper ? stepper->GetNumTerminated() : 0;
+    return OMBD_OK;
+}

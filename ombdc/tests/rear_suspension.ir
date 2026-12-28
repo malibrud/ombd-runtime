@@ -1,0 +1,38 @@
+system 0 rear_suspension axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.80694)
+body 1 rr_bUCA system 0 mass 5.44673717896 cg (-4.2132249999999996 -0.5888355 1.0023475) inertia (0.11295890622367119 0 0) (0 0.11295890622367119 0) (0 0 0.11295890622367119)
+body 2 rr_bLCA system 0 mass 16.32252143445 cg (-4.3375580000000005 -0.5467985 0.722503) inertia (0.11295890622367119 0 0) (0 0.11295890622367119 0) (0 0 0.11295890622367119)
+body 3 rr_bWhl system 0 mass 88.37158707762 cg (-4.301998 -0.9859009999999999 0.755269) inertia (0.11295890622367119 0 0) (0 0.11295890622367119 0) (0 0 0.11295890622367119)
+joint 0 rr_jUCA revolute world -> rr_bUCA origin (-4.124452 -0.462153 1.007237) x (0 1 0) y (0 0 1) z (1 0 0)
+joint 1 rr_jUBJ spherical rr_bUCA -> rr_bWhl origin (-4.301998 -0.715518 0.9974580000000001) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 2 rr_jLCA revolute world -> rr_bLCA origin (-4.3375580000000005 -0.30708599999999997 0.781558) x (0 1 0) y (0 0 1) z (1 0 0)
+joint 3 rr_jLBJ spherical rr_bLCA -> rr_bWhl origin (-4.301998 -0.786511 0.663448) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 4 rr_jRod distance world -> rr_bWhl origin (-4.114292 -0.416052 0.8402319999999999) x (1 0 0) y (0 1 0) z (0 0 1) to (-4.1672763999999995 -0.8211057999999999 0.772287)
+force 0 rr_coil TSDA rr_bLCA -> world p1 (-4.4347638 -0.543179 0.734949) p2 (-4.441571 -0.5015738 1.0380472) rate 369167.36869957217 damping 0 free 0.381762
+force 1 rr_shock TSDA rr_bLCA -> world p1 (-4.4347638 -0.543941 0.7431786) p2 (-4.441571 -0.49778919999999993 1.1046968) force map 0 damping 35025.36704929527
+force 2 rr_push load world -> rr_bWhl at (-4.301998 -0.9859009999999999 0.755269) force #9 torque #18
+map 0 shockStop linear extrapolate in [0.32063944 0.32154368 0.322199 0.322834 0.32348931999999997 0.32426402 0.32541464 0.32586168 0.3302] out [-174361.39087498107 -146951.44928174585 -119550.40413174119 -92180.49653304333 -64850.622928882825 -37596.36909218174 -10506.6994552453 0 0]
+input vertical #1
+input forward #2
+input outward #3
+signal 1 vertical = input : scalar 1
+signal 2 forward = input : scalar 1
+signal 3 outward = input : scalar 1
+signal 4 = 88964.43230521 : scalar L M T-2
+signal 5 up = #1 * #4 : scalar L M T-2
+signal 6 = -#3 : scalar 1
+signal 7 = 1 : scalar 1
+signal 8 = [#2 #6 #7] : vector 1
+signal 9 = #5 * #8 : vector L M T-2
+signal 10 = -0.415417 : scalar L
+signal 11 side = #3 * #5 : scalar L M T-2
+signal 12 = #10 * #11 : scalar L2 M T-2
+signal 13 = rr_bWhl (-4.048000286000001 -0.9869959939999999 0.755269).pos in rear_suspension : point L
+signal 14 = rr_bWhl (-4.301998 -0.9859009999999999 0.755269).pos in rear_suspension : point L
+signal 15 = #13 - #14 : vector L
+signal 16 = 0.254 : scalar L
+signal 17 axle_nose = #15 / #16 : vector 1 checked
+signal 18 = #12 * #17 : vector L2 M T-2
+horizon 0
+output period 0

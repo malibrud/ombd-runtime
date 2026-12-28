@@ -435,7 +435,17 @@ static bool tryCheckAllWired( Assembler *a )
     return true;
 }
 
-// Every signal input of every component is bound, by any driver of the model (§3.7, D80).
+static bool Assembly_isBound( const Assembler *a, uint32_t symbol, const PortInfo *port )
+{
+    for ( uint32_t i = 0 ; i < a->driveCount ; i++ )
+    {
+        if ( a->drives[i].joint == symbol && a->drives[i].port == port ) return true;
+    }
+    return false;
+}
+
+// Every signal input of every component is bound, by any driver of the model
+// (§3.7, D80). A `load` needs only one of its two (D242).
 static bool tryCheckAllBound( Assembler *a )
 {
     const Model *m = a->model;
@@ -443,14 +453,18 @@ static bool tryCheckAllBound( Assembler *a )
     {
         const Symbol *symbol = &m->symbols[ s ];
         if ( symbol->kind != SYM_INSTANCE || symbol->type == NULL ) continue;
+        if ( symbol->type->portCount > 0 && symbol->type->ports[0].kind == PORT_VECTOR )
+        {
+            if ( Assembly_isBound( a, s, &symbol->type->ports[0] ) || Assembly_isBound( a, s, &symbol->type->ports[1] ) ) continue;
+            return Assembly_failAt( a, symbol->unit, symbol->token, "nothing binds the load '%.*s'; it needs a force or a torque, or both, as in "
+                                    "'%.*s.force <- F;' (§4.4, D242)", (int)symbol->length, symbol->name, (int)symbol->length, symbol->name );
+        }
         for ( uint32_t p = 0 ; p < symbol->type->portCount ; p++ )
         {
             const PortInfo *port = &symbol->type->ports[p];
             if ( !PortInfo_isInput( port ) ) continue;
             if ( !Model_hasPort( m, s, port ) ) continue;
-            bool bound = false;
-            for ( uint32_t i = 0 ; i < a->driveCount && !bound ; i++ ) bound = a->drives[i].joint == s && a->drives[i].port == port;
-            if ( bound ) continue;
+            if ( Assembly_isBound( a, s, port ) ) continue;
 
             return Assembly_failAt( a, symbol->unit, symbol->token, "'%.*s.%s' is never bound; a signal input is bound exactly once, as in "
                                     "'%.*s.%s <- s;' (§3.7, D80)", (int)symbol->length, symbol->name, port->name,

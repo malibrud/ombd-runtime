@@ -1,0 +1,32 @@
+// m13_loop.ombd -- a model that the Chrono back end must refuse (Unreal.md U32), not an example.
+//
+// The torque on the joint depends on the joint's own load, which depends on the torque at the same
+// instant. Nothing solves for the two together yet. m13_switch.ombd has a controller between them.
+
+gravity: [0, 0, -9.81] m/s2;
+
+system m13_loop {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    pin = (0, 0, 0);
+  }
+
+  bodies {
+    bArm { mass: 2 kg;  cg: pin + [0.3, 0, 0];  inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+  }
+
+  joints {
+    jPin: revolute, at: pin, axis: [0, 1, 0];
+  }
+
+  assembly {
+    world <jPin> bArm;
+  }
+
+  drivers {
+    jPin.angle.torque <- jPin.force.z * 0.1 m;
+  }
+}

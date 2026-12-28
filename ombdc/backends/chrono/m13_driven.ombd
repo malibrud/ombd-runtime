@@ -1,0 +1,62 @@
+// m13_driven.ombd -- a test of joint loads (Unreal.md U32, D241), not an example.
+//
+// Joints driven along a path, so that the drivers' own efforts are in the loads. The joints that no
+// motion drives are in m13_joints.ombd.
+//
+//   jRevM, jPriM   along a path that starts with no speed and no acceleration; the second has the
+//                  world on its right
+//   jSpun          at a steady speed from the first instant. The jump leaves a ripple in the load
+//                  that takes a while to die out (U32), but the load at the start must be right
+
+gravity: [1.5, -2, -9.3] m/s2;
+
+system m13_driven {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    pRevM = ( 0, 10, 0);
+    pPriM = (20,  5, 0);
+    pSpun = (30,  0, 0);
+  }
+
+  bodies {
+    bRevM { mass: 2 kg;  cg: pRevM + [0.1, 0.2, -0.3];   inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+    bPriM { mass: 4 kg;  cg: pPriM + [-0.2, 0.1, 0.1];   inertia: diag(0.05, 0.06, 0.07) kg-m2; }
+    bSpun { mass: 2 kg;  cg: pSpun + [0.3, -0.2, 0.1];   inertia: diag(0.05, 0.05, 0.05) kg-m2; }
+  }
+
+  joints {
+    jRevM: revolute,  at: pRevM, axis: [2, 2, -1];
+    jPriM: prismatic, at: pPriM, axis: [2, -1, 2];
+    jSpun: revolute,  at: pSpun, axis: [1, 2, 2];
+  }
+
+  assembly {
+    world <jRevM> bRevM;
+    bPriM <jPriM> world;
+    world <jSpun> bSpun;
+  }
+
+  signals {
+    phase = 6 rad/s * time;
+    path  = 0.5 * (phase / 1 rad - sin(phase));
+  }
+
+  drivers {
+    jRevM.angle.pos <- path * 1 rad;
+    jPriM.disp.pos  <- path * 0.1 m;
+    jSpun.angle.vel <- 7 rad/s;
+  }
+}
+
+simulation {
+  horizon: 1 s;
+  outputs {
+    update: 1 ms;
+    bRevM.cg.pos;  jRevM.force;  jRevM.torque;
+    bPriM.cg.pos;  jPriM.force;  jPriM.torque;
+    bSpun.cg.pos;  jSpun.force;  jSpun.torque;
+  }
+}

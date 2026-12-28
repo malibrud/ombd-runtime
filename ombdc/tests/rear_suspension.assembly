@@ -1,0 +1,9 @@
+unit 1
+85:5 rr_jUCA revolute world -> rr_bUCA
+85:24 rr_jUBJ spherical rr_bUCA -> rr_bWhl
+86:5 rr_jLCA revolute world -> rr_bLCA
+86:24 rr_jLBJ spherical rr_bLCA -> rr_bWhl
+87:5 rr_jRod distance world -> rr_bWhl
+88:5 rr_coil TSDA rr_bLCA -> world
+89:5 rr_shock TSDA rr_bLCA -> world
+90:5 rr_push load world -> rr_bWhl

@@ -80,6 +80,7 @@ static const PropertyInfo catalogTsdaProperties[] =      // §4.4
     { "rate",    VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_STIFFNESS, NULL },   // D158 is checked as the IR is lowered
     { "damping", VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_DAMPING,   NULL },
     { "free",    VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_LENGTH,    NULL },   // required exactly when `rate` is given (D158)
+    { "force",   VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_MAP,    DIM_FORCE,     NULL },   // over the length, in place of `rate` and `free` (D243)
     { "p1",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,    NULL },
     { "p2",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,    NULL },
 };
@@ -90,6 +91,12 @@ static const PropertyInfo catalogBushingProperties[] =
     { "stiffness", VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SPATIAL, DIM_STIFFNESS, NULL },   // D165 is checked as the IR is lowered
     { "damping",   VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SPATIAL, DIM_DAMPING,   NULL },
     { "frame",     VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_FRAME,   DIM_NONE,      NULL },
+};
+
+// D242. No law, so it can't be a shared definition (D152).
+static const PropertyInfo catalogLoadProperties[] =
+{
+    { "at", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT, DIM_LENGTH, NULL },
 };
 
 static const PropertyInfo catalogBrakeProperties[] =     // D60, D76, D228
@@ -230,6 +237,18 @@ static const PortInfo catalogTirePorts[] =
     { "contact",        NULL, PORT_FRAME,   DIM_NONE,   NULL, NULL, 0 },
 };
 
+static const PortInfo catalogLoadPorts[] =               // D242
+{
+    { "force",  NULL, PORT_VECTOR, DIM_FORCE,  NULL, NULL, 0 },
+    { "torque", NULL, PORT_VECTOR, DIM_TORQUE, NULL, NULL, 0 },
+};
+
+static const PortInfo catalogJointLoads[] =              // D241
+{
+    { "force",  NULL, PORT_LOAD, DIM_FORCE,  NULL, NULL, 0 },
+    { "torque", NULL, PORT_LOAD, DIM_TORQUE, NULL, NULL, 0 },
+};
+
 static const PortInfo catalogBrakePorts[] =
 {
     { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL, 0 },
@@ -285,6 +304,7 @@ static_assert( CATALOG_COUNT( catalogTransmissionProperties ) <= CATALOG_MAX_PRO
 static_assert( CATALOG_COUNT( catalogDifferentialProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogPlanarProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTireProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogLoadProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogBrakeProperties )    <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogClutchProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogMapProperties )      <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
@@ -317,6 +337,7 @@ static const ElementInfo catalogDistance  = { "distance",  NULL,                
 static const ElementInfo catalogPlanar    = { "planar",    catalogPlanarProperties,    CATALOG_COUNT( catalogPlanarProperties ),    CATALOG_BODY_TO_BODY, catalogPlanarDofs, 3, 0, NULL, NULL, 0 };
 static const ElementInfo catalogTsda      = { "TSDA",      catalogTsdaProperties,      CATALOG_COUNT( catalogTsdaProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
 static const ElementInfo catalogBushing   = { "bushing",   catalogBushingProperties,   CATALOG_COUNT( catalogBushingProperties ),   CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
+static const ElementInfo catalogLoad      = { "load",      catalogLoadProperties,      CATALOG_COUNT( catalogLoadProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, catalogLoadPorts, CATALOG_COUNT( catalogLoadPorts ) };
 static const ElementInfo catalogBrake     = { "brake",     catalogBrakeProperties,     CATALOG_COUNT( catalogBrakeProperties ),     CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, catalogBrakePorts, CATALOG_COUNT( catalogBrakePorts ) };   // wheel, then carrier
 
 // §4.9: from the wheel to the body that carries the ground (D17).
@@ -362,6 +383,7 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogPlanar,
     &catalogTsda,
     &catalogBushing,
+    &catalogLoad,
     &catalogBrake,
     &Catalog_tire,
     &catalogShaft,
@@ -450,6 +472,19 @@ const PortInfo *ElementInfo_findPort( const ElementInfo *element, const char *na
     return NULL;
 }
 
+const PortInfo *ElementInfo_findLoad( const ElementInfo *element, const char *name, uint32_t length )
+{
+    static const ElementInfo *const joints[] = { &catalogLock, &catalogRevolute, &catalogPrismatic, &catalogSpline, &catalogSpherical,
+                                                 &catalogUniversal, &catalogDistance, &catalogPlanar };
+    bool isJoint = false;
+    for ( uint32_t i = 0 ; i < CATALOG_COUNT( joints ) ; i++ ) isJoint = isJoint || element == joints[i];
+    for ( uint32_t i = 0 ; i < CATALOG_COUNT( catalogJointLoads ) && isJoint ; i++ )
+    {
+        if ( catalogIsName( catalogJointLoads[i].name, name, length ) ) return &catalogJointLoads[i];
+    }
+    return NULL;
+}
+
 const BlockInfo *PropertyInfo_block( const PropertyInfo *property )
 {
     if ( property->space != VALUE_BLOCK ) return NULL;
@@ -473,7 +508,8 @@ bool PropertyInfo_hasLabel( const PropertyInfo *property, const char *name, uint
 
 bool PortInfo_isInput( const PortInfo *port )
 {
-    return port->kind == PORT_SIGNAL || port->kind == PORT_GEAR || port->kind == PORT_COMMAND || port->kind == PORT_BOOL;
+    return port->kind == PORT_SIGNAL || port->kind == PORT_GEAR || port->kind == PORT_COMMAND || port->kind == PORT_BOOL
+        || port->kind == PORT_VECTOR;
 }
 
 const DofInfo *ElementInfo_findDof( const ElementInfo *element, const char *name, uint32_t length )

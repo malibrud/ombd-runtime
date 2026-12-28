@@ -346,6 +346,35 @@ static IrCase irCases[] =
     // a planar joint (D96): z is its normal, and x its axis
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\np: planar, at: (1, 2, 3), normal: [0, 2, 0], axis: [1, 0, 0];\nassembly { world <p> a; }\n}",
       "joint 0 p planar world -> a origin (1 2 3) x (1 0 0) y (0 0 -1) z (0 1 0)" },
+
+    // a joint's load (D241), a vector whose parts the type algebra takes
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: spherical, at: (0, 0, 0);\nassembly { a <j> b; }\n"
+      "signals { f = j.force; h = j.torque.y; w = [0, 0, 2]; q = f \\. w; r = f \\x w; n = -f / 2 + 3 * f; k = w \\. (w \\x [1, 0, 0] + w); }\n}\n"
+      "simulation { outputs { h; q; r; n; k; } }",
+      "signal 1 = j.torque : vector L2 M T-2\nsignal 2 h = #1.y : scalar L2 M T-2\nsignal 3 f = j.force : vector L M T-2\nsignal 4 w = (0 0 2) : vector 1\n"
+      "signal 5 q = #3 \\. #4 : scalar L M T-2\nsignal 6 r = #3 \\x #4 : vector L M T-2\nsignal 7 = -#3 : vector L M T-2\n"
+      "signal 9 = #7 / #8 : vector L M T-2\nsignal 11 = #10 * #3 : vector L M T-2\nsignal 12 n = #9 + #11 : vector L M T-2 checked\nsignal 13 k = 4 : scalar 1" },
+
+    // points and vectors: a difference of points, a point moved, and a literal with a signal in it, whose unit scales it
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: spherical, at: (0, 0, 0);\nassembly { a <j> b; }\nu: open;\n"
+      "signals { k = a.cg.pos - b.cg.pos; p = a.cg.pos + 2 * k; v = [u, 0, 1] mm; }\n}\nsimulation { outputs { p; v; } }",
+      "signal 6 k = #4 - #5 : vector L\nsignal 7 = #3 * #6 : vector L\nsignal 8 p = #2 + #7 : point L\nsignal 11 = [#1 #9 #10] : vector 1\n"
+      "signal 12 = 0.001 : scalar L\nsignal 13 v = #12 * #11 : vector L" },
+
+    // a load (D242): its two inputs, of which one may be left out, and recorded all the same
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nw: load, at: (1, 2, 3);\nassembly { a <w> b; }\nw.force <- [0, 0, 5] N;\n}\nsimulation { outputs { w.force; w.torque; } }",
+      "force 0 w load a -> b at (1 2 3) force #1 torque #0\nsignal 1 = (0 0 5) : vector L M T-2\noutput w.force <- #2\n"
+      "signal 3 = (0 0 0) : vector L2 M T-2\noutput w.torque <- #3" },
+
+    // a TSDA's spring as a curve (D243), from a shared definition and with a damper beside it
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nq = map { in length: [10, 20] mm; out force: [-5, 0] N; edges: extrapolate; }\nd = TSDA, force: q, damping: 3 N-s/m;\n"
+      "c: d, p1: (0, 0, 0), p2: (0, 0, 1);\nassembly { a <c> b; }\n}",
+      "force 0 c TSDA a -> b p1 (0 0 0) p2 (0 0 1) force map 0 damping 3\nmap 0 q linear extrapolate in [0.01 0.02] out [-5 0]" },
+
+    // a map over time that goes on along its last segment
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: prismatic, at: (0, 0, 0), axis: [0, 0, 1];\nassembly { a <j> b; }\nq = map { in time: [0, 1] s; out x: [0, 2] m; edges: extrapolate; }\n"
+      "j.disp.pos <- q;\n}",
+      "map 0 q linear extrapolate in [0 1] out [0 2]" },
 };
 
 static void test_irCases( void )
@@ -424,7 +453,13 @@ static IrErrorCase irErrorCases[] =
 
     // D158: at least one of rate and damping, and free exactly with rate
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
-      "assembly { world <c> a; }\n}", 3, 1, "the TSDA 'c' gives neither 'rate' nor 'damping'; it needs at least one (D158)" },
+      "assembly { world <c> a; }\n}", 3, 1, "the TSDA 'c' gives neither 'rate' nor 'damping', nor 'force'; it needs at least one (D158, D243)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nq = map { in l: [1, 2] m; out f: [-5, 0] N; }\nc: TSDA, rate: 1 N/m, free: 1 m, force: q, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
+      "assembly { world <c> a; }\n}", 4, 1, "the TSDA 'c' gives both 'force' and 'rate'; its spring is a curve, or a 'rate' with its 'free' length (D243)" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nq = map { in l: [1, 2] m; out f: [-5, 0] N; }\nc: TSDA, free: 1 m, force: q, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
+      "assembly { world <c> a; }\n}", 4, 1, "the TSDA 'c' gives both 'force' and 'free'" },
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nq = map { in l: [1, 2] m; out f: [-5, 0] N; edges: error; }\nc: TSDA, force: q, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
+      "assembly { world <c> a; }\n}", 4, 17, "not implemented yet: 'edges: error' in the IR, for the map 'q'; only clamp is, and extrapolate" },
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\ncoil = TSDA, rate: 1 N/m;\nc: coil, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
       "assembly { world <c> a; }\n}", 4, 1, "the TSDA 'c' gives 'rate' without 'free'; a spring needs its free length (D158)" },
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, damping: 1 N-s/m, free: 1 m, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
@@ -434,9 +469,9 @@ static IrErrorCase irErrorCases[] =
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nm: bushing, frame: <[ (0, 0, 1), <1> ]>;\nassembly { world <m> a; }\n}", 3, 1,
       "the bushing 'm' gives neither 'stiffness' nor 'damping'; it needs at least one (D165)" },
 
-    // signal arithmetic is on scalars only, for now
+    // signal arithmetic is on scalars, points and vectors only, for now
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
-      "signals { v = a.cg.vel + a.cg.vel; }\n}\nsimulation { outputs { v; } }", 5, 15, "not implemented yet: lowering this BINARY to a signal in the IR" },
+      "signals { v = <| 90 deg, [0, 0, 1] |> \\> a.cg.vel; }\n}\nsimulation { outputs { v; } }", 5, 15, "not implemented yet: lowering this BINARY to a signal in the IR" },
 
     // D223: the two ends of a <shaft> spin about one axis
     { "system s { units: m, kg, s; axes: FLU;\ng: " TEST_GEARBOX "\nh: transmission { ratios: { 1: 1; } axis: [-1, 0, 0]; " TEST_CASE " }\ng.gear <- 1;\nh.gear <- 1;\n"
@@ -513,6 +548,9 @@ static IrErrorCase irErrorCases[] =
       "not implemented yet: 'interp: step' in the IR, for the map 'r'; only linear is" },
     { "system s { units: m, kg, s; axes: FLU;\nq = map { in t: [0, 1]; in w: [0, 1] rpm, edges: error; out T: [[0, 1 ; 2, 3]] N-m; }\ne: " TEST_ENGINE "\ne.throttle <- 1;\n}", 3, 21,
       "not implemented yet: 'edges: error' in the IR, for the map 'q'; only clamp is" },
+
+    { "system s { units: m, kg, s; axes: FLU;\nq = map { in t: [0, 1]; in w: [0, 1] rpm; out T: [[0, 1 ; 2, 3]] N-m; edges: extrapolate; }\ne: " TEST_ENGINE "\ne.throttle <- 1;\n}", 3, 21,
+      "not implemented yet: 'edges: extrapolate' in the IR, for the map 'q'; only clamp is" },
 
     // a pid: a loop at one instant, and its period (D77, D84)
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nc: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nc.input <- c.output;\nc.setpoint <- 1;\n}", 5, 12, "'c' depends on itself at the same instant; a loop needs a state in it, as a sampled controller or a body's speed is (§3.9, D84)" },
@@ -666,5 +704,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "SpeedHold" );
     test_goldenIr( examplesDir, goldenDir, "wheeled/tire_slope" );
     test_goldenIr( examplesDir, goldenDir, "wheeled/hmmwv" );
+    test_goldenIr( examplesDir, goldenDir, "wheeled/rear_suspension" );
     ut_endModule();
 }

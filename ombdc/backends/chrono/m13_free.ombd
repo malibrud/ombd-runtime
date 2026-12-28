@@ -1,0 +1,110 @@
+// m13_free.ombd -- a test of applied loads and curved springs (Unreal.md U32, D242, D243), not
+// an example.
+//
+// Bodies that float free, with no gravity, so that every load shows. m13_check.cpp says how each
+// must move:
+//
+//   push, cord       between two bodies: nothing outside acts, so their momentum stays zero
+//   thrust           a steady force at one corner of a body, and nothing to hold it
+//   twist            a steady torque on a body, and no force
+//   tow              the same as `thrust`, with the world on its right: the load is on the world
+//   drag             a force that depends on the body's own speed
+//   stop             a spring with a much stiffer end, which goes on past both ends of its table
+//   slack            a spring that keeps its last force past the ends, with a damper beside it
+
+gravity: [0, 0, 0] m/s2;
+
+system m13_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    pLeft  = (0,   0,   0);
+    pRight = (1,   0.2, 0.1);
+    pGrip  = (0.7, 0.4, 0.3);        // where `push` holds bRight
+    pHook  = (0.2, 0.1, -0.1);       // `cord`, on bLeft
+    pEye   = (0.9, -0.1, 0.2);       // `cord`, on bRight
+    pCraft = (5,   0,   0);
+    pTop   = (5,   2,   0);
+    pBarge = (5,   4,   0);
+    pSled  = (5,   6,   0);
+    pPost  = (10,  0,   0);
+    pPost2 = (10,  2,   0);
+  }
+
+  bodies {
+    bLeft  { mass: 2 kg;    cg: pLeft;                      inertia: diag(0.2, 0.2, 0.2) kg-m2;
+             points { px = pLeft + [1, 0, 0];   py = pLeft + [0, 1, 0];   pz = pLeft + [0, 0, 1]; } }
+    bRight { mass: 3 kg;    cg: pRight;                     inertia: diag(0.1, 0.1, 0.1) kg-m2;
+             points { px = pRight + [1, 0, 0];  py = pRight + [0, 1, 0];  pz = pRight + [0, 0, 1]; } }
+    bCraft { mass: 2 kg;    cg: pCraft;                     inertia: diag(0.1, 0.1, 0.1) kg-m2;
+             points { px = pCraft + [1, 0, 0];  py = pCraft + [0, 1, 0];  pz = pCraft + [0, 0, 1];  nozzle = pCraft + [0.3, 0.1, -0.2]; } }
+    bTop   { mass: 2 kg;    cg: pTop;                       inertia: diag(0.1, 0.1, 0.1) kg-m2;
+             points { px = pTop + [1, 0, 0];    py = pTop + [0, 1, 0];    pz = pTop + [0, 0, 1]; } }
+    bBarge { mass: 2 kg;    cg: pBarge;                     inertia: diag(0.1, 0.1, 0.1) kg-m2;
+             points { px = pBarge + [1, 0, 0];  py = pBarge + [0, 1, 0];  pz = pBarge + [0, 0, 1]; } }
+    bSled  { mass: 2 kg;    cg: pSled;                      inertia: diag(0.1, 0.1, 0.1) kg-m2; }
+    bStop  { mass: 2 kg;    cg: pPost  + [1, 0.5, 0.5];     inertia: diag(0.1, 0.1, 0.1) kg-m2; }    // 1.2247 m away
+    bSlack { mass: 2 kg;    cg: pPost2 + [1, -0.5, 1];      inertia: diag(0.1, 0.1, 0.1) kg-m2; }    // 1.5 m away
+  }
+
+  stopCurve  = map { in length: [795, 800, 1000, 1200] mm;  out force: [-120, -40, 0, 40] N;  edges: extrapolate; }
+  slackCurve = map { in length: [0.9, 1.1] m;               out force: [-20, 20] N; }
+  stopSpring = TSDA, force: stopCurve;
+
+  joints {
+    push:   load, at: pGrip;
+    thrust: load, at: pCraft + [0.3, 0.1, -0.2];
+    twist:  load, at: pTop;
+    tow:    load, at: pBarge + [0.3, 0.1, -0.2];
+    drag:   load, at: pSled;
+    cord:   TSDA, force: slackCurve, p1: pHook, p2: pEye;
+    stop:   stopSpring, p1: pPost, p2: pPost + [1, 0.5, 0.5];
+    slack:  TSDA, force: slackCurve, damping: 3 N-s/m, p1: pPost2 + [1, -0.5, 1], p2: pPost2;
+  }
+
+  assembly {
+    bLeft  <push>   bRight;
+    bLeft  <cord>   bRight;
+    world  <thrust> bCraft;
+    world  <twist>  bTop;
+    bBarge <tow>    world;
+    world  <drag>   bSled;
+    world  <stop>   bStop;
+    bSlack <slack>  world;
+  }
+
+  signals {
+    beat  = sin(5 rad/s * time);
+    along = [1, 2, -2];
+  }
+
+  drivers {
+    push.force    <- [beat, 2 * beat, 1 - beat] * 3 N;
+    push.torque   <- 0.5 N-m * beat * (along \x [0, 1, 0]);
+    thrust.force  <- 0.5 N * along;
+    twist.torque  <- 0.1 N-m * along;
+    tow.force     <- 0.5 N * along;
+    tow.torque    <- 0.05 N-m * [2, -1, 0];
+    drag.force    <- 3 N * along - 4 N-s/m * bSled.cg.vel;
+  }
+}
+
+simulation {
+  horizon: 1 s;
+  outputs {
+    update: 1 ms;
+    bLeft.cg.pos;   bLeft.cg.vel;   bLeft.px.vel;   bLeft.py.vel;   bLeft.pz.vel;
+    bRight.cg.pos;  bRight.cg.vel;  bRight.px.vel;  bRight.py.vel;  bRight.pz.vel;
+    bLeft.px.pos;   bLeft.py.pos;   bLeft.pz.pos;   bRight.px.pos;  bRight.py.pos;  bRight.pz.pos;
+    bCraft.cg.pos;  bCraft.cg.vel;  bCraft.px.vel;  bCraft.py.vel;  bCraft.pz.vel;  bCraft.nozzle.pos;
+    bCraft.px.pos;  bCraft.py.pos;  bCraft.pz.pos;
+    bTop.cg.pos;    bTop.cg.vel;    bTop.px.vel;    bTop.py.vel;    bTop.pz.vel;
+    bTop.px.pos;    bTop.py.pos;    bTop.pz.pos;
+    bBarge.cg.pos;  bBarge.cg.vel;  bBarge.px.vel;  bBarge.py.vel;  bBarge.pz.vel;
+    bBarge.px.pos;  bBarge.py.pos;  bBarge.pz.pos;
+    bSled.cg.vel;
+    bStop.cg.pos;   bSlack.cg.pos;
+  }
+}

@@ -683,5 +683,6 @@ void lexer_ut( const char *examplesDir, const char *goldenDir )
     test_goldenDump( examplesDir, goldenDir, "SpeedHold" );
     test_goldenDump( examplesDir, goldenDir, "wheeled/tire_slope" );
     test_goldenDump( examplesDir, goldenDir, "wheeled/hmmwv" );
+    test_goldenDump( examplesDir, goldenDir, "wheeled/rear_suspension" );
     ut_endModule();
 }
