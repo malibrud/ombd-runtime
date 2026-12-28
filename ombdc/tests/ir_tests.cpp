@@ -355,6 +355,12 @@ static IrCase irCases[] =
       "signal 5 q = #3 \\. #4 : scalar L M T-2\nsignal 6 r = #3 \\x #4 : vector L M T-2\nsignal 7 = -#3 : vector L M T-2\n"
       "signal 9 = #7 / #8 : vector L M T-2\nsignal 11 = #10 * #3 : vector L M T-2\nsignal 12 n = #9 + #11 : vector L M T-2 checked\nsignal 13 k = 4 : scalar 1" },
 
+    // a lock's `at:` is the point its torque is about (D244), in either form; without one, only its force is read
+    { "system s { units: mm; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " c " TEST_IR_BODY " }\nP = (1000, 2000, 0);\n"
+      "j: lock, at: P;\nk: lock { at: (0, 0, 500); }\nn: lock;\nassembly { world <j> a <k> b; b <n> c; }\n}\nsimulation { outputs { j.torque; k.torque; n.force; } }",
+      "joint 0 j lock world -> a origin (1 2 0) x (1 0 0) y (0 1 0) z (0 0 1)\njoint 1 k lock a -> b origin (0 0 0.5) x (1 0 0) y (0 1 0) z (0 0 1)\n"
+      "joint 2 n lock b -> c origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)\nsignal 1 = j.torque : vector L2 M T-2" },
+
     // points and vectors: a difference of points, a point moved, and a literal with a signal in it, whose unit scales it
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: spherical, at: (0, 0, 0);\nassembly { a <j> b; }\nu: open;\n"
       "signals { k = a.cg.pos - b.cg.pos; p = a.cg.pos + 2 * k; v = [u, 0, 1] mm; }\n}\nsimulation { outputs { p; v; } }",

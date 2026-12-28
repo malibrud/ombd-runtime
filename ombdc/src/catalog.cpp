@@ -45,7 +45,12 @@ static const PropertyInfo catalogSurfaceProperties[] =   // §4.10, D91. Maps, a
     { "mu", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE,   NULL },
 };
 
-// §4.3: every joint property is placement, and every listed one is required.
+// §4.3: every joint property is placement, and all but a lock's are required.
+static const PropertyInfo catalogLockProperties[] =      // D244: only its torque's point, so it may be left out
+{
+    { "at",   VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_POINT,  DIM_LENGTH, NULL },
+};
+
 static const PropertyInfo catalogRevoluteProperties[] =  // also prismatic and spline
 {
     { "at",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH, NULL },
@@ -293,6 +298,7 @@ static_assert( CATALOG_COUNT( catalogSystemProperties )   <= CATALOG_MAX_PROPERT
 static_assert( CATALOG_COUNT( catalogBodyProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogSimulationProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogOutputsProperties )  <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogLockProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogRevoluteProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogSphericalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogUniversalProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
@@ -323,11 +329,11 @@ extern const ElementInfo Catalog_surface  = { "a surface",     catalogSurfacePro
 extern const ElementInfo Catalog_simulation = { "the simulation", catalogSimulationProperties, CATALOG_COUNT( catalogSimulationProperties ), CATALOG_NOT_A_CONNECTOR };
 extern const ElementInfo Catalog_outputs  = { "outputs",       catalogOutputsProperties,  CATALOG_COUNT( catalogOutputsProperties ),  CATALOG_NOT_A_CONNECTOR };
 
-// `lock` has no properties, so it can also be written directly in a slot (§4.3, D170).
+// `lock` requires no property, so it can also be written directly in a slot (§4.3, D170).
 // `spline` aliases `prismatic` (D48). No DOF of `spherical` or `universal` is
 // addressable (Appendix B). `distance` has no properties at all, only its two
 // positional points, so it has no block form (D152).
-static const ElementInfo catalogLock      = { "lock",      NULL,                       0,                                           CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
+static const ElementInfo catalogLock      = { "lock",      catalogLockProperties,      CATALOG_COUNT( catalogLockProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, NULL, 0 };
 static const ElementInfo catalogRevolute  = { "revolute",  catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogRevoluteDofs,  1, 0, NULL, NULL, 0 };
 static const ElementInfo catalogPrismatic = { "prismatic", catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL, NULL, 0 };
 static const ElementInfo catalogSpline    = { "spline",    catalogRevoluteProperties,  CATALOG_COUNT( catalogRevoluteProperties ),  CATALOG_BODY_TO_BODY, catalogPrismaticDofs, 1, 0, NULL, NULL, 0 };

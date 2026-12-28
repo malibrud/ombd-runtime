@@ -1075,8 +1075,12 @@ static bool tryPlaceJoint( Lowerer *l, const Symbol *s, IrJoint *joint )
 
     switch ( joint->kind )
     {
-    case IR_JOINT_LOCK:
+    case IR_JOINT_LOCK:                                          // `at:` is optional (D244)
+    {
+        uint32_t at = Lowerer_elementProperty( l, unit, s->node, "at" );
+        if ( at != 0 && !Lowerer_triple( l, unit, at, joint->frame.origin ) ) return Lowerer_failStatic( l, unit, at, "point" );
         return true;
+    }
 
     case IR_JOINT_REVOLUTE:
     case IR_JOINT_PRISMATIC:

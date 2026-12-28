@@ -9,7 +9,9 @@
 //   jRevW, jPri               driven by a torque and by a force. m13_driven.ombd has driven motions,
 //                             and m13_switch.ombd a torque that a controller changes
 //   jPla                      blocks that slide down a tilted plane
-//   kNear, kFar               two weights locked to a swinging arm, one on either side of the `<lock>`
+//   kNear, kFar               two weights locked to a swinging arm, one on either side of the `<lock>`, each with a
+//                             point for its torque (D244) that is on no body's center
+//   kBare                     a lock with no `at:`, which has a force to read and no torque
 //   jTwist                    a universal at rest, with a torque about the axis that it locks
 
 gravity: [1.5, -2, -9.3] m/s2;
@@ -28,6 +30,7 @@ system m13_joints {
     pPri    = (20, 0, 0);
     pPla    = (25, 0, 0);     pPlaW  = (25, 5, 0);
     pArm    = (30, 0, 0);
+    pNear   = pArm + [0.35, 0.15, -0.05];     pFar = pArm + [0.2, 0.3, 0.1];
   }
 
   frames {
@@ -53,6 +56,7 @@ system m13_joints {
     bArm   { mass: 2 kg;    cg: pArm   + [0.2, 0.1, 0];         inertia: diag(0.05, 0.05, 0.05) kg-m2; }
     bNear  { mass: 1 kg;    cg: pArm   + [0.4, 0.1, 0.1];       inertia: diag(0.01, 0.01, 0.01) kg-m2; }
     bFar   { mass: 0.5 kg;  cg: pArm   + [0.3, 0.5, -0.2];      inertia: diag(0.02, 0.02, 0.02) kg-m2; }
+    bBare  { mass: 2 kg;    cg: (35, 0, 0);                     inertia: diag(0.05, 0.05, 0.05) kg-m2; }
   }
 
   joints {
@@ -69,8 +73,9 @@ system m13_joints {
     jPla:    planar,    at: pPla,    normal: [1, 2, 2],  axis: [2, -2, 1];
     jPlaW:   planar,    at: pPlaW,   normal: [2, -1, 2], axis: [1, 2, 0];
     jArm:    revolute,  at: pArm,    axis: [1, 2, 2];
-    kNear:   lock;
-    kFar:    lock;
+    kNear:   lock,      at: pNear;
+    kFar:    lock,      at: pFar;
+    kBare:   lock;
     twist:   load,      at: pTwist;
   }
 
@@ -90,6 +95,7 @@ system m13_joints {
     bPlaW  <jPlaW>   world;
     world  <jArm>    bArm <kNear> bNear;
     bFar   <kFar>    bArm;
+    world  <kBare>   bBare;
   }
 
   drivers {
@@ -116,7 +122,8 @@ simulation {
     bPla.cg.pos;    jPla.force;    jPla.torque;
     bPlaW.cg.pos;   jPlaW.force;   jPlaW.torque;
     bArm.cg.pos;    jArm.force;    jArm.torque;
-    bNear.cg.pos;   kNear.force;
-    bFar.cg.pos;    kFar.force;
+    bNear.cg.pos;   kNear.force;   kNear.torque;
+    bFar.cg.pos;    kFar.force;    kFar.torque;
+    kBare.force;
   }
 }

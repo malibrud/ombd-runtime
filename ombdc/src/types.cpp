@@ -2114,10 +2114,10 @@ static bool tryInferAccess( Checker *c, Site site, uint32_t node )
         const char     *text = Checker_text( c, site.unit, Checker_node( c, site.unit, names[0] )->token, &length );
         const PortInfo *load = ElementInfo_findLoad( s->type, text, length );
         if ( load == NULL ) return tryInferDofPath( c, site, node, s, names, count );
-        if ( strcmp( s->type->name, "lock" ) == 0 && strcmp( load->name, "torque" ) == 0 )
+        if ( strcmp( s->type->name, "lock" ) == 0 && strcmp( load->name, "torque" ) == 0 && Model_findProperty( m, info->symbol, "at" ) == 0 )
         {
-            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[0] ), "not implemented yet: the torque of the lock '%.*s'; a lock has no "
-                                   "point of its own, so what its torque is about isn't settled (§4.8, D241)", (int)s->length, s->name );
+            return Checker_failAt( c, site.unit, Checker_at( c, site.unit, names[0] ), "the lock '%.*s' has no 'at:', so its torque has no point to be about; "
+                                   "write '%.*s: lock, at: P;' (§4.8, D244)", (int)s->length, s->name, (int)s->length, s->name );
         }
         value.type      = TYPE_VECTOR;                           // the joint's whole load (D241)
         value.dimension = ExpectedDimension_value( load->dimension );

@@ -72,7 +72,8 @@ enum IrJointKind
 };
 
 // A joint and its one link (D162). Its frame depends on the kind:
-//   lock        unused: the identity at the origin; it welds the two bodies as assembled
+//   lock        origin at `at:`, the point its torque is about (D244), or at the root's origin without one; it
+//               welds the two bodies as assembled
 //   revolute    origin at `at:`, z along `axis:`; x and y are a perpendicular pair
 //   prismatic   chosen the same way, as the joint means the same for any of them
 //   spherical   origin at `at:`; the axes are the root's

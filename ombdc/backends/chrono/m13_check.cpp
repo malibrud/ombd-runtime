@@ -109,6 +109,18 @@ static Load carry( int count, const double *mass, const Vec *c, double inertia, 
     return l;
 }
 
+// The same load, with its torque about the point q instead.
+static Load about( Load l, Vec q )
+{
+    return { l.force, l.torque - cross( q, l.force ) };
+}
+
+// v turned by `angle` about the unit vector n.
+static Vec rotated( Vec v, Vec n, double angle )
+{
+    return cos( angle ) * v + sin( angle ) * cross( n, v ) + ( ( 1 - cos( angle ) ) * dot( n, v ) ) * n;
+}
+
 // How a pendulum let go from rest moves, from where it is: `work` is what a torque T
 // about n has done on it so far. Its bodies were at `from` at the start.
 static void swing( int count, const double *mass, const Vec *from, const Vec *c, double inertia, Vec n, double T, double work, double *rate2, double *alpha )
@@ -174,7 +186,7 @@ static int checkJoints( const char *path )
     checkPendulum( table, "jDistW", "bDistW", true,  { 15, 5, 0 }, unit( cross( { 0.1, 0.4, 0.2 }, g ) ), 1, 0, 0 );
 
     // The rest, whose motion isn't a free swing.
-    Match twist, pri, pla, plaW, arm, nearer, farther;
+    Match twist, pri, pla, plaW, arm, nearer, farther, bare;
     twist.joint   = "jTwist";
     pri.joint     = "jPri";
     pla.joint     = "jPla";
@@ -182,9 +194,12 @@ static int checkJoints( const char *path )
     arm.joint     = "jArm";
     nearer.joint  = "kNear";
     farther.joint = "kFar";
+    bare.joint    = "kBare";
 
     const double masses[3] = { 2, 1, 0.5 };
     const Vec    armFrom[3] = { { 0.2, 0.1, 0 }, { 0.4, 0.1, 0.1 }, { 0.3, 0.5, -0.2 } };
+    const Vec    nearFrom = { 0.35, 0.15, -0.05 }, farFrom = { 0.2, 0.3, 0.1 };   // the locks' points, which go with the arm
+    double       armAngle = 0;
     for ( size_t r = 0 ; r < table.rows ; r++ )
     {
         Match_row( &twist, table, r, { -3 * g, -4 * unit( { 0.48, -0.64, 0.6 } ) } );
@@ -204,6 +219,7 @@ static int checkJoints( const char *path )
             force     = ( -3 * dot( g, n ) ) * n;
             Match_row( &plaW, table, r, opposite( { force, cross( at( table, "bPlaW.cg.pos", r ) - Vec{ 25, 5, 0 }, force ) } ) );
         }
+        Match_row( &bare, table, r, { -2 * g, { 0, 0, 0 } }, false );   // still
         // an arm with two weights locked to it
         {
             Vec    P    = { 30, 0, 0 };
@@ -212,8 +228,9 @@ static int checkJoints( const char *path )
             double rate2, alpha;
             swing( 3, masses, armFrom, c, 0.08, n, 0, 0, &rate2, &alpha );
             Match_row( &arm, table, r, carry( 3, masses, c, 0.08, n, rate2, alpha ) );
-            Match_row( &nearer, table, r, carry( 1, &masses[1], &c[1], 0, n, rate2, alpha ), false );
-            Match_row( &farther, table, r, opposite( carry( 1, &masses[2], &c[2], 0, n, rate2, alpha ) ), false );
+            armAngle = turned( armFrom[0], c[0], n, armAngle );
+            Match_row( &nearer, table, r, about( carry( 1, &masses[1], &c[1], 0.01, n, rate2, alpha ), rotated( nearFrom, n, armAngle ) ) );
+            Match_row( &farther, table, r, about( opposite( carry( 1, &masses[2], &c[2], 0.02, n, rate2, alpha ) ), rotated( farFrom, n, armAngle ) ) );
         }
     }
     Match_report( twist, 1e-6, 1e-6 );
@@ -221,8 +238,11 @@ static int checkJoints( const char *path )
     Match_report( pla, 1e-6, 1e-6 );
     Match_report( plaW, 1e-6, 1e-6 );
     Match_report( arm, 2e-5, 1e-6 );
-    Match_report( nearer, 2e-5, 1e-6 );
-    Match_report( farther, 2e-5, 1e-6 );
+    // The locks' points are across zero from their bodies' centers, so each lock starts a last bit open, 3e-17 m.
+    // Finding the starting accelerations magnifies that to 1e-5 N, whatever the load. It dies out in a few steps.
+    Match_report( nearer, 2e-5, 1e-5 );
+    Match_report( farther, 2e-5, 1e-5 );
+    expectBelow( "kBare.force", bare.force / bare.forceSize, 1e-6 );
     printf( allGood ? "m13_check: the joints' loads are right\n" : "m13_check: FAILED\n" );
     return allGood ? 0 : 1;
 }
