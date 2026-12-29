@@ -1,0 +1,101 @@
+// m15_shock.ombd -- a test of shocks that follow curves (D245, Unreal.md U34), not an example.
+//
+// Three weights bob on a spring and a shock each, pushed by a load that comes and goes, far
+// enough to reach every part of every curve and go past both ends:
+//   - `both`: a stop that stiffens, and damping over speed and length. It hangs above its
+//     anchor, and near one end its curve is flat, then steep, then flat again;
+//   - `blow`: a plain spring, and damping over speed alone, which stops growing past its
+//     ends (clamp). It hangs below its anchor, so its points are the other way round;
+//   - `turned`: damping over length first and then speed. Its length goes on past the
+//     table (extrapolate) and its speed doesn't.
+//
+// m15_check.cpp integrates each one separately.
+
+gravity: [0, 0, -9.81] m/s2;
+
+system m15_shock {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    both_lo   = (0, 0, 0);       both_hi   = (0, 0, 0.40);
+    blow_lo   = (1, 0, -0.50);   blow_hi   = (1, 0, 0);
+    turned_lo = (2, 0, 0);       turned_hi = (2, 0, 0.40);
+  }
+
+  bodies {
+    both_m   { mass: 300 kg;  cg: both_hi;    inertia: diag(5, 5, 5) kg-m2; }
+    blow_m   { mass: 200 kg;  cg: blow_lo;    inertia: diag(5, 5, 5) kg-m2; }
+    turned_m { mass: 250 kg;  cg: turned_hi;  inertia: diag(5, 5, 5) kg-m2; }
+  }
+
+  maps {
+    both_force   = map { in length: [0.20, 0.30, 0.45, 0.55] m;  out force: [-24000, -9000, 3000, 20000] N;  edges: extrapolate; }
+    both_damping = map {
+      in speed:  [-0.8, -0.01, 0, 0.8] m/s;
+      in length: [0.28, 0.31, 0.44, 0.47] m, edges: clamp;
+      out force: [[ -5200, -1200, -1200, -1200
+                  ; -3000,   -15,   -15,   -15
+                  ;     0,     0,     0,     0
+                  ;  2400,  2400,  2400,  4800 ]] N;
+      edges: extrapolate;
+    }
+    blow_damping = map { in speed: [-0.5, -0.1, 0, 0.1, 0.6] m/s;  out force: [-1100, -900, 0, 600, 750] N; }
+    turned_damping = map {
+      in length: [0.33, 0.39] m, edges: extrapolate;
+      in speed:  [-0.7, 0, 0.7] m/s;
+      out force: [[ -2600, 0, 1500 ; -1400, 0, 1300 ]] N;
+    }
+  }
+
+  forces {
+    both_law   = TSDA, damping: both_damping, force: both_force;
+    blow_law   = TSDA, damping: blow_damping, rate: 3e4 N/m, free: 0.45 m;
+    turned_law = TSDA, rate: 5e4 N/m, free: 0.42 m, damping: turned_damping;
+  }
+
+  joints {
+    both_z:    prismatic, at: both_hi,   axis: [0, 0, 1];
+    blow_z:    prismatic, at: blow_lo,   axis: [0, 0, 1];
+    turned_z:  prismatic, at: turned_hi, axis: [0, 0, 1];
+    both_push:   load, at: both_hi;
+    blow_push:   load, at: blow_lo;
+    turned_push: load, at: turned_hi;
+    both:   both_law,   p1: both_lo,   p2: both_hi;
+    blow:   blow_law,   p1: blow_lo,   p2: blow_hi;
+    turned: turned_law, p1: turned_lo, p2: turned_hi;
+  }
+
+  assembly {
+    world <both_z>   both_m;
+    world <blow_z>   blow_m;
+    world <turned_z> turned_m;
+    world <both_push>   both_m;
+    world <blow_push>   blow_m;
+    world <turned_push> turned_m;
+    world  <both>   both_m;
+    blow_m <blow>   world;
+    world  <turned> turned_m;
+  }
+
+  signals {
+    swing = sin(11 rad/s * time);
+  }
+
+  drivers {
+    both_push.force   <- [0, 0, 7000] N * swing;
+    blow_push.force   <- [0, 0, 2500] N * swing;
+    turned_push.force <- [0, 0, 4000] N * swing;
+  }
+}
+
+simulation {
+  horizon: 3 s;
+  outputs {
+    update: 5 ms;
+    both_z.disp.pos;    both_z.disp.vel;
+    blow_z.disp.pos;    blow_z.disp.vel;
+    turned_z.disp.pos;  turned_z.disp.vel;
+  }
+}

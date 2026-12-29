@@ -1,0 +1,851 @@
+27:1 SOURCE
+  27:1 DECLARATION
+    27:1 NAME 'gravity'
+    27:10 ITEMS
+      27:10 QUANTITY
+        27:10 LIST
+          27:11 NUMBER '0'
+          27:14 NUMBER '0'
+          27:17 UNARY '-'
+            27:18 NUMBER '386.1'
+        27:25 UNIT 'in/s2'
+  29:1 SYSTEM
+    29:8 NAME 'bump_rig'
+    29:17 BLOCK
+      31:3 DECLARATION
+        31:3 NAME 'units'
+        31:10 ITEMS
+          31:10 NAME 'in'
+          31:14 NAME 'lb'
+      32:3 DECLARATION
+        32:3 NAME 'axes'
+        32:9 ITEMS
+          32:9 NAME 'FLU'
+      34:3 SCOPE
+        34:3 NAME 'points'
+        34:10 BLOCK
+          35:5 DEFINITION
+            35:5 NAME 'wheel'
+            35:16 ITEMS
+              35:16 POINT
+                35:17 UNARY '-'
+                  35:18 NUMBER '150.000'
+                35:27 NUMBER '0'
+                35:30 NUMBER '16.355'
+          36:5 DEFINITION
+            36:5 NAME 'pivot'
+            36:16 ITEMS
+              36:16 POINT
+                36:17 UNARY '-'
+                  36:18 NUMBER '131.125'
+                36:27 NUMBER '0'
+                36:30 NUMBER '17.390'
+          37:5 DEFINITION
+            37:5 NAME 'coil_lo'
+            37:16 ITEMS
+              37:16 POINT
+                37:17 UNARY '-'
+                  37:18 NUMBER '140.420'
+                37:27 NUMBER '0'
+                37:30 NUMBER '15.555'
+          38:5 DEFINITION
+            38:5 NAME 'coil_up'
+            38:16 ITEMS
+              38:16 POINT
+                38:17 UNARY '-'
+                  38:18 NUMBER '138.782'
+                38:27 NUMBER '0'
+                38:30 NUMBER '27.488'
+          39:5 DEFINITION
+            39:5 NAME 'shock_lo'
+            39:16 ITEMS
+              39:16 POINT
+                39:17 UNARY '-'
+                  39:18 NUMBER '140.450'
+                39:27 NUMBER '0'
+                39:30 NUMBER '15.879'
+          40:5 DEFINITION
+            40:5 NAME 'shock_up'
+            40:16 ITEMS
+              40:16 POINT
+                40:17 UNARY '-'
+                  40:18 NUMBER '138.633'
+                40:27 NUMBER '0'
+                40:30 NUMBER '30.112'
+      43:3 SCOPE
+        43:3 NAME 'bodies'
+        43:10 BLOCK
+          44:5 SCOPE
+            44:5 NAME 'bGround'
+            44:13 BLOCK
+              44:15 DECLARATION
+                44:15 NAME 'mass'
+                44:21 ITEMS
+                  44:21 QUANTITY
+                    44:21 NUMBER '1000'
+                    44:26 UNIT 'lb'
+              44:30 DECLARATION
+                44:30 NAME 'cg'
+                44:34 ITEMS
+                  44:34 POINT
+                    44:35 NUMBER '0'
+                    44:38 NUMBER '0'
+                    44:41 NUMBER '0'
+              44:45 DECLARATION
+                44:45 NAME 'inertia'
+                44:54 ITEMS
+                  44:54 QUANTITY
+                    44:54 CALL
+                      44:54 NAME 'diag'
+                      44:59 NUMBER '1.0e6'
+                      44:66 NUMBER '1.0e6'
+                      44:73 NUMBER '1.0e6'
+                    44:80 UNIT 'lb-in2'
+              45:15 DECLARATION
+                45:15 NAME 'surface'
+                45:24 BLOCK
+                  45:26 DECLARATION
+                    45:26 NAME 'z'
+                    45:29 ITEMS
+                      45:29 NAME 'bump'
+                  45:35 DECLARATION
+                    45:35 NAME 'mu'
+                    45:39 ITEMS
+                      45:39 NUMBER '0.80'
+          47:5 SCOPE
+            47:5 NAME 'bCart'
+            47:13 BLOCK
+              47:15 DECLARATION
+                47:15 NAME 'mass'
+                47:21 ITEMS
+                  47:21 QUANTITY
+                    47:21 NUMBER '100'
+                    47:25 UNIT 'lb'
+              47:30 DECLARATION
+                47:30 NAME 'cg'
+                47:34 ITEMS
+                  47:34 POINT
+                    47:35 UNARY '-'
+                      47:36 NUMBER '131.125'
+                    47:45 NUMBER '0'
+                    47:48 NUMBER '40'
+              47:53 DECLARATION
+                47:53 NAME 'inertia'
+                47:62 ITEMS
+                  47:62 QUANTITY
+                    47:62 CALL
+                      47:62 NAME 'diag'
+                      47:67 NUMBER '1.0e4'
+                      47:74 NUMBER '1.0e4'
+                      47:81 NUMBER '1.0e4'
+                    47:88 UNIT 'lb-in2'
+          48:5 SCOPE
+            48:5 NAME 'bBody'
+            48:13 BLOCK
+              48:15 DECLARATION
+                48:15 NAME 'mass'
+                48:21 ITEMS
+                  48:21 QUANTITY
+                    48:21 NUMBER '2497'
+                    48:26 UNIT 'lb'
+              48:30 DECLARATION
+                48:30 NAME 'cg'
+                48:34 ITEMS
+                  48:34 POINT
+                    48:35 UNARY '-'
+                      48:36 NUMBER '131.125'
+                    48:45 NUMBER '0'
+                    48:48 NUMBER '49'
+              48:53 DECLARATION
+                48:53 NAME 'inertia'
+                48:62 ITEMS
+                  48:62 QUANTITY
+                    48:62 CALL
+                      48:62 NAME 'diag'
+                      48:67 NUMBER '1.0e6'
+                      48:74 NUMBER '1.0e6'
+                      48:81 NUMBER '1.0e6'
+                    48:88 UNIT 'lb-in2'
+              49:15 SCOPE
+                49:15 NAME 'points'
+                49:22 BLOCK
+                  49:24 DEFINITION
+                    49:24 NAME 'hu'
+                    49:29 ITEMS
+                      49:29 NAME 'shock_up'
+          50:5 SCOPE
+            50:5 NAME 'bArm'
+            50:13 BLOCK
+              50:15 DECLARATION
+                50:15 NAME 'mass'
+                50:21 ITEMS
+                  50:21 QUANTITY
+                    50:21 NUMBER '91'
+                    50:24 UNIT 'lb'
+              50:30 DECLARATION
+                50:30 NAME 'cg'
+                50:34 ITEMS
+                  50:34 POINT
+                    50:35 UNARY '-'
+                      50:36 NUMBER '144'
+                    50:41 NUMBER '0'
+                    50:44 NUMBER '16.7'
+              50:53 DECLARATION
+                50:53 NAME 'inertia'
+                50:62 ITEMS
+                  50:62 QUANTITY
+                    50:62 CALL
+                      50:62 NAME 'diag'
+                      50:67 NUMBER '500'
+                      50:72 NUMBER '3000'
+                      50:78 NUMBER '3000'
+                    50:84 UNIT 'lb-in2'
+              51:15 SCOPE
+                51:15 NAME 'points'
+                51:22 BLOCK
+                  51:24 DEFINITION
+                    51:24 NAME 'hub'
+                    51:30 ITEMS
+                      51:30 NAME 'wheel'
+                  51:38 DEFINITION
+                    51:38 NAME 'hl'
+                    51:43 ITEMS
+                      51:43 NAME 'shock_lo'
+          52:5 SCOPE
+            52:5 NAME 'bWheel'
+            52:13 BLOCK
+              52:15 DECLARATION
+                52:15 NAME 'mass'
+                52:21 ITEMS
+                  52:21 QUANTITY
+                    52:21 NUMBER '72'
+                    52:24 UNIT 'lb'
+              52:30 DECLARATION
+                52:30 NAME 'cg'
+                52:34 ITEMS
+                  52:34 NAME 'wheel'
+              52:53 DECLARATION
+                52:53 NAME 'inertia'
+                52:62 ITEMS
+                  52:62 QUANTITY
+                    52:62 CALL
+                      52:62 NAME 'diag'
+                      52:67 NUMBER '1450'
+                      52:73 NUMBER '2000'
+                      52:79 NUMBER '1450'
+                    52:85 UNIT 'lb-in2'
+      55:3 SCOPE
+        55:3 NAME 'maps'
+        55:8 BLOCK
+          57:5 DEFINITION
+            57:5 NAME 'bump'
+            57:12 TYPED_BLOCK
+              57:12 NAME 'map'
+              57:16 BLOCK
+                58:7 AXIS 'in'
+                  58:11 NAME 'x'
+                  58:14 ITEMS
+                    58:14 QUANTITY
+                      58:14 LIST
+                        58:15 NUMBER '0'
+                        58:18 NUMBER '2.52'
+                        58:24 NUMBER '84.12'
+                        58:31 NUMBER '128.28'
+                        58:39 NUMBER '132.96'
+                        58:47 NUMBER '174.84'
+                        58:55 NUMBER '176.76'
+                        58:63 NUMBER '219.60'
+                        58:71 NUMBER '219.84'
+                        58:79 NUMBER '293.16'
+                      58:87 UNIT 'in'
+                59:7 AXIS 'in'
+                  59:11 NAME 'y'
+                  59:14 ITEMS
+                    59:14 QUANTITY
+                      59:14 LIST
+                        59:15 UNARY '-'
+                          59:16 NUMBER '108'
+                        59:21 NUMBER '108'
+                      59:26 UNIT 'in'
+                60:7 AXIS 'out'
+                  60:11 NAME 'z'
+                  60:14 ITEMS
+                    60:14 QUANTITY
+                      60:14 GRID
+                        60:19 ROW
+                          60:19 NUMBER '0'
+                          60:26 NUMBER '0'
+                        61:17 ROW
+                          61:17 UNARY '-'
+                            61:18 NUMBER '0.02'
+                          61:24 UNARY '-'
+                            61:25 NUMBER '0.02'
+                        62:17 ROW
+                          62:17 UNARY '-'
+                            62:18 NUMBER '0.60'
+                          62:24 UNARY '-'
+                            62:25 NUMBER '0.60'
+                        63:18 ROW
+                          63:18 NUMBER '7.80'
+                          63:25 NUMBER '7.80'
+                        64:18 ROW
+                          64:18 NUMBER '9.18'
+                          64:25 NUMBER '9.18'
+                        65:17 ROW
+                          65:17 NUMBER '21.51'
+                          65:24 NUMBER '21.51'
+                        66:17 ROW
+                          66:17 NUMBER '22.08'
+                          66:24 NUMBER '22.08'
+                        67:17 ROW
+                          67:17 NUMBER '11.76'
+                          67:24 NUMBER '11.76'
+                        68:17 ROW
+                          68:17 NUMBER '11.72'
+                          68:24 NUMBER '11.72'
+                        69:17 ROW
+                          69:17 UNARY '-'
+                            69:18 NUMBER '0.92'
+                          69:24 UNARY '-'
+                            69:25 NUMBER '0.92'
+                      69:33 UNIT 'in'
+          74:5 DEFINITION
+            74:5 NAME 'shockCurve'
+            74:18 TYPED_BLOCK
+              74:18 NAME 'map'
+              74:22 BLOCK
+                75:7 AXIS 'in'
+                  75:11 NAME 'length'
+                  75:19 ITEMS
+                    75:19 QUANTITY
+                      75:19 LIST
+                        75:20 NUMBER '13.635'
+                        75:28 NUMBER '13.885'
+                        75:36 NUMBER '15.725'
+                        75:44 NUMBER '15.975'
+                      75:52 UNIT 'in'
+                76:7 AXIS 'in'
+                  76:11 NAME 'speed'
+                  76:19 ITEMS
+                    76:19 QUANTITY
+                      76:19 LIST
+                        76:20 UNARY '-'
+                          76:21 NUMBER '50'
+                        76:25 UNARY '-'
+                          76:26 NUMBER '0.5'
+                        76:31 NUMBER '0'
+                        76:34 NUMBER '50'
+                      76:38 UNIT 'in/s'
+                    76:44 PROPERTY
+                      76:44 NAME 'edges'
+                      76:51 NAME 'extrapolate'
+                77:7 AXIS 'out'
+                  77:11 NAME 'force'
+                  77:19 ITEMS
+                    77:19 QUANTITY
+                      77:19 GRID
+                        77:22 ROW
+                          77:22 UNARY '-'
+                            77:23 NUMBER '5787.5'
+                          77:31 UNARY '-'
+                            77:32 NUMBER '3374.4'
+                          77:40 NUMBER '0'
+                          77:43 NUMBER '10000'
+                        78:22 ROW
+                          78:22 UNARY '-'
+                            78:23 NUMBER '4150'
+                          78:33 UNARY '-'
+                            78:34 NUMBER '41.5'
+                          78:40 NUMBER '0'
+                          78:43 NUMBER '10000'
+                        79:22 ROW
+                          79:22 UNARY '-'
+                            79:23 NUMBER '4150'
+                          79:33 UNARY '-'
+                            79:34 NUMBER '41.5'
+                          79:40 NUMBER '0'
+                          79:43 NUMBER '10000'
+                        80:22 ROW
+                          80:22 UNARY '-'
+                            80:23 NUMBER '4150'
+                          80:33 UNARY '-'
+                            80:34 NUMBER '41.5'
+                          80:40 NUMBER '0'
+                          80:43 NUMBER '18250'
+                      80:52 UNIT 'lbf'
+          82:5 DEFINITION
+            82:5 NAME 'stopCurve'
+            82:17 TYPED_BLOCK
+              82:17 NAME 'map'
+              82:21 BLOCK
+                82:23 AXIS 'in'
+                  82:26 NAME 'length'
+                  82:34 ITEMS
+                    82:34 QUANTITY
+                      82:34 LIST
+                        82:35 NUMBER '12.66'
+                        82:42 NUMBER '12.76'
+                        82:49 NUMBER '16.48'
+                        82:56 NUMBER '16.58'
+                      82:63 UNIT 'in'
+                82:68 AXIS 'out'
+                  82:72 NAME 'force'
+                  82:79 ITEMS
+                    82:79 QUANTITY
+                      82:79 LIST
+                        82:80 UNARY '-'
+                          82:81 NUMBER '15000'
+                        82:88 NUMBER '0'
+                        82:91 NUMBER '0'
+                        82:94 NUMBER '15000'
+                      82:101 UNIT 'lbf'
+                82:107 DECLARATION
+                  82:107 NAME 'edges'
+                  82:114 ITEMS
+                    82:114 NAME 'extrapolate'
+          85:5 DEFINITION
+            85:5 NAME 'treadShape'
+            85:18 TYPED_BLOCK
+              85:18 NAME 'map'
+              85:22 BLOCK
+                86:7 AXIS 'in'
+                  86:11 NAME 'y'
+                  86:17 ITEMS
+                    86:17 QUANTITY
+                      86:17 LIST
+                        86:18 UNARY '-'
+                          86:19 NUMBER '6.25'
+                        86:25 UNARY '-'
+                          86:26 NUMBER '5.75'
+                        86:32 UNARY '-'
+                          86:33 NUMBER '4.75'
+                        86:39 UNARY '-'
+                          86:40 NUMBER '3.50'
+                        86:46 UNARY '-'
+                          86:47 NUMBER '2.00'
+                        86:53 NUMBER '0'
+                        86:56 NUMBER '2.00'
+                        86:62 NUMBER '3.50'
+                        86:68 NUMBER '4.75'
+                        86:74 NUMBER '5.75'
+                        86:80 NUMBER '6.25'
+                      86:86 UNIT 'in'
+                87:7 AXIS 'out'
+                  87:11 NAME 'drop'
+                  87:17 ITEMS
+                    87:17 QUANTITY
+                      87:17 LIST
+                        87:19 NUMBER '1.50'
+                        87:26 NUMBER '1.48'
+                        87:33 NUMBER '1.26'
+                        87:40 NUMBER '0.90'
+                        87:47 NUMBER '0.55'
+                        87:53 NUMBER '0'
+                        87:56 NUMBER '0.55'
+                        87:62 NUMBER '0.90'
+                        87:68 NUMBER '1.26'
+                        87:74 NUMBER '1.48'
+                        87:80 NUMBER '1.50'
+                      87:86 UNIT 'in'
+          90:5 DEFINITION
+            90:5 NAME 'speed'
+            90:13 TYPED_BLOCK
+              90:13 NAME 'map'
+              90:17 BLOCK
+                90:19 AXIS 'in'
+                  90:22 NAME 'time'
+                  90:28 ITEMS
+                    90:28 QUANTITY
+                      90:28 LIST
+                        90:29 NUMBER '0'
+                        90:32 NUMBER '1'
+                      90:35 UNIT 's'
+                90:39 AXIS 'out'
+                  90:43 NAME 'speed'
+                  90:50 ITEMS
+                    90:50 QUANTITY
+                      90:50 LIST
+                        90:51 NUMBER '0'
+                        90:54 NUMBER '117'
+                      90:59 UNIT 'in/s'
+      93:3 SCOPE
+        93:3 NAME 'tires'
+        93:9 BLOCK
+          95:5 DEFINITION
+            95:5 NAME 'tRig'
+            95:12 TYPED_BLOCK
+              95:12 NAME 'tire'
+              95:17 BLOCK
+                96:7 DECLARATION
+                  96:7 NAME 'pressure'
+                  96:24 ITEMS
+                    96:24 QUANTITY
+                      96:24 NUMBER '20'
+                      96:27 UNIT 'psi'
+                97:7 DECLARATION
+                  97:7 NAME 'unloaded_radius'
+                  97:24 ITEMS
+                    97:24 QUANTITY
+                      97:24 NUMBER '18.15'
+                      97:30 UNIT 'in'
+                98:7 DECLARATION
+                  98:7 NAME 'section_width'
+                  98:24 ITEMS
+                    98:24 QUANTITY
+                      98:24 NUMBER '12.5'
+                      98:29 UNIT 'in'
+                99:7 DECLARATION
+                  99:7 NAME 'profile'
+                  99:24 ITEMS
+                    99:24 NAME 'treadShape'
+                100:7 DECLARATION
+                  100:7 NAME 'belt'
+                  100:13 BLOCK
+                    100:15 DECLARATION
+                      100:15 NAME 'mass'
+                      100:21 ITEMS
+                        100:21 QUANTITY
+                          100:21 NUMBER '80'
+                          100:24 UNIT 'lb'
+                    100:28 DECLARATION
+                      100:28 NAME 'inertia'
+                      100:37 ITEMS
+                        100:37 QUANTITY
+                          100:37 CALL
+                            100:37 NAME 'diag'
+                            100:42 NUMBER '7800'
+                            100:48 NUMBER '13444'
+                            100:55 NUMBER '7800'
+                          100:61 UNIT 'lb-in2'
+                101:7 DECLARATION
+                  101:7 NAME 'sidewall'
+                  101:17 BLOCK
+                    102:9 DECLARATION
+                      102:9 NAME 'stiffness'
+                      102:20 ITEMS
+                        102:20 SPATIAL
+                          102:23 HALF
+                            102:23 NUMBER '2700'
+                            102:29 NUMBER '900'
+                            102:34 NUMBER '6300'
+                            102:39 UNIT 'lb/in'
+                          102:47 HALF
+                            102:47 NUMBER '600000'
+                            102:55 NUMBER '600000'
+                            102:63 NUMBER '600000'
+                            102:70 UNIT 'lb-in/rad'
+                    103:9 DECLARATION
+                      103:9 NAME 'damping'
+                      103:20 ITEMS
+                        103:20 SPATIAL
+                          103:23 HALF
+                            103:23 NUMBER '20'
+                            103:27 NUMBER '15'
+                            103:31 NUMBER '100'
+                            103:35 UNIT 'lb-s/in'
+                          103:45 HALF
+                            103:45 NUMBER '2500'
+                            103:51 NUMBER '2500'
+                            103:57 NUMBER '2500'
+                            103:62 UNIT 'lb-in-s/rad'
+                105:7 DECLARATION
+                  105:7 NAME 'tread'
+                  105:14 BLOCK
+                    105:16 DECLARATION
+                      105:16 NAME 'shear_stiffness'
+                      105:33 ITEMS
+                        105:33 QUANTITY
+                          105:33 LIST
+                            105:34 NUMBER '42'
+                            105:38 NUMBER '50'
+                          105:42 UNIT 'psi/in'
+      109:3 SCOPE
+        109:3 NAME 'forces'
+        109:10 BLOCK
+          110:5 DEFINITION
+            110:5 NAME 'coil'
+            110:13 ITEMS
+              110:13 NAME 'TSDA'
+              110:19 PROPERTY
+                110:19 NAME 'rate'
+                110:25 QUANTITY
+                  110:25 NUMBER '2108'
+                  110:30 UNIT 'lb/in'
+              110:37 PROPERTY
+                110:37 NAME 'free'
+                110:43 QUANTITY
+                  110:43 NUMBER '15.03'
+                  110:49 UNIT 'in'
+          111:5 DEFINITION
+            111:5 NAME 'shock'
+            111:13 ITEMS
+              111:13 NAME 'TSDA'
+              111:19 PROPERTY
+                111:19 NAME 'damping'
+                111:28 NAME 'shockCurve'
+              111:40 PROPERTY
+                111:40 NAME 'force'
+                111:47 NAME 'stopCurve'
+      114:3 SCOPE
+        114:3 NAME 'joints'
+        114:10 BLOCK
+          115:5 DECLARATION
+            115:5 NAME 'jCart'
+            115:13 ITEMS
+              115:13 NAME 'prismatic'
+              115:24 PROPERTY
+                115:24 NAME 'at'
+                115:28 POINT
+                  115:29 UNARY '-'
+                    115:30 NUMBER '131.125'
+                  115:39 NUMBER '0'
+                  115:42 NUMBER '40'
+              115:47 PROPERTY
+                115:47 NAME 'axis'
+                115:53 LIST
+                  115:54 NUMBER '1'
+                  115:57 NUMBER '0'
+                  115:60 NUMBER '0'
+          116:5 DECLARATION
+            116:5 NAME 'jBody'
+            116:13 ITEMS
+              116:13 NAME 'prismatic'
+              116:24 PROPERTY
+                116:24 NAME 'at'
+                116:28 POINT
+                  116:29 UNARY '-'
+                    116:30 NUMBER '131.125'
+                  116:39 NUMBER '0'
+                  116:42 NUMBER '49'
+              116:47 PROPERTY
+                116:47 NAME 'axis'
+                116:53 LIST
+                  116:54 NUMBER '0'
+                  116:57 NUMBER '0'
+                  116:60 NUMBER '1'
+          117:5 DECLARATION
+            117:5 NAME 'jArm'
+            117:13 ITEMS
+              117:13 NAME 'revolute'
+              117:24 PROPERTY
+                117:24 NAME 'at'
+                117:28 NAME 'pivot'
+              117:35 PROPERTY
+                117:35 NAME 'axis'
+                117:41 LIST
+                  117:42 NUMBER '0'
+                  117:45 NUMBER '1'
+                  117:48 NUMBER '0'
+          118:5 DECLARATION
+            118:5 NAME 'jSpin'
+            118:13 ITEMS
+              118:13 NAME 'revolute'
+              118:24 PROPERTY
+                118:24 NAME 'at'
+                118:28 NAME 'wheel'
+              118:35 PROPERTY
+                118:35 NAME 'axis'
+                118:41 LIST
+                  118:42 NUMBER '0'
+                  118:45 NUMBER '1'
+                  118:48 NUMBER '0'
+          119:5 DECLARATION
+            119:5 NAME 'spring'
+            119:13 ITEMS
+              119:13 NAME 'coil'
+              119:20 PROPERTY
+                119:20 NAME 'p1'
+                119:24 NAME 'coil_lo'
+              119:34 PROPERTY
+                119:34 NAME 'p2'
+                119:38 NAME 'coil_up'
+          120:5 DECLARATION
+            120:5 NAME 'damper'
+            120:13 ITEMS
+              120:13 NAME 'shock'
+              120:20 PROPERTY
+                120:20 NAME 'p1'
+                120:24 NAME 'shock_lo'
+              120:34 PROPERTY
+                120:34 NAME 'p2'
+                120:38 NAME 'shock_up'
+          121:5 DECLARATION
+            121:5 NAME 'tire1'
+            121:13 ITEMS
+              121:13 NAME 'tRig'
+              121:20 PROPERTY
+                121:20 NAME 'at'
+                121:24 NAME 'wheel'
+      124:3 SCOPE
+        124:3 NAME 'assembly'
+        124:12 BLOCK
+          125:5 CHAIN
+            125:5 NAME 'world'
+            125:11 SLOT
+              125:12 NAME 'lock'
+            125:19 NAME 'bGround'
+          126:5 CHAIN
+            126:5 NAME 'world'
+            126:11 SLOT
+              126:12 NAME 'jCart'
+            126:19 NAME 'bCart'
+            126:25 SLOT
+              126:26 NAME 'jBody'
+            126:33 NAME 'bBody'
+            126:39 SLOT
+              126:40 NAME 'jArm'
+            126:46 NAME 'bArm'
+            126:51 SLOT
+              126:52 NAME 'jSpin'
+            126:59 NAME 'bWheel'
+            126:66 SLOT
+              126:67 NAME 'tire1'
+            126:74 NAME 'bGround'
+          127:5 CHAIN
+            127:5 NAME 'bArm'
+            127:11 SLOT
+              127:12 NAME 'spring'
+            127:20 NAME 'bBody'
+          128:5 CHAIN
+            128:5 NAME 'bArm'
+            128:11 SLOT
+              128:12 NAME 'damper'
+            128:20 NAME 'bBody'
+      131:3 SCOPE
+        131:3 NAME 'signals'
+        131:11 BLOCK
+          132:5 DEFINITION
+            132:5 NAME 'along'
+            132:20 ITEMS
+              132:20 BINARY '-'
+                132:20 ACCESS
+                  132:20 ACCESS
+                    132:20 NAME 'jCart'
+                    132:26 NAME 'disp'
+                  132:31 NAME 'pos'
+                132:37 QUANTITY
+                  132:37 NUMBER '150'
+                  132:41 UNIT 'in'
+          133:5 DEFINITION
+            133:5 NAME 'shock_line'
+            133:20 ITEMS
+              133:21 BINARY '/'
+                133:21 BINARY '-'
+                  133:21 ACCESS
+                    133:21 ACCESS
+                      133:21 NAME 'bBody'
+                      133:27 NAME 'hu'
+                    133:30 NAME 'pos'
+                  133:36 ACCESS
+                    133:36 ACCESS
+                      133:36 NAME 'bArm'
+                      133:41 NAME 'hl'
+                    133:44 NAME 'pos'
+                133:51 QUANTITY
+                  133:51 NUMBER '1'
+                  133:53 UNIT 'in'
+          134:5 DEFINITION
+            134:5 NAME 'shock_length'
+            134:20 ITEMS
+              134:20 BINARY '*'
+                134:20 CALL
+                  134:20 NAME 'sqrt'
+                  134:25 BINARY '\.'
+                    134:25 NAME 'shock_line'
+                    134:39 NAME 'shock_line'
+                134:53 QUANTITY
+                  134:53 NUMBER '1'
+                  134:55 UNIT 'in'
+          135:5 DEFINITION
+            135:5 NAME 'body_up'
+            135:20 ITEMS
+              135:20 ACCESS
+                135:20 ACCESS
+                  135:20 NAME 'jBody'
+                  135:26 NAME 'disp'
+                135:31 NAME 'pos'
+          136:5 DEFINITION
+            136:5 NAME 'arm_angle'
+            136:20 ITEMS
+              136:20 ACCESS
+                136:20 ACCESS
+                  136:20 NAME 'jArm'
+                  136:25 NAME 'angle'
+                136:31 NAME 'pos'
+          137:5 DEFINITION
+            137:5 NAME 'spin'
+            137:20 ITEMS
+              137:20 ACCESS
+                137:20 ACCESS
+                  137:20 NAME 'jSpin'
+                  137:26 NAME 'angle'
+                137:32 NAME 'vel'
+      140:3 SCOPE
+        140:3 NAME 'drivers'
+        140:11 BLOCK
+          141:5 DRIVE
+            141:5 ACCESS
+              141:5 ACCESS
+                141:5 NAME 'jCart'
+                141:11 NAME 'disp'
+              141:16 NAME 'vel'
+            141:23 NAME 'speed'
+  145:1 SIMULATION
+    145:12 BLOCK
+      146:3 DECLARATION
+        146:3 NAME 'horizon'
+        146:12 ITEMS
+          146:12 QUANTITY
+            146:12 NUMBER '6'
+            146:14 UNIT 's'
+      147:3 SCOPE
+        147:3 NAME 'outputs'
+        147:11 BLOCK
+          148:5 DECLARATION
+            148:5 NAME 'update'
+            148:13 ITEMS
+              148:13 QUANTITY
+                148:13 NUMBER '5'
+                148:15 UNIT 'ms'
+          149:5 REFERENCE
+            149:5 NAME 'along'
+          149:13 REFERENCE
+            149:13 NAME 'body_up'
+          149:23 REFERENCE
+            149:23 NAME 'arm_angle'
+          149:35 REFERENCE
+            149:35 NAME 'spin'
+          149:42 REFERENCE
+            149:42 NAME 'shock_length'
+          150:5 REFERENCE
+            150:5 ACCESS
+              150:5 ACCESS
+                150:5 ACCESS
+                  150:5 NAME 'bArm'
+                  150:10 NAME 'hub'
+                150:14 NAME 'pos'
+              150:18 NAME 'x'
+          150:22 REFERENCE
+            150:22 ACCESS
+              150:22 ACCESS
+                150:22 ACCESS
+                  150:22 NAME 'bArm'
+                  150:27 NAME 'hub'
+                150:31 NAME 'pos'
+              150:35 NAME 'z'
+          151:5 REFERENCE
+            151:5 ACCESS
+              151:5 NAME 'tire1'
+              151:11 NAME 'Fx'
+          151:16 REFERENCE
+            151:16 ACCESS
+              151:16 NAME 'tire1'
+              151:22 NAME 'Fz'
+          151:27 REFERENCE
+            151:27 ACCESS
+              151:27 NAME 'tire1'
+              151:33 NAME 'deflection'
+          151:46 REFERENCE
+            151:46 ACCESS
+              151:46 NAME 'tire1'
+              151:52 NAME 'camber'

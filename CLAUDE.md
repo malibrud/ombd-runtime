@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U33) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U34) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -128,11 +128,19 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
 - **M14 (U33).** `backends\chrono\m14.bat` runs `Examples\wheeled\m1037.ombd`, the report's whole vehicle coasting on the flat, at 2 ms and
   1 ms, and compares where it settles with a statics solution and with the report's plots. It takes about a minute. The rear tires' side
   force is nearly twice the report's: that is OMBD's tire, and isn't to be fitted away.
+- **M15 (U34).** `backends\chrono\m15.bat` runs `Examples\wheeled\bump_rig.ombd`, the first uneven ground (D246) and the first shock on a
+  measured curve (D245), against a separate integration and itself at half the step. It also runs four test-only models:
+  `m15_plane.ombd`, level and sloping ground as a map against the same without one; `m15_bumps.ombd`, two guided wheels; `m15_shock.ombd`;
+  and `m15_free.ombd`, for zero momentum, through `m15_host.cpp`. It takes about a minute, with its runs in parallel. Don't put the shock
+  back into a `ChLinkTSDA`: Newton's method then jumps between the pieces of its curve and never settles. Don't sample the circles in
+  `Terrain`: the solver takes differences of 1e-8.
 - **`validation/tacom_static.cpp` and `tacom_flat.cpp`** compare M13's six runs and M14's one with the report. They read only `ombd_run`'s
   CSVs, so a new back end runs them as they are. Keep every engine out of them and of `tacom.h`, which they share: a change to it means
   running both. The static report's two "slips" are its own, and aren't judged.
-- **`tire_check.h`** holds the CSV reader that `m11_check.cpp`, `m12_check.cpp` and `m13_check.cpp` share, and the first two's tire formulas.
-  A change to it means running all three.
+- **Tire text tagged `@F` or `@U`** in `chrono_backend.cpp` is for models on flat ground alone, or for those with a height map. A model with no
+  height map must get the same code as before.
+- **`tire_check.h`** holds the CSV reader that `m11_check.cpp`, `m12_check.cpp`, `m13_check.cpp` and `m15_check.cpp` share, and the tire formulas of
+  all but M13's. A change to it means running all four. `m15_host.cpp` is `m11_host.cpp` on another model.
 - **The driver warns when steps didn't converge (U30).** Don't tighten `SetAbsTolerances( 1e-6, 1e-4 )`: rounding would then
   count good steps as failures.
 - **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a

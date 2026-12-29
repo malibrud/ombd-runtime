@@ -626,7 +626,7 @@ static bool ChronoEmit_hasMapSignal( const IrModel *ir )
     }
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
     {
-        if ( ir->forces[i].hasCurve ) return true;
+        if ( ir->forces[i].hasCurve || ir->forces[i].hasDamperCurve ) return true;
     }
     return false;
 }
@@ -644,7 +644,27 @@ static bool ChronoEmit_hasCurvedSpring( const IrModel *ir )
 {
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
     {
-        if ( ir->forces[i].hasCurve ) return true;
+        if ( ir->forces[i].hasCurve || ir->forces[i].hasDamperCurve ) return true;
+    }
+    return false;
+}
+
+// Is a TSDA's damper a map (D245)? Then it is a load, and not a ChLinkTSDA.
+static bool ChronoEmit_hasShock( const IrModel *ir )
+{
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        if ( ir->forces[i].hasDamperCurve ) return true;
+    }
+    return false;
+}
+
+// Is a tire's ground a map (D91)?
+static bool ChronoEmit_uneven( const IrModel *ir )
+{
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        if ( ir->surfaces[ ir->tires[i].surface ].hasMap ) return true;
     }
     return false;
 }
@@ -1038,6 +1058,118 @@ static const char chronoTextCurvedSpring[] =
     "    double evaluate( double, double, double length, double speed, const ChLinkTSDA & ) override\n"
     "    {\n"
     "        return -spring( length ) - damping * speed;\n"
+    "    }\n"
+    "};\n";
+
+static const char chronoTextShock[] =
+    "// What a damper's force is over its speed (D245), N over m/s, positive pulling its ends\n"
+    "// together: a row of forces for each length, m, linear between the entries. Past the\n"
+    "// ends it holds (clamp), or goes on along the last segment where `...On` says so.\n"
+    "struct ShockCurve\n"
+    "{\n"
+    "    const double *lengths, *speeds, *forces;\n"
+    "    int           lengthCount, speedCount;\n"
+    "    bool          lengthOn, speedOn;\n"
+    "\n"
+    "    // Which straight piece a speed is on: 0 is before the first entry, and speedCount\n"
+    "    // past the last.\n"
+    "    int pieceAt( double speed ) const\n"
+    "    {\n"
+    "        int piece = 0;\n"
+    "        while ( piece < speedCount && speed >= speeds[piece] ) piece++;\n"
+    "        return piece;\n"
+    "    }\n"
+    "\n"
+    "    // The force on that piece, or on its line where the speed is off it.\n"
+    "    double at( double length, double speed, int piece ) const\n"
+    "    {\n"
+    "        int    r0, r1, c0 = piece > 0 ? piece - 1 : 0, c1 = piece < speedCount ? piece : speedCount - 1;\n"
+    "        double f, g = 0;\n"
+    "        Map_locate( lengths, lengthCount, length, &r0, &r1, &f );\n"
+    "        if ( lengthOn )\n"
+    "        {\n"
+    "            if ( r0 > lengthCount - 2 ) r0 = lengthCount - 2;\n"
+    "            r1 = r0 + 1;\n"
+    "            f  = ( length - lengths[r0] ) / ( lengths[r1] - lengths[r0] );\n"
+    "        }\n"
+    "        if ( speedOn && c0 == c1 )\n"
+    "        {\n"
+    "            c0 = c0 > 0 ? c0 - 1 : 0;\n"
+    "            c1 = c0 + 1;\n"
+    "        }\n"
+    "        if ( c0 != c1 ) g = ( speed - speeds[c0] ) / ( speeds[c1] - speeds[c0] );\n"
+    "        const double *low = forces + r0 * speedCount, *high = forces + r1 * speedCount;\n"
+    "        return ( 1 - f ) * ( ( 1 - g ) * low[c0] + g * low[c1] ) + f * ( ( 1 - g ) * high[c0] + g * high[c1] );\n"
+    "    }\n"
+    "};\n"
+    "\n"
+    "// A TSDA whose damper follows a curve. It isn't a ChLinkTSDA, because a curve may be flat,\n"
+    "// then steep, then flat again, and Newton's method can jump over the steep part and back\n"
+    "// for ever (U34). So each iteration works on one straight piece of the curve, and moves on\n"
+    "// by one at most.\n"
+    "struct ShockLoad : public ChLoadCustomMultiple\n"
+    "{\n"
+    "    double     ( *spring )( double length ); // N, or null for none\n"
+    "    ShockCurve curve;\n"
+    "    ChVector3d point[2];                     // in the bodies' frames\n"
+    "    int        piece = 0;\n"
+    "    double     time  = -1;\n"
+    "\n"
+    "    // The points are in the root frame, and the bodies are where they are assembled.\n"
+    "    ShockLoad( std::shared_ptr<ChBody> left, std::shared_ptr<ChBody> right, const ChVector3d &p1, const ChVector3d &p2, double ( *s )( double ),\n"
+    "               const ShockCurve &c )\n"
+    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( left ), std::static_pointer_cast<ChLoadable>( right ) ),\n"
+    "          spring( s ), curve( c ), point{ left->TransformPointParentToLocal( p1 ), right->TransformPointParentToLocal( p2 ) }\n"
+    "    {\n"
+    "    }\n"
+    "    ShockLoad *Clone() const override { return new ShockLoad( *this ); }\n"
+    "    bool IsStiff() override { return true; }     // the stiffness and damping reach HHT's Newton steps\n"
+    "\n"
+    "    // Where the points are from their bodies' origins, the direction from the first to the\n"
+    "    // second, how far apart they are, and how fast that grows.\n"
+    "    struct Line\n"
+    "    {\n"
+    "        ChQuaterniond rotation[2];\n"
+    "        ChVector3d    arm[2], along;\n"
+    "        double        length, speed;\n"
+    "    };\n"
+    "    Line line( ChState *x, ChStateDelta *w ) const\n"
+    "    {\n"
+    "        Line       l;\n"
+    "        ChVector3d place[2], moving[2];\n"
+    "        for ( int i = 0 ; i < 2 ; i++ )\n"
+    "        {\n"
+    "            auto body     = std::dynamic_pointer_cast<ChBody>( loadables[i] );\n"
+    "            l.rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();\n"
+    "            l.arm[i]      = l.rotation[i].Rotate( point[i] );\n"
+    "            place[i]      = ( x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos() ) + l.arm[i];\n"
+    "            moving[i]     = ( w != nullptr ? ChVector3d( w->segment( 6 * i, 3 ) ) : body->GetPosDt() )\n"
+    "                          + l.rotation[i].Rotate( w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal() ).Cross( l.arm[i] );\n"
+    "        }\n"
+    "        l.along  = place[1] - place[0];\n"
+    "        l.length = l.along.Length();\n"
+    "        l.along  = l.along / l.length;\n"
+    "        l.speed  = ( moving[1] - moving[0] ).Dot( l.along );\n"
+    "        return l;\n"
+    "    }\n"
+    "\n"
+    "    void Update( double t, UpdateFlags flags ) override\n"
+    "    {\n"
+    "        int now = curve.pieceAt( line( nullptr, nullptr ).speed );\n"
+    "        if ( fabs( t - time ) > 1e-9 ) piece = now;                  // a new step\n"
+    "        else piece += now > piece ? 1 : now < piece ? -1 : 0;\n"
+    "        time = t;\n"
+    "        ChLoadCustomMultiple::Update( t, flags );\n"
+    "    }\n"
+    "\n"
+    "    void ComputeQ( ChState *x, ChStateDelta *w ) override\n"
+    "    {\n"
+    "        Line       l     = line( x, w );\n"
+    "        ChVector3d force = l.along * ( ( spring != nullptr ? spring( l.length ) : 0 ) + curve.at( l.length, l.speed, piece ) );    // on the left body\n"
+    "        load_Q.segment( 0, 3 ) = force.eigen();\n"
+    "        load_Q.segment( 3, 3 ) = l.rotation[0].RotateBack( l.arm[0].Cross( force ) ).eigen();\n"
+    "        load_Q.segment( 6, 3 ) = ( -force ).eigen();\n"
+    "        load_Q.segment( 9, 3 ) = l.rotation[1].RotateBack( -l.arm[1].Cross( force ) ).eigen();\n"
     "    }\n"
     "};\n";
 
@@ -1489,6 +1621,126 @@ static const char chronoTextGear[] =
     "    }\n"
     "};\n";
 
+static const char chronoTextTerrain[] =
+    "// Uneven ground (D91): its z over a grid of x and y, m, bilinear between the grid's\n"
+    "// lines. Past the grid's edges it stays as it is at the edge (clamp).\n"
+    "struct Terrain\n"
+    "{\n"
+    "    const double *xs, *ys, *zs;              // zs has a row for each x\n"
+    "    int           xCount, yCount;\n"
+    "    ChVector3d    origin;                    // of the grid, in the ground body's frame\n"
+    "    double        up;                        // 1 if the ground's outside is along z, -1 if against it\n"
+    "\n"
+    "    // One coordinate along a line, p + f s, and the strip of its grid that it is in:\n"
+    "    // 0 is before the first grid line, and `count` past the last.\n"
+    "    struct Walk\n"
+    "    {\n"
+    "        const double *grid;\n"
+    "        int           count, strip;\n"
+    "        double        p, f;\n"
+    "\n"
+    "        Walk( const double *g, int n, double start, double slope, double s ) : grid( g ), count( n ), strip( 0 ), p( start ), f( slope )\n"
+    "        {\n"
+    "            while ( strip < count && grid[strip] <= p + f * s ) strip++;\n"
+    "        }\n"
+    "        double end() const                   // the s at which it leaves the strip\n"
+    "        {\n"
+    "            if ( f > 0 && strip < count ) return ( grid[strip] - p ) / f;\n"
+    "            if ( f < 0 && strip > 0 ) return ( grid[strip - 1] - p ) / f;\n"
+    "            return INFINITY;\n"
+    "        }\n"
+    "        void next() { strip += f > 0 ? 1 : -1; }\n"
+    "\n"
+    "        // It is u0 + u1 s of the way from grid line *low to *high.\n"
+    "        void across( int *low, int *high, double *u0, double *u1 ) const\n"
+    "        {\n"
+    "            *low  = strip > 0 ? strip - 1 : 0;\n"
+    "            *high = strip < count ? strip : count - 1;\n"
+    "            *u0   = *u1 = 0;\n"
+    "            if ( *high == *low ) return;\n"
+    "            double wide = grid[*high] - grid[*low];\n"
+    "            *u0 = ( p - grid[*low] ) / wide;\n"
+    "            *u1 = f / wide;\n"
+    "        }\n"
+    "    };\n"
+    "\n"
+    "    // The highest that c0 + c1 s + c2 s2 + sqrt( radius2 - s2 ) gets from `low` to `high`.\n"
+    "    static double top( double c0, double c1, double c2, double low, double high, double radius )\n"
+    "    {\n"
+    "        double square = radius * radius;\n"
+    "        auto   height = [&]( double s ) { return c0 + s * ( c1 + s * c2 ) + sqrt( fmax( square - s * s, 0 ) ); };\n"
+    "        auto   slope  = [&]( double s ) { return c1 + 2 * c2 * s - s / sqrt( fmax( square - s * s, 0 ) ); };\n"
+    "        if ( 2 * c2 * radius > 1 )           // ground that twists so much curves up faster than the circle, near its middle\n"
+    "        {\n"
+    "            double bend = sqrt( square - pow( square / ( 2 * c2 ), 2.0 / 3 ) );\n"
+    "            if ( low < -bend && high > -bend ) return fmax( top( c0, c1, c2, low, -bend, radius ), top( c0, c1, c2, -bend, high, radius ) );\n"
+    "            if ( low < bend && high > bend ) return fmax( top( c0, c1, c2, low, bend, radius ), top( c0, c1, c2, bend, high, radius ) );\n"
+    "            if ( low >= -bend && high <= bend ) return fmax( height( low ), height( high ) );\n"
+    "        }\n"
+    "        if ( slope( low ) <= 0 ) return height( low );\n"
+    "        if ( slope( high ) >= 0 ) return height( high );\n"
+    "        double s = 0.5 * ( low + high );\n"
+    "        for ( int n = 0 ; n < 100 ; n++ )    // done at the second for a straight piece of ground\n"
+    "        {\n"
+    "            double m = c1 + 2 * c2 * s, next = radius * m / sqrt( 1 + m * m );\n"
+    "            if ( fabs( next - s ) <= 1e-14 * radius ) return height( next );\n"
+    "            ( slope( s ) > 0 ? low : high ) = s;\n"
+    "            s = next > low && next < high ? next : 0.5 * ( low + high );\n"
+    "        }\n"
+    "        return height( s );\n"
+    "    }\n"
+    "\n"
+    "    // How high the center of a circle rides when it comes down over (x, y) until it touches\n"
+    "    // the ground. It stands along the unit direction (fx, fy). One piece of ground at a time.\n"
+    "    double ride( double x, double y, double fx, double fy, double radius ) const\n"
+    "    {\n"
+    "        Walk   a( xs, xCount, x - origin.x(), fx, -radius ), b( ys, yCount, y - origin.y(), fy, -radius );\n"
+    "        double from = -radius, best = -INFINITY;\n"
+    "        for ( ;; )\n"
+    "        {\n"
+    "            double to = fmax( from, fmin( radius, fmin( a.end(), b.end() ) ) );\n"
+    "            int    i0, i1, j0, j1;\n"
+    "            double u0, u1, v0, v1;\n"
+    "            a.across( &i0, &i1, &u0, &u1 );\n"
+    "            b.across( &j0, &j1, &v0, &v1 );\n"
+    "            double z = zs[i0 * yCount + j0], dx = zs[i1 * yCount + j0] - z, dy = zs[i0 * yCount + j1] - z, twist = zs[i1 * yCount + j1] - z - dx - dy;\n"
+    "            best = fmax( best, top( up * ( origin.z() + z + u0 * dx + v0 * dy + u0 * v0 * twist ), up * ( u1 * dx + v1 * dy + ( u0 * v1 + u1 * v0 ) * twist ),\n"
+    "                                    up * u1 * v1 * twist, from, to, radius ) );\n"
+    "            if ( to >= radius ) return best;\n"
+    "            if ( a.end() <= to ) a.next();\n"
+    "            if ( b.end() <= to ) b.next();\n"
+    "            from = to;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // What a tire with this center and spin axis takes for the ground under it (D89, D246):\n"
+    "    // the plane on which four circles of its radius would ride as high as they do here. Two\n"
+    "    // are a patch length ahead of the other two, and two half its width beside the others.\n"
+    "    void plane( const ChVector3d &center, const ChVector3d &axis, double radius, double width, ChVector3d *point, ChVector3d *normal ) const\n"
+    "    {\n"
+    "        ChVector3d n( 0, 0, up );\n"
+    "        ChVector3d f = axis.Cross( n ), l, down = n - axis * axis.Dot( n );\n"
+    "        f.Normalize();\n"
+    "        down.Normalize();\n"
+    "        l = n.Cross( f );\n"
+    "        ChVector3d p      = center - down * radius;               // the tire's lowest place, unloaded\n"
+    "        auto       height = [&]( double s, double t ) { return ride( p.x() + f.x() * s + l.x() * t, p.y() + f.y() * s + l.y() * t, f.x(), f.y(), radius ); };\n"
+    "        double     deep   = fmin( fmax( height( 0, 0 ) - radius - p.Dot( n ), 0 ), radius );\n"
+    "        double     length = fmax( 2 * sqrt( deep * ( 2 * radius - deep ) ), 0.5 * width );\n"
+    "        double     s = 0.5 * length, t = 0.25 * width;\n"
+    "        double     ahead[2]  = { height( s, -t ), height( s, t ) };\n"
+    "        double     behind[2] = { height( -s, -t ), height( -s, t ) };\n"
+    "        double     rise      = ( ahead[0] + ahead[1] - behind[0] - behind[1] ) / ( 2 * length );\n"
+    "        double     side      = ( ahead[1] + behind[1] - ahead[0] - behind[0] ) / width;\n"
+    "        double     level     = 0.25 * ( ahead[0] + ahead[1] + behind[0] + behind[1] ) - radius * sqrt( 1 + rise * rise );\n"
+    "        *point  = p + n * ( level - p.Dot( n ) );\n"
+    "        *normal = n - f * rise - l * side;\n"
+    "        normal->Normalize();\n"
+    "    }\n"
+    "};\n";
+
+// In the tires' texts, a line that starts with @F is for models on flat ground alone,
+// and one with @U is for those where a tire's ground is uneven.
 static const char chronoTextTirePlace[] =
     "// The contact patch of a tire on a rigid plane (D86, D111, D113, D237, D238). The\n"
     "// tread is continuous; this grid is how finely it's cut up here (U30).\n"
@@ -1525,6 +1777,7 @@ static const char chronoTextTirePlace[] =
     "    bool       touching = false;\n"
     "    ChVector3d origin;                       // under the tire's center, in the ground body's frame\n"
     "    ChVector3d x, y;                         // forward and to the side, there too\n"
+    "@U    ChVector3d normal;                       // out of the ground, there too\n"
     "    double     angle  = 0;                   // the belt's turn about its axis, from x, rad\n"
     "    double     height = 0;\n"
     "    double     lean   = 0;\n"
@@ -1721,9 +1974,19 @@ static const char chronoTextTirePatch[] =
     "\n"
     "        double roll   = rollingRadius( place );\n"
     "        double turn   = was.place.known ? remainder( place.angle - was.place.angle, 2 * CH_PI ) : 0;\n"
-    "        double passed = roll * turn;                               // how far the tread has gone back through the patch\n"
+    "@F        double passed = roll * turn;                               // how far the tread has gone back through the patch\n"
+    "@U        double passed = 0.5 * ( roll + ( was.place.known ? rollingRadius( was.place ) : roll ) ) * turn;    // how far the tread has gone back through the patch\n"
     "        double sine   = place.lean * place.cosine;                 // the spin axis along the normal\n"
     "        double cross  = 0;                                         // the moment of the forward stresses about the middle\n"
+    "@U\n"
+    "@U        // On uneven ground the plane turns as the tire goes. The bristles turn with it, and\n"
+    "@U        // are bent by how their roots move along the plane halfway through the step.\n"
+    "@U        ChQuaterniond swing( 1 + was.place.normal.Dot( place.normal ), was.place.normal.Cross( place.normal ) );\n"
+    "@U        swing.Normalize();\n"
+    "@U        ChQuaterniond half( swing.e0() + 1, swing.GetVector() );\n"
+    "@U        half.Normalize();\n"
+    "@U        ChVector3d heldX = swing.Rotate( was.place.x ), heldY = swing.Rotate( was.place.y );\n"
+    "@U        ChVector3d midX  = half.RotateBack( place.x ), midY = half.RotateBack( place.y );\n"
     "\n"
     "        load.width = ( place.high - place.low ) / place.cosine;\n"
     "        double fit = 1;                                            // makes the rows' area right, for a profile\n"
@@ -1769,13 +2032,16 @@ static const char chronoTextTirePatch[] =
     "                    else\n"
     "                    {\n"
     "                        ChVector3d kept = bendAt( was, mix, before / aWas );\n"
-    "                        ChVector3d held = was.place.x * kept.x() + was.place.y * kept.y();\n"
+    "@F                        ChVector3d held = was.place.x * kept.x() + was.place.y * kept.y();\n"
+    "@U                        ChVector3d held = heldX * kept.x() + heldY * kept.y();\n"
     "                        bend = ChVector3d( held.Dot( place.x ), held.Dot( place.y ), 0 );\n"
     "                    }\n"
     "                    ChVector3d moved = place.origin + place.x * x + place.y * side\n"
     "                                     - was.place.origin - was.place.x * before - was.place.y * side;\n"
-    "                    bend.x() += part * moved.Dot( place.x );\n"
-    "                    bend.y() += part * ( moved.Dot( place.y ) + sine * turn * ( x + 0.5 * passed ) );\n"
+    "@F                    bend.x() += part * moved.Dot( place.x );\n"
+    "@F                    bend.y() += part * ( moved.Dot( place.y ) + sine * turn * ( x + 0.5 * passed ) );\n"
+    "@U                    bend.x() += part * moved.Dot( midX );\n"
+    "@U                    bend.y() += part * ( moved.Dot( midY ) + sine * turn * ( x + 0.5 * passed ) );\n"
     "                }\n"
     "\n"
     "                // Coulomb friction: a bristle past its limit slides against its own stress.\n"
@@ -1826,6 +2092,17 @@ static const char chronoTextSidewall[] =
     "    std::shared_ptr<ChBody> wheel, belt, ground;\n"
     "    ChVector3d center, axis;                 // of the tire, in the wheel's frame\n"
     "    ChVector3d point, normal;                // of the ground plane, in the ground body's frame\n"
+    "@U    double     radius, width;                // m, unloaded\n"
+    "@U    const Terrain *terrain;                  // or null where the ground is that plane\n"
+    "@U\n"
+    "@U    // The ground under the tire when its center and spin axis are here: a place on it, and\n"
+    "@U    // the normal. All are in the ground body's frame.\n"
+    "@U    void plane( const ChVector3d &middle, const ChVector3d &spin, ChVector3d *at, ChVector3d *out ) const\n"
+    "@U    {\n"
+    "@U        *at  = point;\n"
+    "@U        *out = normal;\n"
+    "@U        if ( terrain != nullptr ) terrain->plane( middle, spin, radius, width, at, out );\n"
+    "@U    }\n"
     "};\n"
     "\n"
     "// The sidewall (D86): a bushing between the wheel and the belt, whose axes don't\n"
@@ -1867,7 +2144,10 @@ static const char chronoTextSidewall[] =
     "            spin[i]     = rotation[i].Rotate( w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal() );\n"
     "        }\n"
     "        ChVector3d y = rotation[0].Rotate( tire.axis );\n"
-    "        ChVector3d forward = y.Cross( rotation[2].Rotate( tire.normal ) );\n"
+    "@F        ChVector3d forward = y.Cross( rotation[2].Rotate( tire.normal ) );\n"
+    "@U        ChVector3d ground, normal;\n"
+    "@U        tire.plane( rotation[2].RotateBack( position[0] + rotation[0].Rotate( tire.center ) - position[2] ), rotation[2].RotateBack( y ), &ground, &normal );\n"
+    "@U        ChVector3d forward = y.Cross( rotation[2].Rotate( normal ) );\n"
     "        forward.Normalize();\n"
     "        ChVector3d up = forward.Cross( y );\n"
     "        auto along  = [&]( const ChVector3d &v ) { return ChVector3d( v.Dot( forward ), v.Dot( y ), v.Dot( up ) ); };\n"
@@ -1935,13 +2215,20 @@ static const char chronoTextTread[] =
     "    {\n"
     "        PatchPlace p;\n"
     "        p.known     = true;\n"
-    "        double sine = axis.Dot( tire.normal );\n"
+    "@F        double sine = axis.Dot( tire.normal );\n"
+    "@U        ChVector3d ground;\n"
+    "@U        tire.plane( center, axis, &ground, &p.normal );\n"
+    "@U        double sine = axis.Dot( p.normal );\n"
     "        p.cosine    = sqrt( fmax( 1 - sine * sine, 1e-12 ) );\n"
     "        p.lean      = sine / p.cosine;\n"
-    "        p.x         = axis.Cross( tire.normal ) / p.cosine;\n"
-    "        p.y         = tire.normal.Cross( p.x );\n"
-    "        p.height    = ( center - tire.point ).Dot( tire.normal ) / p.cosine;\n"
-    "        p.origin    = center - ( tire.normal - axis * sine ) * ( p.height / p.cosine );\n"
+    "@F        p.x         = axis.Cross( tire.normal ) / p.cosine;\n"
+    "@F        p.y         = tire.normal.Cross( p.x );\n"
+    "@F        p.height    = ( center - tire.point ).Dot( tire.normal ) / p.cosine;\n"
+    "@F        p.origin    = center - ( tire.normal - axis * sine ) * ( p.height / p.cosine );\n"
+    "@U        p.x         = axis.Cross( p.normal ) / p.cosine;\n"
+    "@U        p.y         = p.normal.Cross( p.x );\n"
+    "@U        p.height    = ( center - ground ).Dot( p.normal ) / p.cosine;\n"
+    "@U        p.origin    = center - ( p.normal - axis * sine ) * ( p.height / p.cosine );\n"
     "        p.angle     = atan2( mark.Dot( axis.Cross( p.x ) ), mark.Dot( p.x ) );\n"
     "        p.findEnds( patch.shape );\n"
     "        return p;\n"
@@ -1979,21 +2266,26 @@ static const char chronoTextTread[] =
     "\n"
     "        // The load is at the belt's own place. Move it to the wheel's.\n"
     "        const PatchPlace &b = now.place;\n"
-    "        ChVector3d force  = b.x * load.force.x() + b.y * load.force.y() + tire.normal * load.force.z();\n"
-    "        ChVector3d moment = b.x * load.moment.x() + b.y * load.moment.y() + tire.normal * load.moment.z() + ( b.origin - p.origin ).Cross( force );\n"
+    "@F        ChVector3d force  = b.x * load.force.x() + b.y * load.force.y() + tire.normal * load.force.z();\n"
+    "@F        ChVector3d moment = b.x * load.moment.x() + b.y * load.moment.y() + tire.normal * load.moment.z() + ( b.origin - p.origin ).Cross( force );\n"
+    "@U        ChVector3d force  = b.x * load.force.x() + b.y * load.force.y() + b.normal * load.force.z();\n"
+    "@U        ChVector3d moment = b.x * load.moment.x() + b.y * load.moment.y() + b.normal * load.moment.z() + ( b.origin - p.origin ).Cross( force );\n"
     "\n"
     "        TireReadings r;\n"
     "        r.Fx = force.Dot( p.x );\n"
     "        r.Fy = force.Dot( p.y );\n"
-    "        r.Fz = load.force.z();\n"
+    "@F        r.Fz = load.force.z();\n"
+    "@U        r.Fz = force.Dot( p.normal );\n"
     "        r.Mx = moment.Dot( p.x );\n"
     "        r.My = moment.Dot( p.y );\n"
-    "        r.Mz = moment.Dot( tire.normal );\n"
+    "@F        r.Mz = moment.Dot( tire.normal );\n"
+    "@U        r.Mz = moment.Dot( p.normal );\n"
     "        r.slide_fraction = load.area > 0 ? load.sliding / load.area : 0;\n"
     "        r.rolling_radius = b.known ? patch.rollingRadius( b ) : patch.shape.radius;\n"
     "        r.slip_ratio     = b.touching && fabs( vx ) >= none ? ( spin * r.rolling_radius - vx ) / fabs( vx ) : NAN;\n"
     "        r.slip_angle     = b.touching && sqrt( vx * vx + vy * vy ) >= none ? atan2( vy, fabs( vx ) ) : NAN;\n"
-    "        r.camber         = asin( fmin( fmax( axis.Dot( tire.normal ), -1 ), 1 ) );\n"
+    "@F        r.camber         = asin( fmin( fmax( axis.Dot( tire.normal ), -1 ), 1 ) );\n"
+    "@U        r.camber         = asin( fmin( fmax( axis.Dot( p.normal ), -1 ), 1 ) );\n"
     "        r.loaded_radius  = b.touching ? fmin( p.height, patch.shape.radius ) : patch.shape.radius;\n"
     "        r.deflection     = patch.shape.radius - r.loaded_radius;\n"
     "        r.patch_length   = 0;                                     // the longest strip\n"
@@ -2024,8 +2316,10 @@ static const char chronoTextTread[] =
     "        if ( !place.touching ) return;\n"
     "\n"
     "        // On the belt at the place's origin, and the opposite on the ground.\n"
-    "        ChVector3d force  = place.x * l.force.x() + place.y * l.force.y() + tire.normal * l.force.z();\n"
-    "        ChVector3d moment = place.x * l.moment.x() + place.y * l.moment.y() + tire.normal * l.moment.z();\n"
+    "@F        ChVector3d force  = place.x * l.force.x() + place.y * l.force.y() + tire.normal * l.force.z();\n"
+    "@F        ChVector3d moment = place.x * l.moment.x() + place.y * l.moment.y() + tire.normal * l.moment.z();\n"
+    "@U        ChVector3d force  = place.x * l.force.x() + place.y * l.force.y() + place.normal * l.force.z();\n"
+    "@U        ChVector3d moment = place.x * l.moment.x() + place.y * l.moment.y() + place.normal * l.moment.z();\n"
     "        ChVector3d about  = moment + place.origin.Cross( force );                      // about the ground body's origin\n"
     "        ChVector3d arm    = rotation[1].Rotate( place.origin ) + position[1] - position[0];\n"
     "        ChVector3d pull   = rotation[1].Rotate( force );\n"
@@ -2701,7 +2995,7 @@ static void ChronoEmit_signal( ChronoWriter *w, const IrModel *ir, const ChronoN
         break;
 
     case IR_SIGNAL_MAP:
-        ChronoEmit_append( w, "%s( Map_%u[0], Map_%u[1], %u, s->s%u )", ir->maps[ s->map ].extrapolates ? "Map_extrapolate" : "Map_curve", s->map, s->map,
+        ChronoEmit_append( w, "%s( Map_%u[0], Map_%u[1], %u, s->s%u )", ir->maps[ s->map ].extrapolates[0] ? "Map_extrapolate" : "Map_curve", s->map, s->map,
                            ir->maps[ s->map ].counts[0], s->a );
         break;
 
@@ -2835,6 +3129,7 @@ static void ChronoEmit_pidGains( ChronoWriter *w, const IrModel *ir )
 }
 
 static void ChronoEmit_numbers( ChronoWriter *w, const double *values, uint32_t count, uint32_t columns );
+static void ChronoEmit_byRows( ChronoWriter *w, const IrMap *m, bool turned );
 
 // A map over one axis, as a row of grid points and a row of values.
 static void ChronoEmit_curve( ChronoWriter *w, const IrMap *m )
@@ -2859,7 +3154,36 @@ static bool ChronoEmit_curveUsed( const IrModel *ir, uint32_t map )
     return false;
 }
 
-// The maps that drivers read at the time (D95), and the ones that springs follow (D243).
+// What the TSDA `i` pulls with for its length and its speed, when its damper is a map
+// (D245): a function for a spring with a rate, and the damper's curve, by length and then speed.
+static void ChronoEmit_shock( ChronoWriter *w, const IrModel *ir, uint32_t i )
+{
+    const IrForce *f     = &ir->forces[i];
+    const IrMap   *m     = &ir->maps[ f->damperCurve ];
+    bool           both  = m->axisCount == 2;
+    uint32_t       speed = both && f->lengthFirst ? 1 : 0;
+    if ( f->rate != 0 )
+    {
+        ChronoEmit_append( w, "\n// %.*s's spring, N, over the length between its points, m\ndouble Spring_%u( double length ) { return ", (int)f->length, f->name, i );
+        ChronoEmit_number( w, f->rate );
+        ChronoEmit_append( w, " * ( length - " );
+        ChronoEmit_number( w, f->free );
+        ChronoEmit_append( w, " ); }\n" );
+    }
+    ChronoEmit_append( w, "\n// %.*s.damping: the map %.*s, N, over %s, m/s\nconst double Shock_%u_lengths[] = { ", (int)f->length, f->name,
+                       (int)m->length, m->name, both ? "the length between its points, m, and how fast that grows" : "how fast the length between its points grows", i );
+    if ( both ) ChronoEmit_numbers( w, m->grids[ 1 - speed ], m->counts[ 1 - speed ], m->counts[ 1 - speed ] );
+    else        ChronoEmit_append( w, "0" );
+    ChronoEmit_append( w, " };\nconst double Shock_%u_speeds[] = { ", i );
+    ChronoEmit_numbers( w, m->grids[ speed ], m->counts[ speed ], m->counts[ speed ] );
+    ChronoEmit_append( w, " };\nconst double Shock_%u_forces[] =\n{", i );
+    ChronoEmit_byRows( w, m, speed == 0 && both );
+    ChronoEmit_append( w, "\n};\nconst ShockCurve Shock_%u = { Shock_%u_lengths, Shock_%u_speeds, Shock_%u_forces, %u, %u, %s, %s };\n", i, i, i, i,
+                       both ? m->counts[ 1 - speed ] : 1, m->counts[ speed ], both && m->extrapolates[ 1 - speed ] ? "true" : "false",
+                       m->extrapolates[ speed ] ? "true" : "false" );
+}
+
+// The maps that drivers read at the time (D95), and the ones that TSDAs follow (D243, D245).
 static void ChronoEmit_curves( ChronoWriter *w, const IrModel *ir )
 {
     if ( !ChronoEmit_hasMapSignal( ir ) ) return;
@@ -2868,7 +3192,7 @@ static void ChronoEmit_curves( ChronoWriter *w, const IrModel *ir )
     for ( uint32_t m = 0 ; m < ir->mapCount ; m++ )
     {
         if ( !ChronoEmit_curveUsed( ir, m ) ) continue;
-        if ( ir->maps[m].extrapolates ) extrapolates = true;
+        if ( ir->maps[m].extrapolates[0] ) extrapolates = true;
         else                            clamps = true;
     }
     ChronoEmit_append( w, "\n%s", chronoTextMap );
@@ -2891,7 +3215,12 @@ static void ChronoEmit_curves( ChronoWriter *w, const IrModel *ir )
                               "{\n"
                               "    static const double curve", (int)f->length, f->name, (int)m->length, m->name, i );
         ChronoEmit_curve( w, m );
-        ChronoEmit_append( w, "    return %s( curve[0], curve[1], %u, length );\n}\n", m->extrapolates ? "Map_extrapolate" : "Map_curve", m->counts[0] );
+        ChronoEmit_append( w, "    return %s( curve[0], curve[1], %u, length );\n}\n", m->extrapolates[0] ? "Map_extrapolate" : "Map_curve", m->counts[0] );
+    }
+    if ( ChronoEmit_hasShock( ir ) ) ChronoEmit_append( w, "\n%s", chronoTextShock );
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
+    {
+        if ( ir->forces[i].hasDamperCurve ) ChronoEmit_shock( w, ir, i );
     }
 }
 
@@ -2992,6 +3321,28 @@ static void ChronoEmit_numbers( ChronoWriter *w, const double *values, uint32_t 
     {
         if ( i > 0 ) ChronoEmit_append( w, i % columns == 0 ? ",  " : ", " );
         ChronoEmit_number( w, values[i] );
+    }
+}
+
+// A map's values, a line for each entry of its first axis; or of its second, when turned.
+static void ChronoEmit_byRows( ChronoWriter *w, const IrMap *m, bool turned )
+{
+    uint32_t rows    = m->counts[ turned ? 1 : 0 ];
+    uint32_t columns = m->counts[ turned ? 0 : 1 ];
+    if ( m->axisCount == 1 )                                     // one line of them
+    {
+        rows    = 1;
+        columns = m->counts[0];
+    }
+    for ( uint32_t r = 0 ; r < rows ; r++ )
+    {
+        ChronoEmit_append( w, "\n    " );
+        for ( uint32_t c = 0 ; c < columns ; c++ )
+        {
+            if ( c > 0 ) ChronoEmit_append( w, " " );
+            ChronoEmit_number( w, m->values[ turned ? c * m->counts[1] + r : r * columns + c ] );
+            ChronoEmit_append( w, "," );
+        }
     }
 }
 
@@ -3354,15 +3705,15 @@ static bool ChronoEmit_hasFriction( const IrModel *ir )
 static bool ChronoEmit_hasLoads( const IrModel *ir )
 {
     return ir->engineCount > 0 || ir->converterCount > 0 || ir->tireCount > 0 || ChronoEmit_hasFriction( ir ) || ChronoEmit_hasForce( ir, IR_FORCE_BUSHING )
-        || ChronoEmit_hasForce( ir, IR_FORCE_LOAD )
+        || ChronoEmit_hasForce( ir, IR_FORCE_LOAD ) || ChronoEmit_hasShock( ir )
         || ChronoEmit_continuous( ir ) > 0;
 }
 
 // Do the parts that build() makes before the tires, or before the brakes, make it?
 static bool ChronoEmit_madeLoads( const IrModel *ir, bool withBrakes )
 {
-    return ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ChronoEmit_hasForce( ir, IR_FORCE_LOAD ) || ir->engineCount > 0 || ir->converterCount > 0 || ir->clutchCount > 0
-        || ChronoEmit_slippingGears( ir ) > 0 || ( withBrakes && ir->brakeCount > 0 );
+    return ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) || ChronoEmit_hasForce( ir, IR_FORCE_LOAD ) || ChronoEmit_hasShock( ir ) || ir->engineCount > 0
+        || ir->converterCount > 0 || ir->clutchCount > 0 || ChronoEmit_slippingGears( ir ) > 0 || ( withBrakes && ir->brakeCount > 0 );
 }
 
 static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoNames *names, const char *sources )
@@ -3437,7 +3788,7 @@ static void ChronoEmit_header( ChronoWriter *w, const IrModel *ir, const ChronoN
     {
         const IrForce *f = &ir->forces[i];
         ChronoEmit_append( w, "    std::shared_ptr<chrono::%s> %s;  // %s, %.*s -> %.*s\n",
-                           f->kind == IR_FORCE_TSDA ? "ChLinkTSDA" : "ChLoadCustomMultiple", ChronoNames_force( names, i ),
+                           f->kind == IR_FORCE_TSDA && !f->hasDamperCurve ? "ChLinkTSDA" : "ChLoadCustomMultiple", ChronoNames_force( names, i ),
                            IrForceKind_name( f->kind ), (int)ir->bodies[ f->body1 ].length, ir->bodies[ f->body1 ].name,
                            (int)ir->bodies[ f->body2 ].length, ir->bodies[ f->body2 ].name );
     }
@@ -3769,6 +4120,18 @@ static void ChronoEmit_force( ChronoWriter *w, const IrModel *ir, const ChronoNa
     ChronoEmit_append( w, "\n    // %.*s: %s from p1 on %.*s to p2 on %.*s\n", (int)f->length, f->name, IrForceKind_name( f->kind ),
                        (int)ir->bodies[ f->body1 ].length, ir->bodies[ f->body1 ].name,
                        (int)ir->bodies[ f->body2 ].length, ir->bodies[ f->body2 ].name );
+    if ( f->hasDamperCurve )
+    {
+        ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ShockLoad>( model->%s, model->%s, ", member, ChronoNames_body( names, f->body1 ),
+                           ChronoNames_body( names, f->body2 ) );
+        ChronoEmit_vector( w, f->p1 );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_vector( w, f->p2 );
+        if ( f->hasCurve || f->rate != 0 ) ChronoEmit_append( w, ", Spring_%u", i );
+        else                               ChronoEmit_append( w, ", nullptr" );
+        ChronoEmit_append( w, ", Shock_%u );\n    model->%s->Add( model->%s );\n", i, names->members[ names->loads ], member );
+        return;
+    }
     ChronoEmit_append( w, "    model->%s = chrono_types::make_shared<ChLinkTSDA>();\n"
                           "    model->%s->Initialize( model->%s, model->%s, false, ",
                        member, member, ChronoNames_body( names, f->body1 ), ChronoNames_body( names, f->body2 ) );
@@ -3873,7 +4236,7 @@ static void ChronoEmit_driveline( ChronoWriter *w, const IrModel *ir, const Chro
 
     const char *loads = names->members[ names->loads ];
     if ( ir->engineCount == 0 && ir->converterCount == 0 && ir->clutchCount == 0 && ChronoEmit_slippingGears( ir ) == 0 ) return;
-    if ( !ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) && !ChronoEmit_hasForce( ir, IR_FORCE_LOAD ) ) ChronoEmit_loads( w, names );   // else it's made already
+    if ( !ChronoEmit_hasForce( ir, IR_FORCE_BUSHING ) && !ChronoEmit_hasForce( ir, IR_FORCE_LOAD ) && !ChronoEmit_hasShock( ir ) ) ChronoEmit_loads( w, names );   // else it's made already
     for ( uint32_t i = 0 ; i < ir->engineCount ; i++ )
     {
         const IrEngine *e      = &ir->engines[i];
@@ -4015,7 +4378,17 @@ static void ChronoEmit_tire( ChronoWriter *w, const IrModel *ir, const ChronoNam
     ChronoEmit_vector( w, point );
     ChronoEmit_append( w, ", " );
     ChronoEmit_vector( w, s->normal );
-    ChronoEmit_append( w, " };  // the ground's plane\n    model->%s = chrono_types::make_shared<SidewallLoad>( tire%u", ChronoNames_sidewall( names, i ), i );
+    if ( ChronoEmit_uneven( ir ) )
+    {
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_number( w, t->radius );
+        ChronoEmit_append( w, ", " );
+        ChronoEmit_number( w, t->width );
+        if ( s->hasMap ) ChronoEmit_append( w, ", &Ground_%u", t->surface );
+        else             ChronoEmit_append( w, ", nullptr" );
+    }
+    ChronoEmit_append( w, " };  // the ground%s\n    model->%s = chrono_types::make_shared<SidewallLoad>( tire%u", s->hasMap ? "" : "'s plane",
+                       ChronoNames_sidewall( names, i ), i );
     static const char *const units[4]  = { "N/m", "N m/rad", "N s/m", "N m s/rad" };
     const double *const      values[4] = { t->spring, t->spring + 3, t->damper, t->damper + 3 };
     for ( uint32_t k = 0 ; k < 4 ; k++ )
@@ -4044,10 +4417,55 @@ static void ChronoEmit_tire( ChronoWriter *w, const IrModel *ir, const ChronoNam
                        ChronoNames_tread( names, i ) );
 }
 
-// The tires' laws and profiles, inside the source's anonymous namespace.
+// The heights of the uneven surface `i`, by x and then y whichever its map has first.
+static void ChronoEmit_terrain( ChronoWriter *w, const IrModel *ir, uint32_t i )
+{
+    const IrSurface *s    = &ir->surfaces[i];
+    const IrBody    *body = &ir->bodies[ s->body ];
+    const IrMap     *m    = &ir->maps[ s->map ];
+    uint32_t         x    = s->yFirst ? 1 : 0;
+    uint32_t         y    = 1 - x;
+    double           origin[3];
+    for ( uint32_t k = 0 ; k < 3 ; k++ ) origin[k] = s->point[k] - body->cg[k];
+
+    ChronoEmit_append( w, "\n// %.*s's surface: the map %.*s, its z over x and y, m\nconst double Ground_%u_x[] = { ", (int)body->length, body->name,
+                       (int)m->length, m->name, i );
+    ChronoEmit_numbers( w, m->grids[x], m->counts[x], 8 );
+    ChronoEmit_append( w, " };\nconst double Ground_%u_y[] = { ", i );
+    ChronoEmit_numbers( w, m->grids[y], m->counts[y], 8 );
+    ChronoEmit_append( w, " };\nconst double Ground_%u_z[] =\n{", i );
+    ChronoEmit_byRows( w, m, s->yFirst );
+    ChronoEmit_append( w, "\n};\nconst Terrain Ground_%u = { Ground_%u_x, Ground_%u_y, Ground_%u_z, %u, %u, ", i, i, i, i, m->counts[x], m->counts[y] );
+    ChronoEmit_vector( w, origin );
+    ChronoEmit_append( w, ", %s };\n", s->normal[2] > 0 ? "1" : "-1" );
+}
+
+// A tire's text, with its lines for flat or for uneven ground.
+static void ChronoEmit_tireText( ChronoWriter *w, const char *text, bool uneven )
+{
+    ChronoEmit_append( w, "\n" );
+    for ( const char *line = text ; *line != '\0' ; )
+    {
+        const char *end = strchr( line, '\n' ) + 1;
+        bool        any = line[0] != '@';
+        if ( any || ( line[1] == 'U' ) == uneven ) ChronoEmit_append( w, "%.*s", (int)( end - line ) - ( any ? 0 : 2 ), any ? line : line + 2 );
+        line = end;
+    }
+}
+
+// The tires' laws and profiles and the uneven ground, inside the source's anonymous namespace.
 static void ChronoEmit_tireLaws( ChronoWriter *w, const IrModel *ir )
 {
-    ChronoEmit_append( w, "\n%s\n%s\n%s\n%s", chronoTextTirePlace, chronoTextTirePatch, chronoTextSidewall, chronoTextTread );
+    bool uneven = ChronoEmit_uneven( ir );
+    if ( uneven ) ChronoEmit_append( w, "\n%s", chronoTextTerrain );
+    ChronoEmit_tireText( w, chronoTextTirePlace, uneven );
+    ChronoEmit_tireText( w, chronoTextTirePatch, uneven );
+    ChronoEmit_tireText( w, chronoTextSidewall, uneven );
+    ChronoEmit_tireText( w, chronoTextTread, uneven );
+    for ( uint32_t i = 0 ; i < ir->surfaceCount ; i++ )
+    {
+        if ( ir->surfaces[i].hasMap ) ChronoEmit_terrain( w, ir, i );
+    }
     for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
     {
         const IrTire *t = &ir->tires[i];
@@ -4122,12 +4540,15 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
     const char *ns      = names->space;
     bool        applied = ChronoEmit_hasForce( ir, IR_FORCE_LOAD );
     bool        curved  = ChronoEmit_hasCurvedSpring( ir );
+    bool        shocks  = ChronoEmit_hasShock( ir );
+    bool        springs = false;                                 // that are curves, in a ChLinkTSDA
     bool        graph   = applied || ir->driverCount > 0 || ir->outputCount > 0 || ir->engineCount > 0 || ChronoEmit_hasFriction( ir ) || ir->controllerCount > 0;
     bool        lists   = ChronoEmit_sampled( ir ) > 0 && ChronoEmit_hasFriction( ir );   // of the friction devices
     bool        dofs    = ChronoEmit_hasDofSignal( ir );
     bool        mounts  = ChronoEmit_hasForce( ir, IR_FORCE_BUSHING );
     bool        tires   = ir->tireCount > 0;
     uint32_t    columns = ChronoEmit_outputColumns( ir );
+    for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) springs = springs || ( ir->forces[i].hasCurve && !ir->forces[i].hasDamperCurve );
 
     ChronoEmit_append( w, "// %s_chrono.cpp -- %s on Chrono: the engine layer, written by `ombdc --backend chrono`\n"
                           "// (Unreal.md U22). Don't edit it.\n"
@@ -4159,7 +4580,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
         if ( graph ) ChronoEmit_pidGains( w, ir );
         ChronoEmit_curves( w, ir );
         if ( graph ) ChronoEmit_signals( w, ir, names );
-        if ( curved ) ChronoEmit_append( w, "\n%s", chronoTextCurvedSpring );
+        if ( springs ) ChronoEmit_append( w, "\n%s", chronoTextCurvedSpring );
         if ( applied ) ChronoEmit_appliedLoads( w, ir );
         if ( mounts ) ChronoEmit_append( w, "\n%s", chronoTextBushing );
         if ( ir->differentialCount > 0 ) ChronoEmit_append( w, "\n%s", chronoTextDifferentialBuild );
@@ -4235,7 +4656,7 @@ static void ChronoEmit_source( ChronoWriter *w, const IrModel *ir, const ChronoN
     for ( uint32_t i = 0 ; i < ir->jointCount ; i++ ) ChronoEmit_joint( w, ir, names, i );
 
     if ( ir->forceCount > 0 ) ChronoEmit_append( w, "\n    // Force elements, placed in the root frame, as assembled.\n" );
-    if ( mounts || applied ) ChronoEmit_loads( w, names );
+    if ( mounts || applied || shocks ) ChronoEmit_loads( w, names );
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ ) ChronoEmit_force( w, ir, names, i );
     if ( ir->rotorCount > 0 ) ChronoEmit_driveline( w, ir, names );
     if ( ir->brakeCount > 0 ) ChronoEmit_brakes( w, ir, names );

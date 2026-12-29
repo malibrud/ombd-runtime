@@ -108,6 +108,8 @@ enum IrForceKind
 //          them: -rate (length - free) - damping (d length / dt), positive
 //          pushing the points apart. An absent `rate` or `damping` is 0 (D158).
 //          With `hasCurve`, -curve(length) stands in for the first term (D243).
+//          With `hasDamperCurve`, -damperCurve(speed) stands in for the second, or
+//          -damperCurve(speed, length) in either order: speed is d length / dt (D245).
 //   bushing  a force and a torque between a copy of `frame` fixed to each body.
 //          In the axes of body1's copy, with u and θ body2's displacement and
 //          rotation vector, and v and ω its velocities as body1 sees them, body2
@@ -133,6 +135,9 @@ struct IrForce
     double       free;           // m; 0 when there is no `rate`
     bool         hasCurve;       // TSDA: its spring is a map, and `rate` is 0
     uint32_t     curve;          // into maps: N over m, positive pulling the points together
+    bool         hasDamperCurve; // TSDA: its damper is a map, and `damping` is 0
+    bool         lengthFirst;    // of the damper's two axes, the length is the first
+    uint32_t     damperCurve;    // into maps: N over m/s, or over m/s and m, positive pulling them together
     uint32_t     force;          // load: vector signals, or 0 for none
     uint32_t     torque;
     IrFrame      frame;          // bushing: root frame, at assembly, where it's unloaded; the rest are 0
@@ -141,12 +146,31 @@ struct IrForce
 };
 
 // A body's `surface:` (§4.10): the rigid plane through `point`, fixed to the body.
+//
+// With `hasMap` it is uneven (D91): at x and y in the root frame at assembly, the
+// ground's z there is the map's, which clamps past its edges. `point` is then the
+// origin. What a tire takes for the plane under it (D89, D246), in the body's frame,
+// with n the `normal`, R the tire's radius and w its width:
+//   - f is the spin axis crossed with n, and l is n crossed with f, both unit;
+//   - p is the lowest point of the circle of radius R about the tire's center, in the
+//     wheel's own plane: the center less R times n's part square to the spin axis,
+//     made unit;
+//   - H(q) is how high along n the center of a circle of radius R rides, in the plane of
+//     f and n, when it comes down over the horizontal place q until it touches the ground;
+//   - s is H(p) - R less p's own height, at least 0 and at most R, and the patch is as long
+//     as L = 2 sqrt(s (2 R - s)), but at least w / 2;
+//   - from the four rides at p ± f L/2 ± l w/4, the plane rises along f by b, the mean
+//     front ride less the mean rear one, over L; along l by d, likewise over w/2;
+//     and under p its height is the mean of the four less R sqrt(1 + b²).
 struct IrSurface
 {
     uint32_t body;
     double   point[3];           // m, root frame, at assembly
     double   normal[3];          // unit, out of the ground
     double   mu;                 // pavement's friction coefficient, at least 0
+    bool     hasMap;
+    bool     yFirst;             // of the map's two axes, y is the first
+    uint32_t map;                // into maps: m over m and m
 };
 
 // A tire (§4.9, D86): a belt body that `spring` and `damper` hang on the wheel,
@@ -157,7 +181,8 @@ struct IrSurface
 // belt's displacement and rotation vector from the wheel, and v and ω their
 // rates as the frame sees them, the belt gets the force -(spring u + damper v)
 // and the torque -(spring θ + damper ω) at its center, and the wheel the
-// opposite, at the same point.
+// opposite, at the same point. On uneven ground the normal is that of the plane under
+// the wheel, and the frame's turning with that plane isn't among the rates.
 //
 // The tread (D111, D113, D237 to D239) is a surface of revolution about the belt's
 // y axis, of radius R(y): `radius` less `profile`, or with no profile a
@@ -308,7 +333,8 @@ struct IrConverter
 };
 
 // A map (§4.6), linear between its entries, in SI. Beyond them it is clamped, or
-// with `extrapolates` goes on along its end segments. Nothing else is lowered yet.
+// along an axis with `extrapolates` goes on along its end segments. Nothing else is
+// lowered yet.
 struct IrMap
 {
     const char *name;
@@ -317,7 +343,7 @@ struct IrMap
     uint32_t    counts[2];       // the entries along each `in` axis; counts[1] is 1 for one axis
     double     *grids[2];        // strictly increasing; grids[1] is NULL for one axis
     double     *values;          // counts[0] rows of counts[1]
-    bool        extrapolates;    // of one axis only
+    bool        extrapolates[2];
 };
 
 // An engine (D57): torque(throttle, spin) on its rotor, about the rotor's

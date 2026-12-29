@@ -1,0 +1,61 @@
+system 0 bump_rig axes FLU parent 0 origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+root in FLU x (1 0 0) y (0 1 0) z (0 0 1)
+gravity (0 0 -9.80694)
+body 1 bGround system 0 mass 453.59237 cg (0 0 0) inertia (292.6396534292 0 0) (0 292.6396534292 0) (0 0 292.6396534292)
+body 2 bCart system 0 mass 45.359237 cg (-3.330575 0 1.016) inertia (2.926396534292 0 0) (0 2.926396534292 0) (0 0 2.926396534292)
+body 3 bBody system 0 mass 1132.62014789 cg (-3.330575 0 1.2446) inertia (292.6396534292 0 0) (0 292.6396534292 0) (0 0 292.6396534292)
+body 4 bArm system 0 mass 41.276905670000005 cg (-3.6576 0 0.42417999999999995) inertia (0.1463198267146 0 0) (0 0.8779189602876 0) (0 0 0.8779189602876)
+body 5 bWheel system 0 mass 32.658650640000005 cg (-3.81 0 0.415417) inertia (0.42432749747234 0 0) (0 0.5852793068584 0) (0 0 0.42432749747234)
+joint 0 lock lock world -> bGround origin (0 0 0) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 1 jCart prismatic world -> bCart origin (-3.330575 0 1.016) x (0 1 0) y (0 0 1) z (1 0 0)
+joint 2 jBody prismatic bCart -> bBody origin (-3.330575 0 1.2446) x (1 0 0) y (0 1 0) z (0 0 1)
+joint 3 jArm revolute bBody -> bArm origin (-3.330575 0 0.441706) x (1 0 0) y (0 0 -1) z (0 1 0)
+joint 4 jSpin revolute bArm -> bWheel origin (-3.81 0 0.415417) x (1 0 0) y (0 0 -1) z (0 1 0)
+force 0 spring TSDA bArm -> bBody p1 (-3.5666679999999995 0 0.395097) p2 (-3.5250628 0 0.6981951999999999) rate 369167.36869957217 damping 0 free 0.381762
+force 1 damper TSDA bArm -> bBody p1 (-3.5674299999999994 0 0.4033266) p2 (-3.5212782000000002 0 0.7648447999999999) force map 3 damping map 2 length first
+surface 0 on bGround point (0 0 0) normal (0 0 1) z map 0 mu 0.8
+tire 0 tire1 bWheel -> surface 0 center (-3.81 0 0.415417) axis (0 1 0) pressure 137895.14586336722 radius 0.4610099999999999 width 0.3175 belt mass 36.287389600000004 spin 3.9342475007021647 turn 2.28258929674776 shear 11400779.776105164 13572356.876315672 mu scale 1 stiffness (472842.4551654862 157614.15172182873 1103299.062052801) ; (67790.89741657 67790.89741657 67790.89741657) damping (3502.5367049295273 2626.9025286971455 17512.683524647637) ; (282.4620725690417 282.4620725690417 282.4620725690417) profile map 1
+map 0 bump linear clamp in [0 0.064008 2.136648 3.258312 3.377184 4.440936 4.489704 5.577839999999999 5.583936 7.446264] in [-2.7432 2.7432] out [0 0 ; -0.000508 -0.000508 ; -0.015239999999999998 -0.015239999999999998 ; 0.19812 0.19812 ; 0.233172 0.233172 ; 0.546354 0.546354 ; 0.5608319999999999 0.5608319999999999 ; 0.29870399999999997 0.29870399999999997 ; 0.297688 0.297688 ; -0.023368 -0.023368]
+map 1 treadShape linear clamp in [-0.15875 -0.14604999999999999 -0.12065 -0.08889999999999999 -0.0508 0 0.0508 0.08889999999999999 0.12065 0.14604999999999999 0.15875] out [0.038099999999999995 0.037592 0.032004 0.02286 0.01397 0 0.01397 0.02286 0.032004 0.037592 0.038099999999999995]
+map 2 shockCurve linear clamp extrapolate in [0.346329 0.35267899999999996 0.39941499999999996 0.405765] in [-1.27 -0.0127 0 1.27] out [-25744.082598320143 -15010.07901853503 0 44482.216152605 ; -18460.119703331075 -184.60119703331074 0 44482.216152605 ; -18460.119703331075 -184.60119703331074 0 44482.216152605 ; -18460.119703331075 -184.60119703331074 0 81180.04447850412]
+map 3 stopCurve linear extrapolate in [0.321564 0.324104 0.418592 0.42113199999999995] out [-66723.3242289075 0 0 66723.3242289075]
+map 4 speed linear clamp in [0 1] out [0 2.9718]
+signal 1 = time : scalar T
+signal 2 = map 4 (#1) : scalar L T-1
+signal 3 = jCart.disp.pos : scalar L
+signal 4 = 3.81 : scalar L
+signal 5 along = #3 - #4 : scalar L
+signal 6 body_up = jBody.disp.pos : scalar L
+signal 7 arm_angle = jArm.angle.pos : scalar A
+signal 8 spin = jSpin.angle.vel : scalar T-1 A
+signal 9 = bBody (-3.5212782000000002 0 0.7648447999999999).pos in bump_rig : point L
+signal 10 = bArm (-3.5674299999999994 0 0.4033266).pos in bump_rig : point L
+signal 11 = #9 - #10 : vector L
+signal 12 = 0.0254 : scalar L
+signal 13 shock_line = #11 / #12 : vector 1 checked
+signal 14 = #13 \. #13 : scalar 1
+signal 15 = sqrt(#14) : scalar 1
+signal 16 = 0.0254 : scalar L
+signal 17 shock_length = #15 * #16 : scalar L checked
+signal 18 = bArm (-3.81 0 0.415417).pos in bump_rig : point L
+signal 19 = #18.x : scalar L
+signal 20 = bArm (-3.81 0 0.415417).pos in bump_rig : point L
+signal 21 = #20.z : scalar L
+signal 22 = tire1.Fx : scalar L M T-2
+signal 23 = tire1.Fz : scalar L M T-2
+signal 24 = tire1.deflection : scalar L
+signal 25 = tire1.camber : scalar A
+driver jCart.disp.vel <- #2
+output along <- #5
+output body_up <- #6
+output arm_angle <- #7
+output spin <- #8
+output shock_length <- #17
+output bArm.hub.pos.x <- #19
+output bArm.hub.pos.z <- #21
+output tire1.Fx <- #22
+output tire1.Fz <- #23
+output tire1.deflection <- #24
+output tire1.camber <- #25
+horizon 6
+output period 0.005

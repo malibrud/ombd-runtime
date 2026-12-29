@@ -39,7 +39,7 @@ static const PropertyInfo catalogBodyProperties[] =      // §4.2
     { "surface", VALUE_BLOCK,      false, REQ_OPTIONAL, TYPE_NONE,   DIM_NONE,    NULL },   // the ground it carries (§4.10)
 };
 
-static const PropertyInfo catalogSurfaceProperties[] =   // §4.10, D91. Maps, and `soil:`, aren't implemented yet
+static const PropertyInfo catalogSurfaceProperties[] =   // §4.10, D91. `z` is also a map; one for `mu`, and `soil:`, aren't implemented yet
 {
     { "z",  VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_LENGTH, NULL },
     { "mu", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_NONE,   NULL },
@@ -83,7 +83,7 @@ static const DofInfo catalogPrismaticDofs[] = { { "disp",  false } };
 static const PropertyInfo catalogTsdaProperties[] =      // §4.4
 {
     { "rate",    VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_STIFFNESS, NULL },   // D158 is checked as the IR is lowered
-    { "damping", VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_DAMPING,   NULL },
+    { "damping", VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_DAMPING,   NULL },   // or a map from speed to force (D245)
     { "free",    VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_LENGTH,    NULL },   // required exactly when `rate` is given (D158)
     { "force",   VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_MAP,    DIM_FORCE,     NULL },   // over the length, in place of `rate` and `free` (D243)
     { "p1",      VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,    NULL },

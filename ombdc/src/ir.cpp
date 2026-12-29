@@ -1226,11 +1226,13 @@ static bool Lowerer_lawScalar( Lowerer *l, const Symbol *s, const char *name, do
 enum MapUse
 {
     MAP_USE_CONVERTER,           // a torque converter's curve, which only clamps (D227)
-    MAP_USE_TABLE,               // an engine's or a tire's, where only clamp is implemented
-    MAP_USE_CURVE,               // over one axis: clamp or extrapolate
+    MAP_USE_TABLE,               // an engine's, a tire's or the ground's, where only clamp is implemented
+    MAP_USE_CURVE,               // a driver's or a TSDA's: clamp or extrapolate, for each axis
 };
 
 static bool tryLowerMap( Lowerer *l, uint32_t unit, uint32_t use, MapUse mapUse, uint32_t *index );
+static bool Lowerer_isFirstAxis( const Lowerer *l, uint32_t unit, uint32_t use, const char *name );
+static bool Lowerer_isLengthFirst( const Lowerer *l, uint32_t unit, uint32_t use );
 
 static bool tryLowerTsda( Lowerer *l, const Link *link, const Symbol *c, IrForce *out )
 {
@@ -1263,7 +1265,16 @@ static bool tryLowerTsda( Lowerer *l, const Link *link, const Symbol *c, IrForce
     bool hasDamping = false;
     bool hasFree    = false;
     if ( !Lowerer_lawScalar( l, c, "rate", &out->rate, &hasRate ) )          return false;
-    if ( !Lowerer_lawScalar( l, c, "damping", &out->damping, &hasDamping ) ) return false;
+    uint32_t damperUnit = 0;
+    uint32_t damper     = Lowerer_lawProperty( l, c, "damping", &damperUnit );
+    out->hasDamperCurve = damper != 0 && Lowerer_value( l, damperUnit, damper )->type == TYPE_MAP;
+    if ( out->hasDamperCurve )                                   // D245
+    {
+        hasDamping       = true;
+        out->lengthFirst = Lowerer_isLengthFirst( l, damperUnit, damper );
+        if ( !tryLowerMap( l, damperUnit, damper, MAP_USE_CURVE, &out->damperCurve ) ) return false;
+    }
+    else if ( !Lowerer_lawScalar( l, c, "damping", &out->damping, &hasDamping ) ) return false;
     if ( !Lowerer_lawScalar( l, c, "free", &out->free, &hasFree ) )          return false;
 
     uint32_t unit  = 0;
@@ -1407,7 +1418,13 @@ static bool tryLowerSurface( Lowerer *l, uint32_t symbol, uint32_t *index )
     uint32_t      mu    = Lowerer_blockProperty( l, unit, block, "mu" );
     IrSurface    *out   = &ir->surfaces[ ir->surfaceCount++ ];
     out->body = body;
-    if ( !Lowerer_scalar( l, unit, z, &out->point[2] ) ) return Lowerer_failStatic( l, unit, z, "z" );
+    out->hasMap = Lowerer_value( l, unit, z )->type == TYPE_MAP;
+    if ( out->hasMap )
+    {
+        out->yFirst = Lowerer_isFirstAxis( l, unit, z, "y" );
+        if ( !tryLowerMap( l, unit, z, MAP_USE_TABLE, &out->map ) ) return false;
+    }
+    else if ( !Lowerer_scalar( l, unit, z, &out->point[2] ) ) return Lowerer_failStatic( l, unit, z, "z" );
     if ( !Lowerer_scalar( l, unit, mu, &out->mu ) )      return Lowerer_failStatic( l, unit, mu, "mu" );
     if ( !isfinite( out->mu ) || out->mu < 0 )
     {
@@ -2031,6 +2048,31 @@ static bool Lowerer_grid( const Lowerer *l, uint32_t unit, uint32_t node, double
     }
 }
 
+// The first `in` axis of the map that `use`, a NAME, refers to, with its unit.
+static uint32_t Lowerer_firstAxis( const Lowerer *l, uint32_t unit, uint32_t use, uint32_t *axisUnit )
+{
+    const Symbol *map  = Lowerer_mapRoot( l, Lowerer_info( l, unit, use )->symbol );
+    uint32_t      axis = Lowerer_child( l, map->unit, Lowerer_typedBlock( l, map ) );
+    while ( Lowerer_kind( l, map->unit, axis ) != NODE_AXIS || !Lowerer_is( l, map->unit, axis, "in" ) ) axis = Lowerer_next( l, map->unit, axis );
+    *axisUnit = map->unit;
+    return axis;
+}
+
+static bool Lowerer_isFirstAxis( const Lowerer *l, uint32_t unit, uint32_t use, const char *name )
+{
+    uint32_t axisUnit;
+    uint32_t axis = Lowerer_firstAxis( l, unit, use, &axisUnit );
+    return Lowerer_is( l, axisUnit, Lowerer_child( l, axisUnit, axis ), name );
+}
+
+static bool Lowerer_isLengthFirst( const Lowerer *l, uint32_t unit, uint32_t use )
+{
+    uint32_t  axisUnit;
+    uint32_t  axis   = Lowerer_firstAxis( l, unit, use, &axisUnit );
+    Dimension length = ExpectedDimension_value( DIM_LENGTH );
+    return Dimension_equal( &Lowerer_value( l, axisUnit, Lowerer_axisGrid( l, axisUnit, axis ) )->dimension, &length );
+}
+
 // One `in` axis of a map: its grid, and what is beyond it.
 static bool tryLowerMapAxis( Lowerer *l, uint32_t unit, uint32_t use, const Symbol *map, uint32_t axis, MapUse mapUse, IrMap *out )
 {
@@ -2052,8 +2094,8 @@ static bool tryLowerMapAxis( Lowerer *l, uint32_t unit, uint32_t use, const Symb
         return Lowerer_failAt( l, unit, Lowerer_at( l, unit, use ), "a torque converter's maps take 'edges: clamp', the default, and '%.*s' has "
                                "'%.*s' (§4.5, D227)", (int)out->length, out->name, (int)length, label );
     }
-    out->extrapolates = mapUse == MAP_USE_CURVE && length == 11 && memcmp( label, "extrapolate", 11 ) == 0;
-    if ( !clamps && !out->extrapolates )
+    bool extrapolates = mapUse == MAP_USE_CURVE && length == 11 && memcmp( label, "extrapolate", 11 ) == 0;
+    if ( !clamps && !extrapolates )
     {
         return Lowerer_failAt( l, unit, Lowerer_at( l, unit, use ), "not implemented yet: 'edges: %.*s' in the IR, for the map '%.*s'; "
                                "only clamp is%s", (int)length, label, (int)out->length, out->name, mapUse == MAP_USE_CURVE ? ", and extrapolate" : "" );
@@ -2061,6 +2103,7 @@ static bool tryLowerMapAxis( Lowerer *l, uint32_t unit, uint32_t use, const Symb
 
     uint32_t i     = out->axisCount++;
     uint32_t count = Lowerer_value( l, map->unit, grid )->rows;
+    out->extrapolates[i] = extrapolates && count > 1;            // one entry has no segment to go on along
     out->counts[i] = count;
     out->grids[i]  = (double *)Lowerer_allocate( count, sizeof( double ) );
     if ( !Lowerer_list( l, map->unit, grid, 1.0, out->grids[i], count ) ) return Lowerer_failStatic( l, map->unit, grid, "axis" );
@@ -3963,7 +4006,8 @@ static void Ir_appendDriveline( const IrModel *ir, char *buffer, uint32_t size, 
     for ( uint32_t i = 0 ; i < ir->mapCount ; i++ )
     {
         const IrMap *m = &ir->maps[i];
-        Ir_append( buffer, size, used, "map %u %.*s linear %s", i, (int)m->length, m->name, m->extrapolates ? "extrapolate" : "clamp" );
+        Ir_append( buffer, size, used, "map %u %.*s linear %s", i, (int)m->length, m->name, m->extrapolates[0] ? "extrapolate" : "clamp" );
+        if ( m->axisCount == 2 && m->extrapolates[1] != m->extrapolates[0] ) Ir_append( buffer, size, used, " %s", m->extrapolates[1] ? "extrapolate" : "clamp" );
         for ( uint32_t a = 0 ; a < m->axisCount ; a++ )
         {
             Ir_append( buffer, size, used, " in [" );
@@ -4098,8 +4142,12 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
             Ir_append( buffer, size, &used, " rate " );
             Ir_appendNumber( buffer, size, &used, f->rate );
         }
-        Ir_append( buffer, size, &used, " damping " );
-        Ir_appendNumber( buffer, size, &used, f->damping );
+        if ( f->hasDamperCurve ) Ir_append( buffer, size, &used, " damping map %u%s", f->damperCurve, f->lengthFirst ? " length first" : "" );
+        else
+        {
+            Ir_append( buffer, size, &used, " damping " );
+            Ir_appendNumber( buffer, size, &used, f->damping );
+        }
         if ( !f->hasCurve ) Ir_append( buffer, size, &used, " free " );
         if ( !f->hasCurve ) Ir_appendNumber( buffer, size, &used, f->free );
         Ir_append( buffer, size, &used, "\n" );
@@ -4113,6 +4161,7 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
         Ir_appendTriple( buffer, size, &used, s->point );
         Ir_append( buffer, size, &used, " normal " );
         Ir_appendTriple( buffer, size, &used, s->normal );
+        if ( s->hasMap ) Ir_append( buffer, size, &used, " z map %u%s", s->map, s->yFirst ? " y first" : "" );
         Ir_append( buffer, size, &used, " mu " );
         Ir_appendNumber( buffer, size, &used, s->mu );
         Ir_append( buffer, size, &used, "\n" );

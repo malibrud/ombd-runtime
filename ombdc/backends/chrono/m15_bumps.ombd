@@ -1,0 +1,114 @@
+// m15_bumps.ombd -- a test of a tire on uneven ground (D89, D246, Unreal.md U34), not an example.
+//
+// Two wheels are guided over bumps at 2.5 m/s, turning steadily, on sidewalls so stiff that
+// each tire is where its hub is:
+//   - `rolls` goes straight over a ridge, through a valley and over another ridge, on
+//     ground that is level from side to side. On the way it is lifted clear, and lands;
+//   - `leans` is steered by 4 degrees and leans by 3, where the ground twists.
+//
+// Each hub's height follows the ground closely enough to keep its tire pressed. The
+// numbers only choose the case: m15_check.cpp works out from them what each tire reads,
+// with the four circles found by brute force and each bristle followed on its own.
+
+gravity: [0, 0, 0] m/s2;
+
+system m15_bumps {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    rolls_c = (-0.5, -0.5, 0.42);
+    leans_c = (-0.5, 1.45, 0.422);
+  }
+
+  bodies {
+    bRoad   { mass: 1 kg;  cg: (1, 0.5, -1);  inertia: diag(1, 1, 1) kg-m2;  surface: { z: bumps; mu: 0.8; } }
+    rolls_s { mass: 40 kg;  cg: rolls_c;  inertia: diag(1, 1, 1) kg-m2; }
+    rolls_k { mass: 40 kg;  cg: rolls_c;  inertia: diag(1, 1, 1) kg-m2; }
+    rolls_w { mass: 40 kg;  cg: rolls_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    leans_s { mass: 40 kg;  cg: leans_c;  inertia: diag(1, 1, 1) kg-m2; }
+    leans_k { mass: 40 kg;  cg: leans_c;  inertia: diag(1, 1, 1) kg-m2; }
+    leans_w { mass: 40 kg;  cg: leans_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+  }
+
+  maps {
+    bumps = map {
+      in  x: [0, 0.8, 1.3, 1.6, 2.4, 3.0, 4.2] m;
+      in  y: [-1, 0, 1, 2] m;
+      out z: [[     0      0      0      0
+            ;     0      0   0.02  -0.03
+            ;   0.2    0.2   0.15   0.02
+            ;   0.2    0.2   0.24    0.1
+            ;     0      0   0.05   0.16
+            ;  0.15   0.15   0.03   0.08
+            ;     0      0      0      0 ]] m;
+    }
+    along = map { in time: [0, 2] s; out x: [0, 5] m; }
+
+    // each hub's rise from where it starts
+    rolls_up = map {
+      in time: [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65,
+               0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35,
+               1.4, 1.45, 1.5, 1.55, 1.6, 1.65, 1.7, 1.75, 1.8, 1.85, 1.9, 1.95, 2] s;
+      out z:   [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14.7, 64.7, 114.7, 164.7,
+               197.2, 200, 200, 199.3, 176.3, 145.1, 113.8, 82.6, 51.3, 20.1, 38.8, 70.1, 101.3, 170.1,
+               195, 182.9, 137.3, 106.6, 91, 75.4, 59.8, 44.1, 28.5, 12.9, 0, 0, 0] mm;
+    }
+    leans_up = map {
+      in time: [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65,
+               0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35,
+               1.4, 1.45, 1.5, 1.55, 1.6, 1.65, 1.7, 1.75, 1.8, 1.85, 1.9, 1.95, 2] s;
+      out z:   [0, 0, 0, 0, 0, -0.4, -0.8, -1.2, -1.6, -2, -2.3, 19.5, 43, 66.5,
+               95.2, 130.8, 165.7, 176.3, 164.6, 152.5, 140.4, 128.2, 116.1, 104, 93, 83.3, 73.5, 63.7,
+               53.9, 47.5, 42, 36.5, 31.1, 25.6, 20.1, 14.6, 9.2, 3.7, 0, 0, 0] mm;
+    }
+  }
+
+  tires {
+    tRig = tire {
+      pressure:        240 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 1e10, 1e10, 1e10 N/m ; 1e10, 1e10, 1e10 N-m/rad |];  damping: [| 3e6, 3e6, 3e6 N-s/m ; 3e6, 3e6, 3e6 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e7, 5e7] N/m3; }
+    }
+  }
+
+  joints {
+    rolls_x: prismatic, at: rolls_c, axis: [1, 0, 0];
+    rolls_z: prismatic, at: rolls_c, axis: [0, 0, 1];
+    rolls_j: revolute,  at: rolls_c, axis: [0, 1, 0];
+    leans_x: prismatic, at: leans_c, axis: [1, 0, 0];
+    leans_z: prismatic, at: leans_c, axis: [0, 0, 1];
+    leans_j: revolute,  at: leans_c, axis: [-sin(4 deg) * cos(3 deg), cos(4 deg) * cos(3 deg), sin(3 deg)];
+    rolls:   tRig, at: rolls_c;
+    leans:   tRig, at: leans_c;
+  }
+
+  assembly {
+    world <lock>    bRoad;
+    world <rolls_x> rolls_s <rolls_z> rolls_k <rolls_j> rolls_w <rolls> bRoad;
+    world <leans_x> leans_s <leans_z> leans_k <leans_j> leans_w <leans> bRoad;
+  }
+
+  drivers {
+    rolls_x.disp.pos  <- along;
+    rolls_z.disp.pos  <- rolls_up;
+    rolls_j.angle.vel <- 5.68 rad/s;
+    leans_x.disp.pos  <- along;
+    leans_z.disp.pos  <- leans_up;
+    leans_j.angle.vel <- 5.68 rad/s;
+  }
+}
+
+simulation {
+  horizon: 2 s;
+  outputs {
+    update: 5 ms;
+    rolls_x.disp.pos;  rolls_z.disp.pos;  leans_x.disp.pos;  leans_z.disp.pos;
+    rolls.Fx;  rolls.Fy;  rolls.Fz;  rolls.Mz;  rolls.camber;  rolls.loaded_radius;  rolls.patch_length;
+    leans.Fx;  leans.Fy;  leans.Fz;  leans.Mz;  leans.camber;  leans.loaded_radius;  leans.patch_length;
+  }
+}

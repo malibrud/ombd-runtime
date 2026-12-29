@@ -7,7 +7,10 @@
 //
 // Exit status: 0 if it does, 1 if not.
 
+#ifndef HOST_MODEL                           // m15_host.cpp runs this on another model
 #include "m11_free_chrono.h"
+#define HOST_MODEL m11_free
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -18,11 +21,11 @@ using namespace chrono;
 
 int main()
 {
-    ChSystemNSC     system;
-    m11_free::Model model;
-    m11_free::build( system, &model );
-    m11_free::configureSolver( system );
-    m11_free::start( system );
+    ChSystemNSC       system;
+    HOST_MODEL::Model model;
+    HOST_MODEL::build( system, &model );
+    HOST_MODEL::configureSolver( system );
+    HOST_MODEL::start( system );
 
     double worst[2] = {}, most[2] = {};      // of the sums, and of any one body: N s, then N m s
     for ( int step = 0 ; step < 3000 ; step++ )

@@ -1,0 +1,113 @@
+// m15_plane.ombd -- a test of ground given as a map (D91, D246, Unreal.md U34), not an example.
+//
+// One rig three times: a wheel, steered and leaning, that a load presses down and pushes
+// while a torque drives it and then brakes it.
+//   - `flat` is on a surface with one height;
+//   - `level` is on a map whose heights are all the same, over an uneven grid;
+//   - `slope` is on a map that is a sloping plane, and its whole rig is turned with the slope.
+//
+// Without gravity nothing tells the three apart, so what each tire reads must agree, to
+// rounding. The turned rig's numbers are the first one's times a rotation, which takes z to
+// the slope's normal: the slope rises 0.25 along x, and falls 0.12 along y.
+
+gravity: [0, 0, 0] m/s2;
+
+system m15_plane {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    flat_c = (0.0, 0.0, 0.42);
+    level_c = (0.0, 0.0, 0.42);
+    slope_c = (-0.10118161581878891, 0.04856717559301867, 0.40472646327515566);
+  }
+
+  bodies {
+    bFlat  { mass: 1 kg;  cg: (0, 0, 0);  inertia: diag(1, 1, 1) kg-m2;  surface: { z: 0; mu: 0.7; } }
+    bLevel { mass: 1 kg;  cg: (0.3, 0.2, -0.5);  inertia: diag(1, 1, 1) kg-m2;  surface: { z: level_ground; mu: 0.7; } }
+    bSlope { mass: 1 kg;  cg: (-0.4, 0.1, 0.6);  inertia: diag(1, 1, 1) kg-m2;  surface: { z: slope_ground; mu: 0.7; } }
+    flat_s { mass: 20 kg;  cg: flat_c;  inertia: diag(1, 1, 1) kg-m2; }
+    flat_k { mass: 40 kg;  cg: flat_c;  inertia: diag(1, 1, 1) kg-m2; }
+    flat_w { mass: 40 kg;  cg: flat_c;  inertia: diag(1.5, 1.5, 1.5) kg-m2; }
+    level_s { mass: 20 kg;  cg: level_c;  inertia: diag(1, 1, 1) kg-m2; }
+    level_k { mass: 40 kg;  cg: level_c;  inertia: diag(1, 1, 1) kg-m2; }
+    level_w { mass: 40 kg;  cg: level_c;  inertia: diag(1.5, 1.5, 1.5) kg-m2; }
+    slope_s { mass: 20 kg;  cg: slope_c;  inertia: diag(1, 1, 1) kg-m2; }
+    slope_k { mass: 40 kg;  cg: slope_c;  inertia: diag(1, 1, 1) kg-m2; }
+    slope_w { mass: 40 kg;  cg: slope_c;  inertia: diag(1.5, 1.5, 1.5) kg-m2; }
+  }
+
+  maps {
+    level_ground = map { in y: [-0.7, -0.05, 0.02, 0.6] m;  in x: [-1, 0.13, 0.5, 0.52, 2] m;
+                    out z: [[0, 0, 0, 0, 0 ; 0, 0, 0, 0, 0 ; 0, 0, 0, 0, 0 ; 0, 0, 0, 0, 0]] m; }
+    slope_ground = map { in x: [-10, 10] m;  in y: [-10, 10] m;  out z: [[-1.3, -3.7 ; 3.7, 1.3]] m; }
+    turning = map { in time: [0, 0.3, 0.4, 1, 1.1, 2] s;  out torque: [0, 0, 700, 700, -900, -900] N-m; }
+  }
+
+  tires {
+    tRig = tire {
+      pressure:        240 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 6e5, 2e5, 1.4e6 N/m ; 4e4, 6e4, 4e4 N-m/rad |];  damping: [| 900, 700, 1500 N-s/m ; 90, 90, 90 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e7, 5e7] N/m3; }
+    }
+  }
+
+  joints {
+    flat_x: prismatic, at: flat_c, axis: [1.0, 0.0, 0.0];
+    flat_z: prismatic, at: flat_c, axis: [0.0, 0.0, 1.0];
+    flat_j: revolute,  at: flat_c, axis: [-0.052208468483931986, 0.9961969233988566, 0.0697564737441253];
+    flat_f: load,      at: flat_c;
+    flat:   tRig,      at: flat_c;
+    level_x: prismatic, at: level_c, axis: [1.0, 0.0, 0.0];
+    level_z: prismatic, at: level_c, axis: [0.0, 0.0, 1.0];
+    level_j: revolute,  at: level_c, axis: [-0.052208468483931986, 0.9961969233988566, 0.0697564737441253];
+    level_f: load,      at: level_c;
+    level:   tRig,      at: level_c;
+    slope_x: prismatic, at: slope_c, axis: [0.9701425001453319, 0.0, 0.24253562503633297];
+    slope_z: prismatic, at: slope_c, axis: [-0.24090860909235456, 0.11563613236433018, 0.9636344363694183];
+    slope_j: revolute,  at: slope_c, axis: [-0.0395153682051008, 0.997580446040006, -0.0571995572905791];
+    slope_f: load,      at: slope_c;
+    slope:   tRig,      at: slope_c;
+  }
+
+  assembly {
+    world <lock> bFlat;
+    world <lock> bLevel;
+    world <lock> bSlope;
+    world <flat_x> flat_s <flat_z> flat_k <flat_j> flat_w <flat> bFlat;
+    world <flat_f> flat_k;
+    world <level_x> level_s <level_z> level_k <level_j> level_w <level> bLevel;
+    world <level_f> level_k;
+    world <slope_x> slope_s <slope_z> slope_k <slope_j> slope_w <slope> bSlope;
+    world <slope_f> slope_k;
+  }
+
+  drivers {
+    flat_f.force <- [500.0, -300.0, -6000.0] N;
+    flat_j.angle.torque <- turning;
+    level_f.force <- [500.0, -300.0, -6000.0] N;
+    level_j.angle.torque <- turning;
+    slope_f.force <- [1922.109140134863, -991.804286608505, -5626.883747730622] N;
+    slope_j.angle.torque <- turning;
+  }
+}
+
+simulation {
+  horizon: 2 s;
+  outputs {
+    update: 10 ms;
+    flat_x.disp.pos;  flat_z.disp.pos;  flat_j.angle.vel;
+    flat.Fx;  flat.Fy;  flat.Fz;  flat.Mx;  flat.My;  flat.Mz;
+    flat.deflection;  flat.camber;  flat.patch_length;  flat.slide_fraction;
+    level_x.disp.pos;  level_z.disp.pos;  level_j.angle.vel;
+    level.Fx;  level.Fy;  level.Fz;  level.Mx;  level.My;  level.Mz;
+    level.deflection;  level.camber;  level.patch_length;  level.slide_fraction;
+    slope_x.disp.pos;  slope_z.disp.pos;  slope_j.angle.vel;
+    slope.Fx;  slope.Fy;  slope.Fz;  slope.Mx;  slope.My;  slope.Mz;
+    slope.deflection;  slope.camber;  slope.patch_length;  slope.slide_fraction;
+  }
+}

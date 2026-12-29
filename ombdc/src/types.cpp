@@ -2639,6 +2639,64 @@ static bool tryCheckForceMap( Checker *c, Site site, uint32_t value )
                            "and '%.*s' has %s (§4.4, D243)", (int)map->length, map->name, axes == 1 ? "one that isn't a length" : "more than one" );
 }
 
+// A TSDA's `damping:` as a curve (§4.4, D245): the force over how fast p1 and p2
+// move apart, and over the distance between them when a second axis gives it. The
+// axes are told apart by their dimensions (D160).
+static bool tryCheckDampingMap( Checker *c, Site site, uint32_t value )
+{
+    const Symbol *map     = &c->model->symbols[ Checker_mapRoot( c, Checker_info( c, site.unit, value )->symbol ) ];
+    uint32_t      at      = Checker_at( c, site.unit, value );
+    Dimension     length  = ExpectedDimension_value( DIM_LENGTH );
+    Dimension     time    = ExpectedDimension_value( DIM_TIME );
+    Dimension     speed   = Dimension_divide( &length, &time );
+    Dimension     force   = ExpectedDimension_value( DIM_FORCE );
+    uint32_t      axes    = 0;
+    uint32_t      speeds  = 0;
+    uint32_t      lengths = 0;
+    if ( !Dimension_equal( &Checker_value( c, site.unit, value )->dimension, &force ) )
+    {
+        char got[ DIMENSION_TEXT_SIZE ];
+        Dimension_format( &Checker_value( c, site.unit, value )->dimension, got, sizeof( got ) );
+        return Checker_failAt( c, site.unit, at, "a map for 'damping' has a force as its 'out', and that of '%.*s' has dimension %s (§4.4, D245)",
+                               (int)map->length, map->name, got );
+    }
+    for ( uint32_t a = Checker_child( c, map->unit, Checker_mapBlock( c, map ) ) ; a != 0 ; a = Checker_next( c, map->unit, a ) )
+    {
+        if ( Checker_kind( c, map->unit, a ) != NODE_AXIS || !Checker_isIn( c, map->unit, a ) ) continue;
+        Dimension axis = Checker_value( c, map->unit, Checker_axisGrid( c, map->unit, a ) )->dimension;
+        axes++;
+        if      ( Dimension_equal( &axis, &speed ) )  speeds++;
+        else if ( Dimension_equal( &axis, &length ) ) lengths++;
+    }
+    if ( speeds == 1 && speeds + lengths == axes ) return true;
+    return Checker_failAt( c, site.unit, at, "a map for 'damping' has an 'in' axis that is a speed, how fast p1 and p2 move apart, and may have a "
+                           "second that is the length between them; '%.*s' has %u, with %u a speed and %u a length (§4.4, D245)",
+                           (int)map->length, map->name, axes, speeds, lengths );
+}
+
+// A surface's `z:` as a map (§4.10, D91, D246): a height over `x` and `y`. Both are
+// lengths, so only their names tell them apart.
+static bool tryCheckHeightMap( Checker *c, Site site, uint32_t value )
+{
+    const Symbol *map    = &c->model->symbols[ Checker_mapRoot( c, Checker_info( c, site.unit, value )->symbol ) ];
+    Dimension     length = ExpectedDimension_value( DIM_LENGTH );
+    bool          fits   = Dimension_equal( &Checker_value( c, site.unit, value )->dimension, &length );
+    uint32_t      xs     = 0;
+    uint32_t      ys     = 0;
+    for ( uint32_t a = Checker_child( c, map->unit, Checker_mapBlock( c, map ) ) ; a != 0 ; a = Checker_next( c, map->unit, a ) )
+    {
+        if ( Checker_kind( c, map->unit, a ) != NODE_AXIS || !Checker_isIn( c, map->unit, a ) ) continue;
+        uint32_t name = Checker_node( c, map->unit, Checker_child( c, map->unit, a ) )->token;
+        if      ( Checker_tokenIs( c, map->unit, name, "x" ) ) xs++;
+        else if ( Checker_tokenIs( c, map->unit, name, "y" ) ) ys++;
+        else fits = false;
+        fits = fits && Dimension_equal( &Checker_value( c, map->unit, Checker_axisGrid( c, map->unit, a ) )->dimension, &length );
+    }
+    if ( fits && xs == 1 && ys == 1 ) return true;
+    return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "a map for a surface's 'z' has 'in x:' and 'in y:', places on the ground, "
+                           "and an 'out' that is its height there, all three lengths; '%.*s' isn't one (§4.10, D246)", (int)map->length, map->name );
+}
+
 // A tire's `profile:` (§4.9, D111): one `in` axis `y`, a length, and an `out`
 // named `drop`. Its values are checked as the IR is lowered.
 static bool tryCheckProfileMap( Checker *c, Site site, uint32_t value )
@@ -2732,7 +2790,10 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
     {
         return Checker_failAt( c, site.unit, at, "not implemented yet: thresholds that vary, as with the throttle; '%s:' takes a list of speeds (§4.7, D81)", property->name );
     }
-    if ( v->type == TYPE_MAP && ( property == &Catalog_surface.properties[0] || property == &Catalog_surface.properties[1] ) )
+    // The catalog lists one type for a property. These two take a map as well.
+    if ( v->type == TYPE_MAP && property->type == TYPE_SCALAR && property->dimension == DIM_DAMPING ) return tryCheckDampingMap( c, site, value );
+    if ( v->type == TYPE_MAP && property == &Catalog_surface.properties[0] ) return tryCheckHeightMap( c, site, value );
+    if ( v->type == TYPE_MAP && property == &Catalog_surface.properties[1] )
     {
         return Checker_failAt( c, site.unit, at, "not implemented yet: a surface whose '%s' varies from place to place; it takes one value (§4.10, D91)", property->name );
     }

@@ -1,0 +1,9 @@
+unit 1
+125:5 lock lock world -> bGround
+126:5 jCart prismatic world -> bCart
+126:19 jBody prismatic bCart -> bBody
+126:33 jArm revolute bBody -> bArm
+126:46 jSpin revolute bArm -> bWheel
+126:59 tire1 tire bWheel -> bGround
+127:5 spring TSDA bArm -> bBody
+128:5 damper TSDA bArm -> bBody

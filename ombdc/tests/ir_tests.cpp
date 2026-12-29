@@ -343,6 +343,14 @@ static IrCase irCases[] =
       "tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) pressure 240000 radius 0.45 width 0.3 belt mass 18 spin 3 turn 1.5 shear 6 5 mu scale 1.5 "
       "stiffness (1 2 3) ; (4 5 6) damping (0 1 2) ; (3 4 5) profile round" },
 
+    // uneven ground (D246), with its axes in either order
+    { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; in y: [0, 1, 2] m; out z: [[0, 1, 2 ; 3, 4, 5]] mm; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ),
+      "surface 0 on r point (0 0 0) normal (0 0 1) z map 0 mu 1\n"
+      "map 0 q linear clamp in [0 1] in [0 1 2] out [0 0.001 0.002 ; 0.003 0.004 0.005]" },
+    { TEST_TIRE_RIG( "q = map { in y: [0, 1] m; in x: [0, 1, 2] m; out z: [[0, 1, 2 ; 3, 4, 5]] mm; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ),
+      "surface 0 on r point (0 0 0) normal (0 0 1) z map 0 y first mu 1\n"
+      "map 0 q linear clamp in [0 1] in [0 1 2] out [0 0.001 0.002 ; 0.003 0.004 0.005]" },
+
     // a planar joint (D96): z is its normal, and x its axis
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\np: planar, at: (1, 2, 3), normal: [0, 2, 0], axis: [1, 0, 0];\nassembly { world <p> a; }\n}",
       "joint 0 p planar world -> a origin (1 2 3) x (1 0 0) y (0 0 -1) z (0 1 0)" },
@@ -376,6 +384,15 @@ static IrCase irCases[] =
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nq = map { in length: [10, 20] mm; out force: [-5, 0] N; edges: extrapolate; }\nd = TSDA, force: q, damping: 3 N-s/m;\n"
       "c: d, p1: (0, 0, 0), p2: (0, 0, 1);\nassembly { a <c> b; }\n}",
       "force 0 c TSDA a -> b p1 (0 0 0) p2 (0 0 1) force map 0 damping 3\nmap 0 q linear extrapolate in [0.01 0.02] out [-5 0]" },
+
+    // its damper as a curve (D245): over the speed; and over the length first, with a rule for each axis
+    { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nq = map { in v: [-1, 1] m/s; out f: [-5, 7] N; }\n"
+      "r = map { in l: [10, 20] mm, edges: clamp; in v: [-1, 0, 1] m/s; out f: [[-1, 0, 1 ; -2, 0, 2]] kN; edges: extrapolate; }\n"
+      "c: TSDA, damping: q, p1: (0, 0, 0), p2: (0, 0, 1);\nd: TSDA, damping: r, rate: 3 N/m, free: 1 m, p1: (0, 0, 0), p2: (0, 0, 1);\nassembly { a <c> b; a <d> b; }\n}",
+      "force 0 c TSDA a -> b p1 (0 0 0) p2 (0 0 1) rate 0 damping map 0 free 0\n"
+      "force 1 d TSDA a -> b p1 (0 0 0) p2 (0 0 1) rate 3 damping map 1 length first free 1\n"
+      "map 0 q linear clamp in [-1 1] out [-5 7]\n"
+      "map 1 r linear clamp extrapolate in [0.01 0.02] in [-1 0 1] out [-1000 0 1000 ; -2000 0 2000]" },
 
     // a map over time that goes on along its last segment
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nj: prismatic, at: (0, 0, 0), axis: [0, 0, 1];\nassembly { a <j> b; }\nq = map { in time: [0, 1] s; out x: [0, 2] m; edges: extrapolate; }\n"
@@ -466,6 +483,8 @@ static IrErrorCase irErrorCases[] =
       "assembly { world <c> a; }\n}", 4, 1, "the TSDA 'c' gives both 'force' and 'free'" },
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nq = map { in l: [1, 2] m; out f: [-5, 0] N; edges: error; }\nc: TSDA, force: q, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
       "assembly { world <c> a; }\n}", 4, 17, "not implemented yet: 'edges: error' in the IR, for the map 'q'; only clamp is, and extrapolate" },
+    { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; in y: [0, 1] m; out z: [[0, 1 ; 2, 3]] m; edges: extrapolate; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 3, 85,
+      "not implemented yet: 'edges: extrapolate' in the IR, for the map 'q'; only clamp is" },
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\ncoil = TSDA, rate: 1 N/m;\nc: coil, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
       "assembly { world <c> a; }\n}", 4, 1, "the TSDA 'c' gives 'rate' without 'free'; a spring needs its free length (D158)" },
     { "system s { units: m; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nc: TSDA, damping: 1 N-s/m, free: 1 m, p1: (0, 0, 1) m, p2: (0, 0, 0) m;\n"
@@ -711,5 +730,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "wheeled/tire_slope" );
     test_goldenIr( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenIr( examplesDir, goldenDir, "wheeled/rear_suspension" );
+    test_goldenIr( examplesDir, goldenDir, "wheeled/bump_rig" );
     ut_endModule();
 }

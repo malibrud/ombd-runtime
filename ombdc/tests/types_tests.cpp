@@ -796,8 +796,29 @@ static TypeErrorCase typeErrorCases[] =
       "the units of '+' must agree, and these are L M T-2 and L (§3.4)" },
     { TEST_TIRE_RIG( "q = map { in x: [-150, 150] mm; out drop: [0, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
       "'profile' takes a map with 'in y:', the distance to the side of the tire's middle, and 'out drop:', how much less the radius is there, both lengths; 'q' isn't one (§4.9, D111)" },
+    // uneven ground (D246): its axes are named, and all of it is lengths
     { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; out z: [0, 1] m; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 3, 85,
-      "not implemented yet: a surface whose 'z' varies from place to place; it takes one value (§4.10, D91)" },
+      "a map for a surface's 'z' has 'in x:' and 'in y:', places on the ground, and an 'out' that is its height there, all three lengths; 'q' isn't one (§4.10, D246)" },
+    { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; in w: [0, 1] m; out z: [[0, 1 ; 2, 3]] m; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 3, 85,
+      "a map for a surface's 'z' has 'in x:' and 'in y:', places on the ground, and an 'out' that is its height there, all three lengths; 'q' isn't one (§4.10, D246)" },
+    { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; in y: [0, 1] s; out z: [[0, 1 ; 2, 3]] m; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 3, 85,
+      "a map for a surface's 'z' has 'in x:' and 'in y:', places on the ground, and an 'out' that is its height there, all three lengths; 'q' isn't one (§4.10, D246)" },
+    { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; in y: [0, 1] m; out z: [[0, 1 ; 2, 3]] N; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 3, 85,
+      "a map for a surface's 'z' has 'in x:' and 'in y:', places on the ground, and an 'out' that is its height there, all three lengths; 'q' isn't one (§4.10, D246)" },
+    { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; in y: [0, 1] m; out mu: [[0, 1 ; 1, 1]]; }\n", "surface: { z: 0; mu: q; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 3, 92,
+      "not implemented yet: a surface whose 'mu' varies from place to place; it takes one value (§4.10, D91)" },
+
+    // a damper's curve (D245): its axes are told apart by their units
+    { "system s {\nunits: m;\naxes: FLU;\nq = map { in t: [0, 1] s; out f: [0, 1] N; }\nc: TSDA, damping: q, p1: (0, 0, 0), p2: (0, 0, 1);\n}", 5, 19,
+      "a map for 'damping' has an 'in' axis that is a speed, how fast p1 and p2 move apart, and may have a second that is the length between them; 'q' has 1, with 0 a speed and 0 a length (§4.4, D245)" },
+    { "system s {\nunits: m;\naxes: FLU;\nq = map { in l: [0, 1] m; out f: [0, 1] N; }\nc: TSDA, damping: q, p1: (0, 0, 0), p2: (0, 0, 1);\n}", 5, 19,
+      "a map for 'damping' has an 'in' axis that is a speed, how fast p1 and p2 move apart, and may have a second that is the length between them; 'q' has 1, with 0 a speed and 1 a length (§4.4, D245)" },
+    { "system s {\nunits: m;\naxes: FLU;\nq = map { in v: [0, 1] m/s; in w: [0, 1] m/s; out f: [[0, 1 ; 2, 3]] N; }\nc: TSDA, damping: q, p1: (0, 0, 0), p2: (0, 0, 1);\n}", 5, 19,
+      "a map for 'damping' has an 'in' axis that is a speed, how fast p1 and p2 move apart, and may have a second that is the length between them; 'q' has 2, with 2 a speed and 0 a length (§4.4, D245)" },
+    { "system s {\nunits: m;\naxes: FLU;\nq = map { in v: [0, 1] m/s; in w: [0, 1] rad; out f: [[0, 1 ; 2, 3]] N; }\nc: TSDA, damping: q, p1: (0, 0, 0), p2: (0, 0, 1);\n}", 5, 19,
+      "a map for 'damping' has an 'in' axis that is a speed, how fast p1 and p2 move apart, and may have a second that is the length between them; 'q' has 2, with 1 a speed and 0 a length (§4.4, D245)" },
+    { "system s {\nunits: m;\naxes: FLU;\nq = map { in v: [0, 1] m/s; out f: [0, 1] N-s/m; }\nc: TSDA, damping: q, p1: (0, 0, 0), p2: (0, 0, 1);\n}", 5, 19,
+      "a map for 'damping' has a force as its 'out', and that of 'q' has dimension M T-1 (§4.4, D245)" },
 };
 
 static void test_typeErrorCases( void )
@@ -911,5 +932,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "wheeled/tire_slope" );
     test_goldenTypes( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenTypes( examplesDir, goldenDir, "wheeled/rear_suspension" );
+    test_goldenTypes( examplesDir, goldenDir, "wheeled/bump_rig" );
     ut_endModule();
 }

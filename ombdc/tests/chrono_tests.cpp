@@ -76,6 +76,17 @@ static ChronoCase chronoCases[] =
       "    model->d->RegisterForceFunctor( chrono_types::make_shared<CurvedSpring>( Spring_1, 0 /* N s/m */ ) );\n"
       "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );" },
 
+    // a TSDA whose damper is a curve (D245) is a load. Its forces go in by length and then speed, whichever axis came first
+    { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " b " TEST_IR_BODY " }\nq = map { in v: [-1, 0, 1] m/s; in l: [1, 2] m, edges: clamp; out f: [[-5, -6 ; 0, 0 ; 7, 8]] N; edges: extrapolate; }\n"
+      "c: TSDA, rate: 3 N/m, free: 2 m, damping: q, p1: (0, 0, 1), p2: (0, 0, 0);\nassembly { world <c> a; }\n}",
+      "    std::shared_ptr<chrono::ChLoadCustomMultiple> c;  // TSDA, world -> a\n"
+      "double Spring_0( double length ) { return 3 * ( length - 2 ); }\n"
+      "const double Shock_0_lengths[] = { 1, 2 };\n"
+      "const double Shock_0_speeds[] = { -1, 0, 1 };\n"
+      "const double Shock_0_forces[] =\n{\n    -5, 0, 7,\n    -6, 0, 8,\n};\n"
+      "const ShockCurve Shock_0 = { Shock_0_lengths, Shock_0_speeds, Shock_0_forces, 2, 3, false, true };\n"
+      "    model->loads->Add( model->c );" },
+
     // a body's inertia is its diagonal, then xy xz yz; the world is body 0
     { "system s { units: m; axes: FLU;\nbodies { a { mass: 2 kg; cg: (1, 2, 3); inertia: [[1 4 5; 4 2 6; 5 6 3]] kg-m2; } }\n}",
       "namespace s {\n"
@@ -687,5 +698,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "wheeled/tire_slope" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/rear_suspension" );
+    test_goldenChrono( examplesDir, goldenDir, "wheeled/bump_rig" );
     ut_endModule();
 }
