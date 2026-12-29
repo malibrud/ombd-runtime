@@ -135,7 +135,7 @@ static ChronoCase chronoCases[] =
       "    s->s5 = sin( s->s4 );\n"
       "    s->s6 = s->s1 * s->s5;\n"
       "double Driver_0( const Model *model, double t )\n"
-      "    return s.s6;\n"
+      "    return s->s6;\n"
       "    std::shared_ptr<chrono::ChLinkMotorRotationAngle> j;  // revolute, world -> a; driven at .pos\n"
       "    model->j = chrono_types::make_shared<ChLinkMotorRotationAngle>();\n"
       "    driver0->SetFunction( [model]( double t ) { return Driver_0( model, t ); } );\n"
@@ -195,7 +195,7 @@ static ChronoCase chronoCases[] =
       "// e.torque: the map q, N m, over throttle and spin (rad/s); e.throttle <- #1\n"
       "    static const double columns[] = { 0, 100 };\n"
       "    static const double values[]  = { 0, -1,  10, 0 };\n"
-      "    return Map_lookup( rows, 2, columns, 2, values, s.s1, spin );\n"
+      "    return Map_lookup( rows, 2, columns, 2, values, s->s1, spin );\n"
       "    model->e_crank->SetInertia( 0.1 );  // kg m2\n"
       "    model->g_output->SetInertia( 1e-06 );  // kg m2: massless, but Chrono ignores a zero (U23)\n"
       "    system.AddShaft( model->g_output );\n"
@@ -214,7 +214,7 @@ static ChronoCase chronoCases[] =
       "e.throttle <- loads;\n}",
       "    double loads = 0;\n"
       "    std::shared_ptr<chrono::ChLoadContainer> loads_2;\n"
-      "    return Map_lookup( rows, 2, columns, 2, values, spin, s.s1 );\n"
+      "    return Map_lookup( rows, 2, columns, 2, values, spin, s->s1 );\n"
       "    model->loads_2->Add( model->e );" },
 
     // a differential (U25): its own shafts and gears in a struct, built from the shafts it joins, its case and both axes
@@ -254,7 +254,7 @@ static ChronoCase chronoCases[] =
       "struct StickSlip\n"
       "struct BrakeLoad : public ChLoadCustomMultiple\n"
       "double Brake_0( const Model *model, double t )\n"
-      "    return s.s1;\n"
+      "    return s->s1;\n"
       "    system.Add( model->loads );\n"
       "    model->d = chrono_types::make_shared<BrakeLoad>( model, model->a, model->world, ChVector3d( 0, 1, 0 ), 5 /* N m */, Brake_0 );\n"
       "    model->loads->Add( model->d );\n"
@@ -328,7 +328,7 @@ static ChronoCase chronoCases[] =
       "    s->s1 = model->l;\n"
       "struct GearLoad : public ChLoadCustomMultiple\n"
       "    static const double ratios[] = { 3, 1.5 };  // of gear 1 on\n"
-      "    return ratios[(int)s.s1 - 1];\n"
+      "    return ratios[(int)s->s1 - 1];\n"
       "    all.push_back( &static_cast<GearLoad &>( *model->g ).friction );\n"
       "    static const double up[]   = { 6.283185307179586 };\n"
       "    return Shift_take( gear, s.s2, up, down, 1 );\n"
@@ -357,7 +357,7 @@ static ChronoCase chronoCases[] =
       "    s->s8 = Pid_limit( Pid_1, Pid_1.kp * ( s->s1 - s->s7 ) + model->d->GetPosDt() );\n"
       "struct PidLoad : public ChLoadCustom\n"
       "double Pid_1_error( const Model *model, double t )\n"
-      "    return s.s1 - s.s7;\n"
+      "    return s->s1 - s->s7;\n"
       "    if ( due[0] && Pid_take( Pid_0, 0.01, s.s4, s.s3, &model->c ) ) changed = true;\n"
       "    model->loads->Add( chrono_types::make_shared<PidLoad>( model, model->d, Pid_1, Pid_1_error ) );\n"
       "    hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );" },
@@ -385,8 +385,8 @@ static ChronoCase chronoCases[] =
       "double Map_extrapolate( const double *grid, const double *values, int count, double x )\n"
       "// t's insert: the map q, N, over how far the tire is squashed at the wheel, m\n"
       "    static const double curve[2][3] = { { 0, 0.1, 0.12 }, { 0, 0, 5000 } };\n"
-      "    PatchLoad press( const PatchState &was, const PatchPlace &place, double insert, PatchState *now ) const\n"
-      "                double limit = grip * 1.5 * pressure * crowd * ( 1 - u * u );\n"
+      "    PatchLoadOf<Real> press( const PatchState &was, const PatchPlaceOf<Real> &place, const Real &insert, PatchState *now ) const\n"
+      "            if ( valueOf( whole ) > 0 ) press = pressure + insert / whole;\n"
       "                                std::static_pointer_cast<ChLoadable>( parts.wheel ) ),\n"
       "            load_Q.segment( 12, 3 ) = push.eigen();\n"
       "            load_Q.segment( 6, 3 )  = ( -push ).eigen();" },
@@ -527,6 +527,46 @@ static void test_chronoCases( void )
         test_freeUnits( units, count );
     }
     ut_endModule();
+}
+
+// A law evaluates the signals it reads, and what they are worked out from, and the checked
+// ones, whose failure ends a run (D73). It leaves the rest of the graph alone (U36).
+static void test_chronoReads( void )
+{
+    const char *text = "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
+                       "w = 2 rad/s;\nz = 7 * time;\nq = 1 / time;\nj.angle.pos <- w * time;\n}\nsimulation { outputs { z; q; } }";
+    Unit         units[2];
+    Model        model;
+    IrModel      ir;
+    LoadError    error;
+    BackendError backendError;
+    bool         loaded = false, lowered = false;
+    uint32_t     count  = test_makeModelUnits( units, text );
+    bool         ok     = count > 0 && test_lower( units, count, &model, &ir, &error, &loaded, &lowered ) && tryCheckChrono( &ir, &backendError );
+    bool         used = false, checked = false, rest = true, whole = false;
+    if ( ok )
+    {
+        char *file = test_chronoFile( &ir, "test.ombd" );
+        whole      = strstr( file, " = 7;\n" ) != NULL;            // outputs() still reads them all
+        char *law  = strstr( file, "double Driver_0(" );
+        char *end  = law != NULL ? strstr( law, "\n}\n" ) : NULL;
+        if ( end != NULL )
+        {
+            *end    = '\0';
+            used    = strstr( law, " = 2;\n" ) != NULL;
+            checked = strstr( law, "Signal_require( " ) != NULL;
+            rest    = strstr( law, " = 7;\n" ) != NULL;
+        }
+        free( file );
+    }
+    ut_beginModule( "What a law reads" );
+    ut_reportTestResult( ok && whole && used, "a law evaluates the signals it reads" );
+    ut_reportTestResult( ok && checked, "and the ones that may not be undefined" );
+    ut_reportTestResult( ok && !rest, "and no others" );
+    ut_endModule();
+    if ( lowered ) IrModel_free( &ir );
+    if ( loaded )  Model_free( &model );
+    test_freeUnits( units, count );
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -694,6 +734,7 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
 {
     test_chronoEngineOnlyCases();
     test_chronoCases();
+    test_chronoReads();
     test_chronoErrorCases();
 
     ut_beginModule( "Golden Chrono files" );

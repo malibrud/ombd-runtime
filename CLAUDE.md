@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U35) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U36) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -109,8 +109,8 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
 - **M10 (U29).** `backends\chrono\m10.bat` runs SpeedHold, the first `pid`, against its closed form, and
   `Examples\wheeled\rear_driveline.ombd` twice: with its experiment, and alone with `m10_idle_sim.ombd`. It also runs
   three test-only models: `m10_sampled.ombd` against an exact solution, `m10_limits.ombd` against a separate
-  integration, and `m10_light.ombd`, a slipping gearbox whose input weighs nothing, likewise. It takes about two
-  minutes, with its slow runs in parallel. Don't replace `PidLoad`'s `AT_LIMIT` with a plain switch: an output that
+  integration, and `m10_light.ombd`, a slipping gearbox whose input weighs nothing, likewise. It takes about a minute,
+  with its slow runs in parallel. Don't replace `PidLoad`'s `AT_LIMIT` with a plain switch: an output that
   stays at its limit would flip at every iteration.
 - **M11 (U30).** `backends\chrono\m11.bat` runs `Examples\wheeled\tire_slope.ombd`, the first tire, against a separate
   integration of the whole rig. It also runs five test-only models: `m11_press.ombd`, wheels at rest; `m11_slip.ombd`, steady
@@ -119,14 +119,14 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   bristles between grid points with straight lines: each step would lose some of the bend, at any step size.
 - **M12 (U31).** `backends\chrono\m12.bat` runs `Examples\wheeled\hmmwv.ombd`, the first whole vehicle, on four drives chosen
   through `--input` (at rest, launch, braking, a steady turn). `m12_check.cpp` checks each layer against its own calculation. It also
-  runs `m12_corner.ombd`, a test-only model of both suspensions, against the linkages solved from their points. It takes about two
-  minutes, at 2 ms, with its runs in parallel. The emitted model's own experiment, `hmmwv_sim.ombd`, runs too.
+  runs `m12_corner.ombd`, a test-only model of both suspensions, against the linkages solved from their points. It takes about half a minute, at 2 ms,
+  with its runs in parallel. The emitted model's own experiment, `hmmwv_sim.ombd`, runs too.
 - **M13 (U32).** `backends\chrono\m13.bat` runs `Examples\wheeled\rear_suspension.ombd`, TACOM report 13337's static test, in six load
   cases, and four test-only models of joint loads (`m13_joints.ombd`, `m13_switch.ombd`, `m13_driven.ombd`) and of applied loads and curved
   springs (`m13_free.ombd`), against closed forms and for zero momentum. `m13_loop.ombd` must be refused. It takes about 20 seconds.
   Don't remove `findReactions`: without it a joint's load is wrong just after a controller's change.
 - **M14 (U33).** `backends\chrono\m14.bat` runs `Examples\wheeled\m1037.ombd`, the report's whole vehicle coasting on the flat, at 2 ms and
-  1 ms, and compares where it settles with a statics solution and with the report's plots. It takes about a minute. The rear tires' side
+  1 ms, and compares where it settles with a statics solution and with the report's plots. It takes about 15 seconds. The rear tires' side
   force is nearly twice the report's: that is OMBD's tire, and isn't to be fitted away.
 - **M15 (U34).** `backends\chrono\m15.bat` runs `Examples\wheeled\bump_rig.ombd`, the first uneven ground (D246) and the first shock on a
   measured curve (D245), against a separate integration and itself at half the step. It also runs four test-only models:
@@ -138,7 +138,15 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   run-flat inserts (D247), against its own forces worked out again and itself at half the step. `tacom_course` compares it with the report over
   the first bump. It also runs four test-only models: `m16_rig.ombd`, one corner at the course's speed, against a separate integration;
   `m16_press.ombd` and `m16_slide.ombd`, against closed forms; and `m16_free.ombd`, for zero momentum, through `m16_host.cpp`. It takes about
-  two minutes, with its runs in parallel. Don't fit the tire to the report's plots: the report's tire pushes straight up on a slope.
+  a minute, with its runs in parallel. Don't fit the tire to the report's plots: the report's tire pushes straight up on a slope.
+- **M17 (U36).** `backends\chrono\m17.bat` checks what makes the emitted code fast, through `m17_host.cpp`, a host over the engine layer alone:
+  both vehicles against Chrono's SparseQR, the tread's slopes against differences, the solver alone on small matrices, and
+  `m17_redundant.ombd`, a test-only swing with redundant joints. `hmmwv` must be 8 times faster than with SparseQR; the step times are
+  printed, not judged. It takes about two and a half minutes. Run it with nothing else running: it measures time.
+- **Speed (U36): what not to undo.** `OrderedLU` in every model keeps its elimination order. Don't take out its check on each solution: a pivot
+  does vanish in mid-run, and nothing else notices. Don't put it back to `ChSolverSparseQR`: that is 20 times slower.
+  - The tire's force law is one template, run on `double` and on `Slope`. Change the law there, never in a second copy.
+  - A law calls `ChronoEmit_read` for the signals it reads, not `Signals_evaluate`, which works out the whole graph, tires and all.
 - **`validation/tacom_static.cpp`, `tacom_flat.cpp` and `tacom_course.cpp`** compare M13's six runs, M14's one and M16's one with the report. They
   read only `ombd_run`'s CSVs, so a new back end runs them as they are. Keep every engine out of them and of `tacom.h`, which they share: a change
   to it means running all three. The static report's two "slips" are its own, and aren't judged.

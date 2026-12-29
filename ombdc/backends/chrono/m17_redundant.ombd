@@ -1,0 +1,48 @@
+// m17_redundant.ombd -- a test of the solver's way out (Unreal.md U36), not an example.
+//
+// A swing: a seat on two equal arms. All four of its hinges are parallel, so between them they hold
+// more than they need to, and the matrix of the equations is singular. The reference solver finds no
+// order to eliminate it in, and leaves it to SparseQR.
+//
+// The seat never turns, so the swing is a pendulum. m17_check integrates it separately.
+
+gravity: [0, 0, -9.81] m/s2;
+
+system m17_redundant {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    front_top = (0.5, 0, 1);
+    rear_top  = (-0.5, 0, 1);
+    front_low = front_top + [0.6, 0, -0.8];
+    rear_low  = rear_top + [0.6, 0, -0.8];
+  }
+
+  bodies {
+    bFront { mass: 2 kg;  cg: front_top + [0.3, 0, -0.4];  inertia: diag(0.2, 0.2, 0.01) kg-m2; }
+    bRear  { mass: 2 kg;  cg: rear_top + [0.3, 0, -0.4];   inertia: diag(0.2, 0.2, 0.01) kg-m2; }
+    bSeat  { mass: 5 kg;  cg: (0.6, 0, 0.1);               inertia: diag(0.1, 0.4, 0.4) kg-m2; }
+  }
+
+  joints {
+    jFrontTop: revolute, at: front_top, axis: [0, 1, 0];
+    jRearTop:  revolute, at: rear_top,  axis: [0, 1, 0];
+    jFrontLow: revolute, at: front_low, axis: [0, 1, 0];
+    jRearLow:  revolute, at: rear_low,  axis: [0, 1, 0];
+  }
+
+  assembly {
+    world <jFrontTop> bFront <jFrontLow> bSeat;
+    world <jRearTop>  bRear  <jRearLow>  bSeat;
+  }
+}
+
+simulation {
+  horizon: 5 s;
+  outputs {
+    update: 10 ms;
+    bSeat.cg.pos;
+  }
+}

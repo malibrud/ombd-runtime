@@ -66,6 +66,15 @@ void build( chrono::ChSystem &system, Model *model );
 // or a continuous pid may fail to converge as it reaches its limit (U29).
 void configureSolver( chrono::ChSystem &system );
 
+// How often that solver has looked for an order to eliminate the matrix in, once if
+// all goes well, and how often it has had to fall back on SparseQR, which is slow
+// but copes with redundant joints (U36). Zeros if the system has another solver.
+struct SolverCounts
+{
+    long long orders = 0, fallbacks = 0;
+};
+SolverCounts solverCounts( chrono::ChSystem &system );
+
 // The starting state's accelerations. Call it once, after build() and any
 // change to the starting position, before the first step: HHT reads them,
 // and left at zero the whole run lags by half a step (U21).
@@ -84,7 +93,10 @@ void outputs( const Model *model, double t, double values[] );
 
 #include "speedHold_chrono.h"
 
+#include <algorithm>
+#include <limits.h>
 #include <math.h>
+#include <vector>
 
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/timestepper/ChTimestepperHHT.h"
@@ -192,9 +204,13 @@ double Engine_0( const Model *model, double t, double spin )
     static const double rows[]    = { 0, 1 };
     static const double columns[] = { 0, 628.3185307179587 };
     static const double values[]  = { -40, -40,  160, 160 };
-    Signals s;
-    Signals_evaluate( model, t, &s );
-    return Map_lookup( rows, 2, columns, 2, values, s.s3, spin );
+    Signals all, *s = &all;
+    (void)model;
+    (void)t;
+    s->s1 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s2 = 157.07963267948966;
+    s->s3 = Pid_limit( Pid_0, Pid_0.kp * ( s->s2 - s->s1 ) + model->governor->GetPosDt() );
+    return Map_lookup( rows, 2, columns, 2, values, s->s3, spin );
 }
 
 // A continuous pid's integral, solved along with the motion (D70, D235). It's the
@@ -266,9 +282,12 @@ struct PidLoad : public ChLoadCustom
 // governor's error: its setpoint #2 less its input #1
 double Pid_0_error( const Model *model, double t )
 {
-    Signals s;
-    Signals_evaluate( model, t, &s );
-    return s.s2 - s.s1;
+    Signals all, *s = &all;
+    (void)model;
+    (void)t;
+    s->s1 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s2 = 157.07963267948966;
+    return s->s2 - s->s1;
 }
 
 }  // namespace
@@ -352,9 +371,299 @@ void build( ChSystem &system, Model *model )
     model->loads->Add( chrono_types::make_shared<PidLoad>( model, model->governor, Pid_0, Pid_0_error ) );
 }
 
+namespace {
+
+// The solver. A model's matrix keeps its pattern from one iteration to the next,
+// and most of a sparse solver's time goes into finding a good order to eliminate
+// it in. This one finds the order once, by the pivots' size and by how few new
+// entries they make, and then only redoes the numbers. Each solution is checked
+// against the matrix itself: a poor one gets a new order, and if that doesn't
+// help, as when joints are redundant and the matrix is singular, SparseQR. It then
+// searches for an order again after 1, 3, 7 and at last every 63 factorizations.
+struct OrderedLU : public ChDirectSolverLS
+{
+    typedef Eigen::SparseQR<ChSparseMatrix, Eigen::COLAMDOrdering<int>> Fallback;
+
+    SolverCounts           counts;
+    int                    n = 0;
+    std::vector<int>       starts, columns;       // the pattern the order was found for, by rows
+    std::vector<int>       rowAt, columnAt;       // which row and column are eliminated at each step
+    std::vector<int>       position;              // each entry's column, as a step
+    std::vector<int>       first, pivot, column;  // the factors' rows: L before the pivot, U from it on
+    std::vector<double>    value, work;
+    std::vector<double>    full;                  // the matrix, in full, while an order is sought
+    std::vector<char>      there;
+    ChVectorDynamic<>      residual, scale, moved;
+    std::unique_ptr<Fallback> qr;
+    bool                   ordered = false, fallen = false;
+    int                    pause = 0, rest = 0;   // after a search in vain, factorizations before the next
+
+    // Whether the matrix still has the pattern the order was found for.
+    bool samePattern() const
+    {
+        int count = (int)m_mat.nonZeros();
+        return n == (int)m_mat.rows() && (int)columns.size() == count
+            && std::equal( starts.begin(), starts.end(), m_mat.outerIndexPtr() )
+            && std::equal( columns.begin(), columns.end(), m_mat.innerIndexPtr() );
+    }
+
+    // Eliminate the matrix once, choosing each pivot (Markowitz): among those within a
+    // factor of 20 of the largest in their column, the one that can make the fewest new
+    // entries. The sparsest rows and columns are looked at first, and the rest only while
+    // they could do better, as a pivot may vanish in mid-run, and a new order must not
+    // hold up a step for long. False if the matrix is singular.
+    bool findOrder()
+    {
+        const double small = 1e-11;               // of a row's largest entry: rounding, not a pivot
+        counts.orders++;
+        n = (int)m_mat.rows();
+        starts.assign( m_mat.outerIndexPtr(), m_mat.outerIndexPtr() + n + 1 );
+        columns.assign( m_mat.innerIndexPtr(), m_mat.innerIndexPtr() + m_mat.nonZeros() );
+
+        full.assign( (size_t)n * n, 0 );
+        there.assign( (size_t)n * n, 0 );
+        std::vector<std::vector<int>> row( n ), inColumn( n ), lower( n ), upper( n );   // the first two of what is left
+        for ( int i = 0 ; i < n ; i++ )
+        {
+            double most = 0;
+            for ( int k = starts[i] ; k < starts[i + 1] ; k++ ) most = fmax( most, fabs( m_mat.valuePtr()[k] ) );
+            if ( !( most > 0 ) || !isfinite( most ) ) return false;
+            for ( int k = starts[i] ; k < starts[i + 1] ; k++ )
+            {
+                size_t at = (size_t)i * n + columns[k];
+                full[at]  = m_mat.valuePtr()[k] / most;
+                there[at] = 1;
+                row[i].push_back( columns[k] );
+                inColumn[columns[k]].push_back( i );
+            }
+        }
+
+        std::vector<int> stepOf( n, -1 ), rowsLeft( n ), columnsLeft( n );
+        for ( int i = 0 ; i < n ; i++ ) rowsLeft[i] = columnsLeft[i] = i;
+        rowAt.assign( n, -1 );
+        columnAt.assign( n, -1 );
+        for ( int s = 0 ; s < n ; s++ )
+        {
+            long long fewest = LLONG_MAX;
+            double    size   = 0;
+            auto look = [&]( int i, int j )
+            {
+                double    here = fabs( full[(size_t)i * n + j] );
+                long long made = (long long)( row[i].size() - 1 ) * (long long)( inColumn[j].size() - 1 );
+                if ( here <= small || made > fewest || ( made == fewest && here <= size ) ) return;
+                for ( int other : inColumn[j] )
+                {
+                    if ( here < 0.05 * fabs( full[(size_t)other * n + j] ) ) return;
+                }
+                fewest = made;
+                size   = here;
+                rowAt[s]    = i;
+                columnAt[s] = j;
+            };
+            // Past this many entries in both its row and its column, no pivot makes fewer.
+            for ( size_t many = 1 ; many <= (size_t)( n - s ) && fewest > (long long)( ( many - 1 ) * ( many - 1 ) ) ; many++ )
+            {
+                for ( int i : rowsLeft )
+                {
+                    if ( row[i].size() != many ) continue;
+                    for ( int j : row[i] ) look( i, j );
+                }
+                for ( int j : columnsLeft )
+                {
+                    if ( inColumn[j].size() != many ) continue;
+                    for ( int i : inColumn[j] ) look( i, j );
+                }
+            }
+            if ( rowAt[s] < 0 ) return false;
+
+            int p = rowAt[s], c = columnAt[s];
+            stepOf[c] = s;
+            upper[p]  = row[p];
+            rowsLeft.erase( std::find( rowsLeft.begin(), rowsLeft.end(), p ) );
+            columnsLeft.erase( std::find( columnsLeft.begin(), columnsLeft.end(), c ) );
+            for ( int j : row[p] ) inColumn[j].erase( std::find( inColumn[j].begin(), inColumn[j].end(), p ) );
+            for ( int i : inColumn[c] )
+            {
+                size_t at    = (size_t)i * n;
+                double times = full[at + c] / full[(size_t)p * n + c];
+                lower[i].push_back( s );
+                row[i].erase( std::find( row[i].begin(), row[i].end(), c ) );
+                for ( int j : row[p] )
+                {
+                    if ( j == c ) continue;
+                    if ( !there[at + j] )
+                    {
+                        row[i].push_back( j );
+                        inColumn[j].push_back( i );
+                    }
+                    there[at + j] = 1;
+                    full[at + j] -= times * full[(size_t)p * n + j];
+                }
+            }
+        }
+
+        // The factors' pattern, in the order found.
+        first.assign( 1, 0 );
+        pivot.assign( n, 0 );
+        column.clear();
+        for ( int s = 0 ; s < n ; s++ )
+        {
+            std::vector<int> &u = upper[rowAt[s]];
+            for ( int &j : u ) j = stepOf[j];
+            std::sort( u.begin(), u.end() );
+            column.insert( column.end(), lower[rowAt[s]].begin(), lower[rowAt[s]].end() );
+            pivot[s] = (int)column.size();
+            column.insert( column.end(), u.begin(), u.end() );
+            first.push_back( (int)column.size() );
+        }
+        position.resize( columns.size() );
+        for ( size_t k = 0 ; k < columns.size() ; k++ ) position[k] = stepOf[columns[k]];
+        value.assign( column.size(), 0 );
+        work.assign( n, 0 );
+        return true;
+    }
+
+    // The numbers alone, row by row, in the order found.
+    void eliminate()
+    {
+        const double *entry = m_mat.valuePtr();
+        for ( int s = 0 ; s < n ; s++ )
+        {
+            int row = rowAt[s];
+            for ( int k = starts[row] ; k < starts[row + 1] ; k++ ) work[position[k]] = entry[k];
+            for ( int k = first[s] ; k < pivot[s] ; k++ )
+            {
+                int    c     = column[k];
+                double times = work[c] / value[pivot[c]];
+                work[c] = times;
+                if ( times == 0 ) continue;
+                for ( int m = pivot[c] + 1 ; m < first[c + 1] ; m++ ) work[column[m]] -= times * value[m];
+            }
+            for ( int k = first[s] ; k < first[s + 1] ; k++ )
+            {
+                value[k]        = work[column[k]];
+                work[column[k]] = 0;
+            }
+        }
+    }
+
+    // m_sol += what the factors give for this right side.
+    void substitute( const ChVectorDynamic<> &right )
+    {
+        moved.resize( n );
+        for ( int s = 0 ; s < n ; s++ )
+        {
+            double sum = right[rowAt[s]];
+            for ( int k = first[s] ; k < pivot[s] ; k++ ) sum -= value[k] * moved[column[k]];
+            moved[s] = sum;
+        }
+        for ( int s = n - 1 ; s >= 0 ; s-- )
+        {
+            double sum = moved[s];
+            for ( int k = pivot[s] + 1 ; k < first[s + 1] ; k++ ) sum -= value[k] * moved[column[k]];
+            moved[s] = sum / value[pivot[s]];
+        }
+        for ( int s = 0 ; s < n ; s++ ) m_sol[columnAt[s]] += moved[s];
+    }
+
+    // How far m_sol is from solving each equation, against the size of its terms.
+    double error()
+    {
+        double worst = 0;
+        residual.resize( n );
+        for ( int i = 0 ; i < n ; i++ )
+        {
+            double sum = m_rhs[i], size = fabs( m_rhs[i] );
+            for ( int k = starts[i] ; k < starts[i + 1] ; k++ )
+            {
+                double term = m_mat.valuePtr()[k] * m_sol[columns[k]];
+                sum  -= term;
+                size += fabs( term );
+            }
+            residual[i] = sum;
+            if ( !( size < INFINITY ) ) return INFINITY;
+            if ( fabs( sum ) > worst * size ) worst = fabs( sum ) / size;
+        }
+        return worst;
+    }
+
+    bool solveOrdered()
+    {
+        const double good = 1e-11;
+        m_sol.setZero( n );
+        substitute( m_rhs );
+        if ( error() <= good ) return true;
+        substitute( ChVectorDynamic<>( residual ) );       // refine it once
+        return error() <= good;
+    }
+
+    bool FactorizeMatrix( bool ) override
+    {
+        fallen = false;
+        if ( !samePattern() ) ordered = false, pause = rest = 0;
+        if ( !ordered && rest > 0 )
+        {
+            rest--;
+            fallBack();
+            return true;
+        }
+        if ( !ordered ) ordered = findOrder();
+        if ( ordered ) eliminate();
+        else           giveUp();
+        return true;
+    }
+
+    void giveUp()
+    {
+        ordered = false;
+        pause   = std::min( 2 * pause + 1, 63 );
+        rest    = pause;
+        fallBack();
+    }
+
+    void fallBack()
+    {
+        counts.fallbacks++;
+        fallen = true;
+        if ( !qr ) qr.reset( new Fallback );
+        qr->compute( m_mat );
+    }
+
+    bool SolveSystem() override
+    {
+        if ( !fallen )
+        {
+            bool good = solveOrdered();
+            if ( !good && findOrder() )            // the old order may have gone stale
+            {
+                eliminate();
+                good = solveOrdered();
+            }
+            if ( good )
+            {
+                pause = 0;
+                return true;
+            }
+            giveUp();
+        }
+        m_sol = qr->solve( m_rhs );
+        return qr->info() == Eigen::Success;
+    }
+
+    void PrintErrorMessage() override {}
+};
+
+}  // namespace
+
+SolverCounts solverCounts( ChSystem &system )
+{
+    auto solver = std::dynamic_pointer_cast<OrderedLU>( system.GetSolver() );
+    return solver ? solver->counts : SolverCounts();
+}
+
 void configureSolver( ChSystem &system )
 {
-    system.SetSolver( chrono_types::make_shared<ChSolverSparseQR>() );
+    system.SetSolver( chrono_types::make_shared<OrderedLU>() );
     system.SetTimestepperType( ChTimestepper::Type::HHT );
     auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
     hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
