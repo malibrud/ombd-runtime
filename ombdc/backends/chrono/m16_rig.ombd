@@ -1,0 +1,136 @@
+// m16_rig.ombd -- a test of a run-flat insert on uneven ground (D247, Unreal.md U35), not an example.
+//
+// Examples/wheeled/bump_rig.ombd, one rear corner of an HMMWV, over the same 22 in bump, but at the 264 in/s
+// (15 mph) of TACOM report 13337, and with the insert that its tires have. The bump throws the corner up.
+// It comes down hard: the tire is squashed onto its insert, and the shock onto its metal stop.
+//
+// m16_check.cpp integrates the same rig separately, and compares.
+
+gravity: [0, 0, -386.1] in/s2;           // global, top level (D31)
+
+system m16_rig {
+
+  units: in, lb;
+  axes: FLU;                            // x forward, y left, z up
+
+  points {
+    wheel    = (-150.000, 0, 16.355);
+    pivot    = (-131.125, 0, 17.390);
+    coil_lo  = (-140.420, 0, 15.555);
+    coil_up  = (-138.782, 0, 27.488);
+    shock_lo = (-140.450, 0, 15.879);
+    shock_up = (-138.633, 0, 30.112);
+  }
+
+  bodies {
+    bGround { mass: 1000 lb; cg: (0, 0, 0); inertia: diag(1.0e6, 1.0e6, 1.0e6) lb-in2;
+              surface: { z: bump; mu: 0.80; } }                             // a map, so uneven (D91)
+
+    bCart   { mass: 100 lb;  cg: (-131.125, 0, 40); inertia: diag(1.0e4, 1.0e4, 1.0e4) lb-in2; }
+    bBody   { mass: 2497 lb; cg: (-131.125, 0, 49); inertia: diag(1.0e6, 1.0e6, 1.0e6) lb-in2;
+              points { hu = shock_up; } }
+    bArm    { mass: 91 lb;   cg: (-144, 0, 16.7);   inertia: diag(500, 3000, 3000) lb-in2;
+              points { hub = wheel;  hl = shock_lo; } }
+    bWheel  { mass: 72 lb;   cg: wheel;             inertia: diag(1450, 2000, 1450) lb-in2; }
+  }
+
+  maps {
+    // The ground's height. Between the entries it's straight, and past them it goes on level.
+    bump = map {
+      in  x: [0, 2.52, 84.12, 128.28, 132.96, 174.84, 176.76, 219.60, 219.84, 293.16] in;
+      in  y: [-108, 108] in;
+      out z: [[   0      0
+              ; -0.02  -0.02
+              ; -0.60  -0.60
+              ;  7.80   7.80
+              ;  9.18   9.18
+              ; 21.51  21.51
+              ; 22.08  22.08
+              ; 11.76  11.76
+              ; 11.72  11.72
+              ; -0.92  -0.92 ]] in;
+    }
+
+    // The shock's damping. A positive speed is lengthening, and a positive force pulls its ends together.
+    // Lengths: near full bump, in the middle, and near full droop.
+    shockCurve = map {
+      in  length: [13.635, 13.885, 15.725, 15.975] in;
+      in  speed:  [-50, -0.5, 0, 50] in/s, edges: extrapolate;
+      out force:  [[ -5787.5  -3374.4  0  10000
+                   ; -4150      -41.5  0  10000
+                   ; -4150      -41.5  0  10000
+                   ; -4150      -41.5  0  18250 ]] lbf;
+    }
+    stopCurve = map { in length: [12.66, 12.76, 16.48, 16.58] in;  out force: [-15000, 0, 0, 15000] lbf;  edges: extrapolate; }
+
+    // how far the tire's surface falls away from its middle
+    treadShape = map {
+      in  y:    [-6.25, -5.75, -4.75, -3.50, -2.00, 0, 2.00, 3.50, 4.75, 5.75, 6.25] in;
+      out drop: [ 1.50,  1.48,  1.26,  0.90,  0.55, 0, 0.55, 0.90, 1.26, 1.48, 1.50] in;
+    }
+
+    runFlat = map { in deflection: [0, 4.65, 5.65] in;  out force: [0, 0, 10000] lbf;  edges: extrapolate; }
+    speed = map { in time: [0, 1] s;  out speed: [0, 264] in/s; }            // up to 15 mph, and on at that
+  }
+
+  tires {
+    tRig = tire {
+      pressure:        20 psi;
+      unloaded_radius: 18.15 in;
+      section_width:   12.5 in;
+      profile:         treadShape;
+      insert:          runFlat;
+      belt: { mass: 80 lb; inertia: diag(7800, 13444, 7800) lb-in2; }
+      sidewall: {
+        stiffness: [| 2700, 900, 6300 lb/in ; 600000, 600000, 600000 lb-in/rad |];
+        damping:   [| 20, 15, 100 lb-s/in ; 2500, 2500, 2500 lb-in-s/rad |];
+      }
+      tread: { shear_stiffness: [42, 50] psi/in; }
+    }
+  }
+
+  forces {
+    coil  = TSDA, rate: 2108 lb/in, free: 15.03 in;
+    shock = TSDA, damping: shockCurve, force: stopCurve;
+  }
+
+  joints {
+    jCart:  prismatic, at: (-131.125, 0, 40), axis: [1, 0, 0];
+    jBody:  prismatic, at: (-131.125, 0, 49), axis: [0, 0, 1];
+    jArm:   revolute,  at: pivot, axis: [0, 1, 0];
+    jSpin:  revolute,  at: wheel, axis: [0, 1, 0];
+    spring: coil,  p1: coil_lo,  p2: coil_up;
+    damper: shock, p1: shock_lo, p2: shock_up;
+    tire1:  tRig,  at: wheel;
+  }
+
+  assembly {
+    world <lock>  bGround;
+    world <jCart> bCart <jBody> bBody <jArm> bArm <jSpin> bWheel <tire1> bGround;
+    bArm  <spring> bBody;
+    bArm  <damper> bBody;
+  }
+
+  signals {
+    along        = jCart.disp.pos - 150 in;                 // the wheel's place on the course, nearly
+    shock_line   = (bBody.hu.pos - bArm.hl.pos) / 1 in;
+    shock_length = sqrt(shock_line \. shock_line) * 1 in;
+    body_up      = jBody.disp.pos;
+    arm_angle    = jArm.angle.pos;
+    spin         = jSpin.angle.vel;
+  }
+
+  drivers {
+    jCart.disp.vel <- speed;
+  }
+}
+
+simulation {
+  horizon: 5 s;
+  outputs {
+    update: 5 ms;
+    along;  body_up;  arm_angle;  spin;  shock_length;
+    bArm.hub.pos.x;  bArm.hub.pos.z;
+    tire1.Fx;  tire1.Fz;  tire1.deflection;  tire1.camber;
+  }
+}

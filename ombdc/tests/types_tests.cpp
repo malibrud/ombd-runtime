@@ -796,6 +796,17 @@ static TypeErrorCase typeErrorCases[] =
       "the units of '+' must agree, and these are L M T-2 and L (§3.4)" },
     { TEST_TIRE_RIG( "q = map { in x: [-150, 150] mm; out drop: [0, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
       "'profile' takes a map with 'in y:', the distance to the side of the tire's middle, and 'out drop:', how much less the radius is there, both lengths; 'q' isn't one (§4.9, D111)" },
+    // a run-flat insert (D247): a force over how far the tire is squashed
+    { TEST_TIRE_RIG( "q = map { in squash: [0, 100] mm; out force: [0, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "'insert' takes a map with 'in deflection:', how far the tire is squashed, a length, and 'out force:', how hard its insert pushes back; 'q' isn't one (§4.9, D247)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] N; out force: [0, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "'insert' takes a map with 'in deflection:', how far the tire is squashed, a length, and 'out force:', how hard its insert pushes back; 'q' isn't one (§4.9, D247)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; out push: [0, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "'insert' takes a map with 'in deflection:', how far the tire is squashed, a length, and 'out force:', how hard its insert pushes back; 'q' isn't one (§4.9, D247)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; in y: [0, 1] mm; out force: [[0, 5 ; 0, 5]] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "'insert' takes a map with 'in deflection:', how far the tire is squashed, a length, and 'out force:', how hard its insert pushes back; 'q' isn't one (§4.9, D247)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; out force: [0, 5] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "'insert' takes dimension L M T-2, and this has dimension L (§3.5)" },
     // uneven ground (D246): its axes are named, and all of it is lengths
     { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; out z: [0, 1] m; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 3, 85,
       "a map for a surface's 'z' has 'in x:' and 'in y:', places on the ground, and an 'out' that is its height there, all three lengths; 'q' isn't one (§4.10, D246)" },
@@ -933,5 +944,6 @@ void types_ut( const char *examplesDir, const char *goldenDir )
     test_goldenTypes( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenTypes( examplesDir, goldenDir, "wheeled/rear_suspension" );
     test_goldenTypes( examplesDir, goldenDir, "wheeled/bump_rig" );
+    test_goldenTypes( examplesDir, goldenDir, "wheeled/m1037_course" );
     ut_endModule();
 }

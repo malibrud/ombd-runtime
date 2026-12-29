@@ -343,6 +343,16 @@ static IrCase irCases[] =
       "tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) pressure 240000 radius 0.45 width 0.3 belt mass 18 spin 3 turn 1.5 shear 6 5 mu scale 1.5 "
       "stiffness (1 2 3) ; (4 5 6) damping (0 1 2) ; (3 4 5) profile round" },
 
+    // a run-flat insert (D247): straight past the end of its curve, or held there
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100, 120] mm; out force: [0, 0, 5] kN; edges: extrapolate; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ),
+      "tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) pressure 240000 radius 0.45 width 0.3 belt mass 18 spin 3 turn 1.5 shear 6 5 mu scale 1 "
+      "stiffness (1 2 3) ; (4 5 6) damping (0 1 2) ; (3 4 5) profile round insert map 0\n"
+      "map 0 q linear extrapolate in [0 0.1 0.12] out [0 0 5000]" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [50, 100] mm; out force: [0, 7] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ),
+      "tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) pressure 240000 radius 0.45 width 0.3 belt mass 18 spin 3 turn 1.5 shear 6 5 mu scale 1 "
+      "stiffness (1 2 3) ; (4 5 6) damping (0 1 2) ; (3 4 5) profile round insert map 0\n"
+      "map 0 q linear clamp in [0.05 0.1] out [0 7]" },
+
     // uneven ground (D246), with its axes in either order
     { TEST_TIRE_RIG( "q = map { in x: [0, 1] m; in y: [0, 1, 2] m; out z: [[0, 1, 2 ; 3, 4, 5]] mm; }\n", "surface: { z: q; mu: 1; }", "(0, 0, 0.45)", TEST_TIRE, "" ),
       "surface 0 on r point (0 0 0) normal (0 0 1) z map 0 mu 1\n"
@@ -610,6 +620,16 @@ static IrErrorCase irErrorCases[] =
       "the 'drop' of a tire's profile is from 0 to less than its 'unloaded_radius', and entry 2 of 'q' isn't (§4.9, D111)" },
     { TEST_TIRE_RIG( "q = map { in y: [-150, 150] mm; out drop: [2, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
       "the 'drop' of a tire's profile reaches 0 somewhere, at its 'unloaded_radius', and that of 'q' doesn't (§4.9, D111)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; out force: [1, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "a tire's insert pushes with nothing until the tire is squashed, and that of 'q' has a 'force' at 0 'deflection' (§4.9, D247)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [-10, 10] mm; out force: [0, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "a tire's insert pushes with nothing until the tire is squashed, and that of 'q' has a 'force' at 0 'deflection' (§4.9, D247)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [50, 100] mm; out force: [2, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "a tire's insert pushes with nothing until the tire is squashed, and that of 'q' has a 'force' at 0 'deflection' (§4.9, D247)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; out force: [0, -5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "a tire's insert only pushes back, so its 'force' is never negative, and that of 'q' is somewhere (§4.9, D247)" },
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 50, 100] mm; out force: [0, 5, 4] N; edges: extrapolate; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+      "a tire's insert only pushes back, so its 'force' is never negative, and that of 'q' is somewhere (§4.9, D247)" },
     { "system s { units: m, kg, s; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\np: planar, at: (0, 0, 0), normal: [0, 0, 1], axis: [1, 0, 1];\nassembly { world <p> a; }\n}", 3, 52,
       "a planar joint's 'axis' lies in its plane, perpendicular to 'normal' (§4.3, D96)" },
     { "system s { units: m, kg, s; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\np: planar, at: (0, 0, 0), normal: [0, 0, 0], axis: [1, 0, 1];\nassembly { world <p> a; }\n}", 3, 35,
@@ -731,5 +751,6 @@ void ir_ut( const char *examplesDir, const char *goldenDir )
     test_goldenIr( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenIr( examplesDir, goldenDir, "wheeled/rear_suspension" );
     test_goldenIr( examplesDir, goldenDir, "wheeled/bump_rig" );
+    test_goldenIr( examplesDir, goldenDir, "wheeled/m1037_course" );
     ut_endModule();
 }

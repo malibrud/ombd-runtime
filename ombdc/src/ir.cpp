@@ -1563,6 +1563,42 @@ static bool tryLowerProfile( Lowerer *l, const Symbol *c, IrTire *out )
                            "(§4.9, D111)", (int)map->length, map->name );
 }
 
+// A run-flat insert (D247): it starts from nothing, and only pushes.
+static bool tryLowerInsert( Lowerer *l, const Symbol *c, IrTire *out )
+{
+    uint32_t unit = 0;
+    uint32_t use  = Lowerer_lawProperty( l, c, "insert", &unit );
+    if ( use == 0 ) return true;
+    out->hasInsert = true;
+    if ( !tryLowerMap( l, unit, use, MAP_USE_CURVE, &out->insert ) ) return false;
+
+    const IrMap  *map  = &l->ir->maps[ out->insert ];
+    const double *x    = map->grids[0];
+    const double *f    = map->values;
+    uint32_t      last = map->counts[0] - 1;
+    uint32_t      i    = 0;                                      // the segment that 0 is on, or nearest
+    while ( i + 1 < last && x[ i + 1 ] <= 0 ) i++;
+    double start = f[i];
+    if ( last > 0 && ( ( x[0] <= 0 && x[ last ] >= 0 ) || map->extrapolates[0] ) ) start = f[i] - x[i] * ( f[ i + 1 ] - f[i] ) / ( x[ i + 1 ] - x[i] );
+    else if ( x[ last ] < 0 )                                                      start = f[ last ];
+
+    double most = 0;
+    bool   ok   = true;
+    for ( uint32_t k = 0 ; k <= last ; k++ )
+    {
+        most = fmax( most, fabs( f[k] ) );
+        ok   = ok && isfinite( f[k] ) && ( x[k] < 0 || f[k] >= 0 );
+    }
+    if ( !ok || ( map->extrapolates[0] && f[ last ] < f[ last - 1 ] ) )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, use ), "a tire's insert only pushes back, so its 'force' is never negative, and that of "
+                               "'%.*s' is somewhere (§4.9, D247)", (int)map->length, map->name );
+    }
+    if ( fabs( start ) <= 1e-9 * most ) return true;
+    return Lowerer_failAt( l, unit, Lowerer_at( l, unit, use ), "a tire's insert pushes with nothing until the tire is squashed, and that of '%.*s' has "
+                           "a 'force' at 0 'deflection' (§4.9, D247)", (int)map->length, map->name );
+}
+
 static bool tryLowerTire( Lowerer *l, const Link *link, const Symbol *c, IrTire *out )
 {
     out->name   = c->name;
@@ -1581,7 +1617,7 @@ static bool tryLowerTire( Lowerer *l, const Link *link, const Symbol *c, IrTire 
         uint32_t node = Lowerer_lawProperty( l, c, names[i], &unit );
         if ( !tryLowerPositive( l, unit, node, names[i], values[i] ) ) return false;
     }
-    if ( !tryLowerBelt( l, c, out ) || !tryLowerSidewall( l, c, out ) || !tryLowerTread( l, c, out ) || !tryLowerProfile( l, c, out ) ) return false;
+    if ( !tryLowerBelt( l, c, out ) || !tryLowerSidewall( l, c, out ) || !tryLowerTread( l, c, out ) || !tryLowerProfile( l, c, out ) || !tryLowerInsert( l, c, out ) ) return false;
     if ( out->hasProfile || 0.5 * out->width < out->radius ) return true;
     return Lowerer_failAt( l, c->unit, c->token, "the tire '%.*s' has no 'profile:', so its tread is a half-circle as wide as the tire, and its "
                            "radius is less than half its width (§4.9, D237)", (int)c->length, c->name );
@@ -4185,8 +4221,10 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
         Ir_appendSpatial( buffer, size, &used, t->spring );
         Ir_append( buffer, size, &used, " damping " );
         Ir_appendSpatial( buffer, size, &used, t->damper );
-        if ( t->hasProfile ) Ir_append( buffer, size, &used, " profile map %u\n", t->profile );
-        else                 Ir_append( buffer, size, &used, " profile round\n" );
+        if ( t->hasProfile ) Ir_append( buffer, size, &used, " profile map %u", t->profile );
+        else                 Ir_append( buffer, size, &used, " profile round" );
+        if ( t->hasInsert )  Ir_append( buffer, size, &used, " insert map %u", t->insert );
+        Ir_append( buffer, size, &used, "\n" );
     }
     for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
     {

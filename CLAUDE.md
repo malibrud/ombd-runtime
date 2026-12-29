@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U34) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U35) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -134,13 +134,20 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   and `m15_free.ombd`, for zero momentum, through `m15_host.cpp`. It takes about a minute, with its runs in parallel. Don't put the shock
   back into a `ChLinkTSDA`: Newton's method then jumps between the pieces of its curve and never settles. Don't sample the circles in
   `Terrain`: the solver takes differences of 1e-8.
-- **`validation/tacom_static.cpp` and `tacom_flat.cpp`** compare M13's six runs and M14's one with the report. They read only `ombd_run`'s
-  CSVs, so a new back end runs them as they are. Keep every engine out of them and of `tacom.h`, which they share: a change to it means
-  running both. The static report's two "slips" are its own, and aren't judged.
-- **Tire text tagged `@F` or `@U`** in `chrono_backend.cpp` is for models on flat ground alone, or for those with a height map. A model with no
-  height map must get the same code as before.
+- **M16 (U35).** `backends\chrono\m16.bat` runs `Examples\wheeled\m1037_course.ombd`, the report's vehicle on its obstacle course and the first
+  run-flat inserts (D247), against its own forces worked out again and itself at half the step. `tacom_course` compares it with the report over
+  the first bump. It also runs four test-only models: `m16_rig.ombd`, one corner at the course's speed, against a separate integration;
+  `m16_press.ombd` and `m16_slide.ombd`, against closed forms; and `m16_free.ombd`, for zero momentum, through `m16_host.cpp`. It takes about
+  two minutes, with its runs in parallel. Don't fit the tire to the report's plots: the report's tire pushes straight up on a slope.
+- **`validation/tacom_static.cpp`, `tacom_flat.cpp` and `tacom_course.cpp`** compare M13's six runs, M14's one and M16's one with the report. They
+  read only `ombd_run`'s CSVs, so a new back end runs them as they are. Keep every engine out of them and of `tacom.h`, which they share: a change
+  to it means running all three. The static report's two "slips" are its own, and aren't judged.
+- **Tire text tagged `@` and letters** in `chrono_backend.cpp` is for some models only: `F` on flat ground alone, `U` with a height map, `I` with a
+  run-flat insert, `N` with none. With two letters both must hold. A model with neither must get the same code as before.
 - **`tire_check.h`** holds the CSV reader that `m11_check.cpp`, `m12_check.cpp`, `m13_check.cpp` and `m15_check.cpp` share, and the tire formulas of
-  all but M13's. A change to it means running all four. `m15_host.cpp` is `m11_host.cpp` on another model.
+  all but M13's. A change to it means running all four, and M16.
+- **`ground_check.h`** is the separate tire on uneven ground, and the corner's integration, that `m15_check.cpp` and `m16_check.cpp` share. A change
+  to it means running both. `m15_host.cpp` and `m16_host.cpp` are `m11_host.cpp` on other models.
 - **The driver warns when steps didn't converge (U30).** Don't tighten `SetAbsTolerances( 1e-6, 1e-4 )`: rounding would then
   count good steps as failures.
 - **HHT's alpha is −0.1 for every model (U23).** Don't set it back to 0: a body spinning fast on a

@@ -878,5 +878,6 @@ void resolve_ut( const char *examplesDir, const char *goldenDir )
     test_goldenNames( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenNames( examplesDir, goldenDir, "wheeled/rear_suspension" );
     test_goldenNames( examplesDir, goldenDir, "wheeled/bump_rig" );
+    test_goldenNames( examplesDir, goldenDir, "wheeled/m1037_course" );
     ut_endModule();
 }

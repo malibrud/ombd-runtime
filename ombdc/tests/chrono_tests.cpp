@@ -378,6 +378,18 @@ static ChronoCase chronoCases[] =
       "const int outputCount = 0;\n"
       "    0, nullptr,  // outputs: none" },
 
+    // a tire's insert (U35): on the wheel, the opposite on the ground, and in what the tread grips with
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100, 120] mm; out force: [0, 0, 5] kN; edges: extrapolate; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ),
+      "    TireParts tire0 = { model->w, model->t_belt, model->r,\n"
+      "        ChVector3d( 0, 0, 0 ), ChVector3d( 0, 0, 1 ), Tire_0_insert };  // the ground's plane\n"
+      "double Map_extrapolate( const double *grid, const double *values, int count, double x )\n"
+      "// t's insert: the map q, N, over how far the tire is squashed at the wheel, m\n"
+      "    static const double curve[2][3] = { { 0, 0.1, 0.12 }, { 0, 0, 5000 } };\n"
+      "    PatchLoad press( const PatchState &was, const PatchPlace &place, double insert, PatchState *now ) const\n"
+      "                double limit = grip * 1.5 * pressure * crowd * ( 1 - u * u );\n"
+      "                                std::static_pointer_cast<ChLoadable>( parts.wheel ) ),\n"
+      "            load_Q.segment( 12, 3 ) = push.eigen();\n"
+      "            load_Q.segment( 6, 3 )  = ( -push ).eigen();" },
     // a tire (U30): its hidden belt, the sidewall and the tread, and its ground's friction times mu_scale
     { TEST_TIRE_RIG( "q = map { in y: [-150, 0, 150] mm; out drop: [5, 0, 5] mm; }\n", TEST_GROUND, "(0, 0, 0.45)",
                      TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5] N/m3; mu_scale: 1.5; } profile: q; ", "x = t.slip_ratio, default: 0;" )
@@ -699,5 +711,6 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/rear_suspension" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/bump_rig" );
+    test_goldenChrono( examplesDir, goldenDir, "wheeled/m1037_course" );
     ut_endModule();
 }

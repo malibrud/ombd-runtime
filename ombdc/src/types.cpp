@@ -2721,6 +2721,30 @@ static bool tryCheckProfileMap( Checker *c, Site site, uint32_t value )
                            (int)map->length, map->name );
 }
 
+// A tire's `insert:` (§4.9, D247): one `in` axis `deflection`, a length, and an
+// `out` named `force`. Its values are checked as the IR is lowered.
+static bool tryCheckInsertMap( Checker *c, Site site, uint32_t value )
+{
+    const Symbol *map    = &c->model->symbols[ Checker_mapRoot( c, Checker_info( c, site.unit, value )->symbol ) ];
+    Dimension     length = ExpectedDimension_value( DIM_LENGTH );
+    uint32_t      axes   = 0;
+    bool          fits   = true;
+    for ( uint32_t a = Checker_child( c, map->unit, Checker_mapBlock( c, map ) ) ; a != 0 ; a = Checker_next( c, map->unit, a ) )
+    {
+        if ( Checker_kind( c, map->unit, a ) != NODE_AXIS ) continue;
+        bool     isIn = Checker_isIn( c, map->unit, a );
+        uint32_t name = Checker_node( c, map->unit, Checker_child( c, map->unit, a ) )->token;
+        fits = fits && Checker_tokenIs( c, map->unit, name, isIn ? "deflection" : "force" );
+        if ( !isIn ) continue;
+        axes++;
+        fits = fits && Dimension_equal( &Checker_value( c, map->unit, Checker_axisGrid( c, map->unit, a ) )->dimension, &length );
+    }
+    if ( axes == 1 && fits ) return true;
+    return Checker_failAt( c, site.unit, Checker_at( c, site.unit, value ), "'insert' takes a map with 'in deflection:', how far the tire is "
+                           "squashed, a length, and 'out force:', how hard its insert pushes back; '%.*s' isn't one (§4.9, D247)",
+                           (int)map->length, map->name );
+}
+
 // A spatial property (§4.4): a half of each dimension, the linear one first (D64).
 static bool tryCheckSpatialProperty( Checker *c, Site site, uint32_t value, const PropertyInfo *property )
 {
@@ -2830,7 +2854,10 @@ static bool tryCheckProperty( Checker *c, Site site, uint32_t value, const Prope
     }
     if ( property->type == TYPE_MAP && property->dimension == DIM_TORQUE ) return tryCheckTorqueMap( c, site, value );
     if ( property->type == TYPE_MAP && property->dimension == DIM_LENGTH ) return tryCheckProfileMap( c, site, value );
-    if ( property->type == TYPE_MAP && property->dimension == DIM_FORCE ) return tryCheckForceMap( c, site, value );
+    if ( property->type == TYPE_MAP && property->dimension == DIM_FORCE )
+    {
+        return strcmp( property->name, "insert" ) == 0 ? tryCheckInsertMap( c, site, value ) : tryCheckForceMap( c, site, value );
+    }
     if ( property->type == TYPE_MAP ) return tryCheckSpeedRatioMap( c, site, value, property );
     return true;
 }

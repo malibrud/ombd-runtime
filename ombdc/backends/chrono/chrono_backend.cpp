@@ -617,7 +617,7 @@ static bool ChronoEmit_hasSampledPid( const IrModel *ir )
     return false;
 }
 
-// Is a map over one axis read, as a signal or as a TSDA's curve?
+// Is a map over one axis read, as a signal, a TSDA's curve or a tire's insert?
 static bool ChronoEmit_hasMapSignal( const IrModel *ir )
 {
     for ( uint32_t i = 1 ; i < ir->signalCount ; i++ )
@@ -627,6 +627,10 @@ static bool ChronoEmit_hasMapSignal( const IrModel *ir )
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
     {
         if ( ir->forces[i].hasCurve || ir->forces[i].hasDamperCurve ) return true;
+    }
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        if ( ir->tires[i].hasInsert ) return true;
     }
     return false;
 }
@@ -655,6 +659,16 @@ static bool ChronoEmit_hasShock( const IrModel *ir )
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
     {
         if ( ir->forces[i].hasDamperCurve ) return true;
+    }
+    return false;
+}
+
+// Does a tire have an insert (D247)?
+static bool ChronoEmit_hasInsert( const IrModel *ir )
+{
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        if ( ir->tires[i].hasInsert ) return true;
     }
     return false;
 }
@@ -1739,8 +1753,7 @@ static const char chronoTextTerrain[] =
     "    }\n"
     "};\n";
 
-// In the tires' texts, a line that starts with @F is for models on flat ground alone,
-// and one with @U is for those where a tire's ground is uneven.
+// In the tires' texts, a line that starts with @ is only for some models: see ChronoEmit_tireText.
 static const char chronoTextTirePlace[] =
     "// The contact patch of a tire on a rigid plane (D86, D111, D113, D237, D238). The\n"
     "// tread is continuous; this grid is how finely it's cut up here (U30).\n"
@@ -1966,7 +1979,9 @@ static const char chronoTextTirePatch[] =
     "\n"
     "    // From `was` to where the tire is now: bend the bristles, let those past their\n"
     "    // grip slide, and add up what they and the pressure do. `now` may be null.\n"
-    "    PatchLoad press( const PatchState &was, const PatchPlace &place, PatchState *now ) const\n"
+    "@N    PatchLoad press( const PatchState &was, const PatchPlace &place, PatchState *now ) const\n"
+    "@I    // An insert's load goes past the pressure, but it presses the tread too, which grips more for it.\n"
+    "@I    PatchLoad press( const PatchState &was, const PatchPlace &place, double insert, PatchState *now ) const\n"
     "    {\n"
     "        PatchLoad load;\n"
     "        if ( now != nullptr ) now->place = place;\n"
@@ -2000,6 +2015,16 @@ static const char chronoTextTirePatch[] =
     "            }\n"
     "            fit = fit > 1 ? area / ( fit - 1 ) : 1;\n"
     "        }\n"
+    "@I        double crowd = 1;                                          // how much harder than the pressure the tread is pressed\n"
+    "@I        if ( insert > 0 )\n"
+    "@I        {\n"
+    "@I            double whole = 0;\n"
+    "@I            for ( int j = 0 ; j < PATCH_ROWS ; j++ )\n"
+    "@I            {\n"
+    "@I                whole += load.width * weight( j ) * fit * place.halfLength( shape, 0.5 * ( place.low + place.high ) + 0.5 * ( place.high - place.low ) * node( j ) );\n"
+    "@I            }\n"
+    "@I            crowd = whole > 0 ? 1 + insert / ( pressure * whole ) : 1;\n"
+    "@I        }\n"
     "        for ( int j = 0 ; j < PATCH_ROWS ; j++ )\n"
     "        {\n"
     "            double y    = 0.5 * ( place.low + place.high ) + 0.5 * ( place.high - place.low ) * node( j );\n"
@@ -2045,7 +2070,8 @@ static const char chronoTextTirePatch[] =
     "                }\n"
     "\n"
     "                // Coulomb friction: a bristle past its limit slides against its own stress.\n"
-    "                double limit = grip * 1.5 * pressure * ( 1 - u * u );\n"
+    "@N                double limit = grip * 1.5 * pressure * ( 1 - u * u );\n"
+    "@I                double limit = grip * 1.5 * pressure * crowd * ( 1 - u * u );\n"
     "                double tx = stiffness[0] * bend.x(), ty = stiffness[1] * bend.y();\n"
     "                double size = sqrt( tx * tx + ty * ty );\n"
     "                if ( size > limit )\n"
@@ -2103,6 +2129,7 @@ static const char chronoTextSidewall[] =
     "@U        *out = normal;\n"
     "@U        if ( terrain != nullptr ) terrain->plane( middle, spin, radius, width, at, out );\n"
     "@U    }\n"
+    "@I    double ( *insert )( double deflection ); // N over the wheel's deflection, m, or null\n"
     "};\n"
     "\n"
     "// The sidewall (D86): a bushing between the wheel and the belt, whose axes don't\n"
@@ -2200,9 +2227,12 @@ static const char chronoTextTread[] =
     "    PatchState was, now;                     // at the end of the last step, and as it stands in this one\n"
     "    PatchLoad  load;\n"
     "    double     time = 0;\n"
+    "@I    double     squash = 0;                   // m, of the wheel, where it was last asked for\n"
     "\n"
     "    TreadLoad( const TireParts &parts, const TirePatch &p, const char *n )\n"
-    "        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( parts.belt ), std::static_pointer_cast<ChLoadable>( parts.ground ) ),\n"
+    "@N        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( parts.belt ), std::static_pointer_cast<ChLoadable>( parts.ground ) ),\n"
+    "@I        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( parts.belt ), std::static_pointer_cast<ChLoadable>( parts.ground ),\n"
+    "@I                                std::static_pointer_cast<ChLoadable>( parts.wheel ) ),\n"
     "          tire( parts ), patch( p ), name( n )\n"
     "    {\n"
     "    }\n"
@@ -2234,6 +2264,20 @@ static const char chronoTextTread[] =
     "        return p;\n"
     "    }\n"
     "\n"
+    "@I    // The insert (D247), a ring on the wheel, with the tire's center and spin axis there now: what it\n"
+    "@I    // pushes the wheel with, N, along the ground's normal, and the place on the ground where it does.\n"
+    "@I    double insertAt( const ChVector3d &center, const ChVector3d &axis, ChVector3d *at, ChVector3d *out )\n"
+    "@I    {\n"
+    "@I        squash = 0;\n"
+    "@I        if ( tire.insert == nullptr ) return 0;\n"
+    "@I        PatchPlace p = placeAt( center, axis, ChVector3d( 1, 0, 0 ) );\n"
+    "@I        squash = fmax( patch.shape.radius - p.height, 0 );\n"
+    "@I        *at    = p.origin;\n"
+    "@FI        *out   = tire.normal;\n"
+    "@UI        *out   = p.normal;\n"
+    "@I        return tire.insert( squash );\n"
+    "@I    }\n"
+    "@I\n"
     "    void Update( double t, UpdateFlags flags ) override\n"
     "    {\n"
     "        if ( t < time ) was = PatchState();                       // back to the start, from finding its accelerations\n"
@@ -2248,7 +2292,11 @@ static const char chronoTextTread[] =
     "        ChQuaterniond back  = tire.ground->GetRot().GetConjugate();\n"
     "        PatchPlace    place = placeAt( back.Rotate( tire.belt->GetPos() - tire.ground->GetPos() ), back.Rotate( tire.belt->GetRotMat().GetAxisY() ),\n"
     "                                       back.Rotate( tire.belt->GetRotMat().GetAxisX() ) );\n"
-    "        load = patch.press( was, place, &now );\n"
+    "@N        load = patch.press( was, place, &now );\n"
+    "@I        ChVector3d at, out;\n"
+    "@I        double     held = insertAt( back.Rotate( tire.wheel->TransformPointLocalToParent( tire.center ) - tire.ground->GetPos() ),\n"
+    "@I                                    back.Rotate( tire.wheel->GetRot().Rotate( tire.axis ) ), &at, &out );\n"
+    "@I        load = patch.press( was, place, held, &now );\n"
     "        ChLoadCustomMultiple::Update( t, flags );\n"
     "    }\n"
     "\n"
@@ -2270,11 +2318,14 @@ static const char chronoTextTread[] =
     "@F        ChVector3d moment = b.x * load.moment.x() + b.y * load.moment.y() + tire.normal * load.moment.z() + ( b.origin - p.origin ).Cross( force );\n"
     "@U        ChVector3d force  = b.x * load.force.x() + b.y * load.force.y() + b.normal * load.force.z();\n"
     "@U        ChVector3d moment = b.x * load.moment.x() + b.y * load.moment.y() + b.normal * load.moment.z() + ( b.origin - p.origin ).Cross( force );\n"
+    "@FI        if ( tire.insert != nullptr ) force += tire.normal * tire.insert( fmax( patch.shape.radius - p.height, 0 ) );\n"
+    "@UI        if ( tire.insert != nullptr ) force += p.normal * tire.insert( fmax( patch.shape.radius - p.height, 0 ) );\n"
     "\n"
     "        TireReadings r;\n"
     "        r.Fx = force.Dot( p.x );\n"
     "        r.Fy = force.Dot( p.y );\n"
-    "@F        r.Fz = load.force.z();\n"
+    "@FN        r.Fz = load.force.z();\n"
+    "@FI        r.Fz = force.Dot( tire.normal );\n"
     "@U        r.Fz = force.Dot( p.normal );\n"
     "        r.Mx = moment.Dot( p.x );\n"
     "        r.My = moment.Dot( p.y );\n"
@@ -2301,9 +2352,12 @@ static const char chronoTextTread[] =
     "    void ComputeQ( ChState *x, ChStateDelta *w ) override\n"
     "    {\n"
     "        (void)w;\n"
-    "        ChVector3d    position[2];\n"
-    "        ChQuaterniond rotation[2];\n"
-    "        for ( int i = 0 ; i < 2 ; i++ )\n"
+    "@N        ChVector3d    position[2];\n"
+    "@N        ChQuaterniond rotation[2];\n"
+    "@N        for ( int i = 0 ; i < 2 ; i++ )\n"
+    "@I        ChVector3d    position[3];\n"
+    "@I        ChQuaterniond rotation[3];\n"
+    "@I        for ( int i = 0 ; i < 3 ; i++ )\n"
     "        {\n"
     "            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );\n"
     "            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();\n"
@@ -2311,8 +2365,24 @@ static const char chronoTextTread[] =
     "        }\n"
     "        ChQuaterniond both  = rotation[1].GetConjugate() * rotation[0];\n"
     "        PatchPlace    place = placeAt( rotation[1].RotateBack( position[0] - position[1] ), both.Rotate( ChVector3d( 0, 1, 0 ) ), both.Rotate( ChVector3d( 1, 0, 0 ) ) );\n"
-    "        PatchLoad     l     = patch.press( was, place, nullptr );\n"
-    "        load_Q.setZero();\n"
+    "@N        PatchLoad     l     = patch.press( was, place, nullptr );\n"
+    "@N        load_Q.setZero();\n"
+    "@I\n"
+    "@I        // The insert's push, on the wheel and the opposite on the ground.\n"
+    "@I        load_Q.setZero();\n"
+    "@I        ChVector3d at, out;\n"
+    "@I        double     held = insertAt( rotation[1].RotateBack( position[2] + rotation[2].Rotate( tire.center ) - position[1] ),\n"
+    "@I                                    rotation[1].RotateBack( rotation[2].Rotate( tire.axis ) ), &at, &out );\n"
+    "@I        if ( held > 0 )\n"
+    "@I        {\n"
+    "@I            ChVector3d push  = rotation[1].Rotate( out ) * held;\n"
+    "@I            ChVector3d reach = rotation[1].Rotate( at ) + position[1] - position[2];\n"
+    "@I            load_Q.segment( 12, 3 ) = push.eigen();\n"
+    "@I            load_Q.segment( 15, 3 ) = rotation[2].RotateBack( reach.Cross( push ) ).eigen();\n"
+    "@I            load_Q.segment( 6, 3 )  = ( -push ).eigen();\n"
+    "@I            load_Q.segment( 9, 3 )  = ( -at.Cross( out * held ) ).eigen();\n"
+    "@I        }\n"
+    "@I        PatchLoad     l     = patch.press( was, place, held, nullptr );\n"
     "        if ( !place.touching ) return;\n"
     "\n"
     "        // On the belt at the place's origin, and the opposite on the ground.\n"
@@ -2325,12 +2395,16 @@ static const char chronoTextTread[] =
     "        ChVector3d pull   = rotation[1].Rotate( force );\n"
     "        load_Q.segment( 0, 3 ) = pull.eigen();\n"
     "        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( rotation[1].Rotate( moment ) + arm.Cross( pull ) ).eigen();\n"
-    "        load_Q.segment( 6, 3 ) = ( -pull ).eigen();\n"
-    "        load_Q.segment( 9, 3 ) = ( -about ).eigen();\n"
+    "@N        load_Q.segment( 6, 3 ) = ( -pull ).eigen();\n"
+    "@N        load_Q.segment( 9, 3 ) = ( -about ).eigen();\n"
+    "@I        load_Q.segment( 6, 3 ) -= pull.eigen();\n"
+    "@I        load_Q.segment( 9, 3 ) -= about.eigen();\n"
     "    }\n"
     "\n"
-    "    // It doesn't depend on the velocities, and moving both bodies together changes\n"
-    "    // nothing, so nine columns give the whole Jacobian.\n"
+    "@N    // It doesn't depend on the velocities, and moving both bodies together changes\n"
+    "@N    // nothing, so nine columns give the whole Jacobian.\n"
+    "@I    // It doesn't depend on the velocities, and moving all three bodies together changes\n"
+    "@I    // nothing, so fifteen columns give the whole Jacobian: nine while the insert is clear.\n"
     "    void ComputeJacobian( ChState *x, ChStateDelta *w ) override\n"
     "    {\n"
     "        const double      delta = 1e-8;\n"
@@ -2341,11 +2415,13 @@ static const char chronoTextTread[] =
     "        m_jacobians->R.setZero();\n"
     "        m_jacobians->M.setZero();\n"
     "        step.setZero( LoadGetNumCoordsVelLevel(), nullptr );\n"
-    "        for ( int i = 0 ; i < 12 ; i++ )\n"
+    "@N        for ( int i = 0 ; i < 12 ; i++ )\n"
+    "@I        bool clear = tire.insert == nullptr || tire.insert( squash + 1e-6 ) == 0;\n"
+    "@I        for ( int i = 0 ; i < ( clear ? 12 : 18 ) ; i++ )\n"
     "        {\n"
     "            if ( i >= 6 && i < 9 )\n"
     "            {\n"
-    "                m_jacobians->K.col( i ) = -m_jacobians->K.col( i - 6 );\n"
+    "@N                m_jacobians->K.col( i ) = -m_jacobians->K.col( i - 6 );\n"
     "                continue;\n"
     "            }\n"
     "            step( i ) = delta;\n"
@@ -2354,6 +2430,7 @@ static const char chronoTextTread[] =
     "            m_jacobians->K.col( i ) = ( q0 - load_Q ) / delta;\n"
     "            step( i ) = 0;\n"
     "        }\n"
+    "@I        for ( int i = 6 ; i < 9 ; i++ ) m_jacobians->K.col( i ) = -m_jacobians->K.col( i - 6 ) - m_jacobians->K.col( i + 6 );\n"
     "        load_Q = q0;\n"
     "    }\n"
     "};\n";
@@ -3151,6 +3228,10 @@ static bool ChronoEmit_curveUsed( const IrModel *ir, uint32_t map )
     {
         if ( ir->forces[i].hasCurve && ir->forces[i].curve == map ) return true;
     }
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        if ( ir->tires[i].hasInsert && ir->tires[i].insert == map ) return true;
+    }
     return false;
 }
 
@@ -3183,7 +3264,7 @@ static void ChronoEmit_shock( ChronoWriter *w, const IrModel *ir, uint32_t i )
                        m->extrapolates[ speed ] ? "true" : "false" );
 }
 
-// The maps that drivers read at the time (D95), and the ones that TSDAs follow (D243, D245).
+// The maps that drivers read at the time (D95), and the ones that TSDAs (D243, D245) and tires' inserts (D247) follow.
 static void ChronoEmit_curves( ChronoWriter *w, const IrModel *ir )
 {
     if ( !ChronoEmit_hasMapSignal( ir ) ) return;
@@ -3216,6 +3297,18 @@ static void ChronoEmit_curves( ChronoWriter *w, const IrModel *ir )
                               "    static const double curve", (int)f->length, f->name, (int)m->length, m->name, i );
         ChronoEmit_curve( w, m );
         ChronoEmit_append( w, "    return %s( curve[0], curve[1], %u, length );\n}\n", m->extrapolates[0] ? "Map_extrapolate" : "Map_curve", m->counts[0] );
+    }
+    for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
+    {
+        const IrTire *t = &ir->tires[i];
+        if ( !t->hasInsert ) continue;
+        const IrMap *m = &ir->maps[ t->insert ];
+        ChronoEmit_append( w, "\n// %.*s's insert: the map %.*s, N, over how far the tire is squashed at the wheel, m\n"
+                              "double Tire_%u_insert( double deflection )\n"
+                              "{\n"
+                              "    static const double curve", (int)t->length, t->name, (int)m->length, m->name, i );
+        ChronoEmit_curve( w, m );
+        ChronoEmit_append( w, "    return %s( curve[0], curve[1], %u, deflection );\n}\n", m->extrapolates[0] ? "Map_extrapolate" : "Map_curve", m->counts[0] );
     }
     if ( ChronoEmit_hasShock( ir ) ) ChronoEmit_append( w, "\n%s", chronoTextShock );
     for ( uint32_t i = 0 ; i < ir->forceCount ; i++ )
@@ -4387,6 +4480,8 @@ static void ChronoEmit_tire( ChronoWriter *w, const IrModel *ir, const ChronoNam
         if ( s->hasMap ) ChronoEmit_append( w, ", &Ground_%u", t->surface );
         else             ChronoEmit_append( w, ", nullptr" );
     }
+    if ( t->hasInsert )                  ChronoEmit_append( w, ", Tire_%u_insert", i );
+    else if ( ChronoEmit_hasInsert( ir ) ) ChronoEmit_append( w, ", nullptr" );
     ChronoEmit_append( w, " };  // the ground%s\n    model->%s = chrono_types::make_shared<SidewallLoad>( tire%u", s->hasMap ? "" : "'s plane",
                        ChronoNames_sidewall( names, i ), i );
     static const char *const units[4]  = { "N/m", "N m/rad", "N s/m", "N m s/rad" };
@@ -4440,15 +4535,23 @@ static void ChronoEmit_terrain( ChronoWriter *w, const IrModel *ir, uint32_t i )
     ChronoEmit_append( w, ", %s };\n", s->normal[2] > 0 ? "1" : "-1" );
 }
 
-// A tire's text, with its lines for flat or for uneven ground.
-static void ChronoEmit_tireText( ChronoWriter *w, const char *text, bool uneven )
+// A tire's text. A line that starts with @ and letters is only for some models: F for
+// flat ground alone, U where some is uneven, I with an insert and N without one.
+static void ChronoEmit_tireText( ChronoWriter *w, const char *text, bool uneven, bool insert )
 {
     ChronoEmit_append( w, "\n" );
     for ( const char *line = text ; *line != '\0' ; )
     {
-        const char *end = strchr( line, '\n' ) + 1;
-        bool        any = line[0] != '@';
-        if ( any || ( line[1] == 'U' ) == uneven ) ChronoEmit_append( w, "%.*s", (int)( end - line ) - ( any ? 0 : 2 ), any ? line : line + 2 );
+        const char *end   = strchr( line, '\n' ) + 1;
+        bool        keeps = true;
+        if ( *line == '@' )
+        {
+            for ( line++ ; *line == 'F' || *line == 'U' || *line == 'I' || *line == 'N' ; line++ )
+            {
+                keeps = keeps && ( *line == 'F' ? !uneven : *line == 'U' ? uneven : *line == 'I' ? insert : !insert );
+            }
+        }
+        if ( keeps ) ChronoEmit_append( w, "%.*s", (int)( end - line ), line );
         line = end;
     }
 }
@@ -4457,11 +4560,12 @@ static void ChronoEmit_tireText( ChronoWriter *w, const char *text, bool uneven 
 static void ChronoEmit_tireLaws( ChronoWriter *w, const IrModel *ir )
 {
     bool uneven = ChronoEmit_uneven( ir );
+    bool insert = ChronoEmit_hasInsert( ir );
     if ( uneven ) ChronoEmit_append( w, "\n%s", chronoTextTerrain );
-    ChronoEmit_tireText( w, chronoTextTirePlace, uneven );
-    ChronoEmit_tireText( w, chronoTextTirePatch, uneven );
-    ChronoEmit_tireText( w, chronoTextSidewall, uneven );
-    ChronoEmit_tireText( w, chronoTextTread, uneven );
+    ChronoEmit_tireText( w, chronoTextTirePlace, uneven, insert );
+    ChronoEmit_tireText( w, chronoTextTirePatch, uneven, insert );
+    ChronoEmit_tireText( w, chronoTextSidewall, uneven, insert );
+    ChronoEmit_tireText( w, chronoTextTread, uneven, insert );
     for ( uint32_t i = 0 ; i < ir->surfaceCount ; i++ )
     {
         if ( ir->surfaces[i].hasMap ) ChronoEmit_terrain( w, ir, i );

@@ -1,0 +1,3246 @@
+32:1 SOURCE
+  32:1 DECLARATION
+    32:1 NAME 'gravity'
+    32:10 ITEMS
+      32:10 QUANTITY
+        32:10 LIST
+          32:11 NUMBER '0'
+          32:14 NUMBER '0'
+          32:17 UNARY '-'
+            32:18 NUMBER '386.1'
+        32:25 UNIT 'in/s2'
+  34:1 SYSTEM
+    34:8 NAME 'm1037_course'
+    34:21 BLOCK
+      36:3 DECLARATION
+        36:3 NAME 'units'
+        36:10 ITEMS
+          36:10 NAME 'in'
+          36:14 NAME 'lb'
+      37:3 DECLARATION
+        37:3 NAME 'axes'
+        37:9 ITEMS
+          37:9 NAME 'FLU'
+      39:3 SCOPE
+        39:3 NAME 'points'
+        39:10 BLOCK
+          40:5 DEFINITION
+            40:5 NAME 'rack_center'
+            40:20 ITEMS
+              40:20 POINT
+                40:22 UNARY '-'
+                  40:23 NUMBER '47.635'
+                40:33 NUMBER '0.000'
+                40:40 NUMBER '32.905'
+          43:5 DEFINITION
+            43:5 NAME 'lf_uca_front'
+            43:20 ITEMS
+              43:20 POINT
+                43:22 UNARY '-'
+                  43:23 NUMBER '39.670'
+                43:32 NUMBER '17.558'
+                43:40 NUMBER '40.400'
+          44:5 DEFINITION
+            44:5 NAME 'lf_uca_rear'
+            44:20 ITEMS
+              44:20 POINT
+                44:22 UNARY '-'
+                  44:23 NUMBER '48.335'
+                44:32 NUMBER '18.808'
+                44:40 NUMBER '38.470'
+          45:5 DEFINITION
+            45:5 NAME 'lf_uca_outer'
+            45:20 ITEMS
+              45:20 POINT
+                45:22 UNARY '-'
+                  45:23 NUMBER '39.868'
+                45:32 NUMBER '28.170'
+                45:40 NUMBER '39.254'
+          46:5 DEFINITION
+            46:5 NAME 'lf_lca_front'
+            46:20 ITEMS
+              46:20 POINT
+                46:22 UNARY '-'
+                  46:23 NUMBER '28.990'
+                46:32 NUMBER '12.090'
+                46:40 NUMBER '30.770'
+          47:5 DEFINITION
+            47:5 NAME 'lf_lca_rear'
+            47:20 ITEMS
+              47:20 POINT
+                47:22 UNARY '-'
+                  47:23 NUMBER '46.570'
+                47:32 NUMBER '12.090'
+                47:40 NUMBER '30.770'
+          48:5 DEFINITION
+            48:5 NAME 'lf_lca_outer'
+            48:20 ITEMS
+              48:20 POINT
+                48:22 UNARY '-'
+                  48:23 NUMBER '39.180'
+                48:32 NUMBER '30.965'
+                48:40 NUMBER '26.120'
+          49:5 DEFINITION
+            49:5 NAME 'lf_tie_outer'
+            49:20 ITEMS
+              49:20 POINT
+                49:22 UNARY '-'
+                  49:23 NUMBER '44.702'
+                49:32 NUMBER '32.327'
+                49:40 NUMBER '30.127'
+          50:5 DEFINITION
+            50:5 NAME 'lf_tie_inner'
+            50:20 ITEMS
+              50:20 POINT
+                50:22 UNARY '-'
+                  50:23 NUMBER '47.635'
+                50:32 NUMBER '17.655'
+                50:40 NUMBER '32.905'
+          51:5 DEFINITION
+            51:5 NAME 'lf_spring_lo'
+            51:20 ITEMS
+              51:20 POINT
+                51:22 UNARY '-'
+                  51:23 NUMBER '33.953'
+                51:32 NUMBER '21.385'
+                51:40 NUMBER '28.935'
+          52:5 DEFINITION
+            52:5 NAME 'lf_spring_up'
+            52:20 ITEMS
+              52:20 POINT
+                52:22 UNARY '-'
+                  52:23 NUMBER '33.685'
+                52:32 NUMBER '20.070'
+                52:40 NUMBER '38.545'
+          53:5 DEFINITION
+            53:5 NAME 'lf_shock_lo'
+            53:20 ITEMS
+              53:20 POINT
+                53:22 UNARY '-'
+                  53:23 NUMBER '33.953'
+                53:32 NUMBER '21.415'
+                53:40 NUMBER '29.259'
+          54:5 DEFINITION
+            54:5 NAME 'lf_shock_up'
+            54:20 ITEMS
+              54:20 POINT
+                54:22 UNARY '-'
+                  54:23 NUMBER '33.685'
+                54:32 NUMBER '19.598'
+                54:40 NUMBER '43.492'
+          55:5 DEFINITION
+            55:5 NAME 'lf_wheel'
+            55:20 ITEMS
+              55:20 POINT
+                55:22 UNARY '-'
+                  55:23 NUMBER '39.370'
+                55:32 NUMBER '35.815'
+                55:40 NUMBER '29.735'
+          58:5 DEFINITION
+            58:5 NAME 'rf_uca_front'
+            58:20 ITEMS
+              58:20 POINT
+                58:22 UNARY '-'
+                  58:23 NUMBER '39.670'
+                58:31 UNARY '-'
+                  58:32 NUMBER '17.558'
+                58:40 NUMBER '40.400'
+          59:5 DEFINITION
+            59:5 NAME 'rf_uca_rear'
+            59:20 ITEMS
+              59:20 POINT
+                59:22 UNARY '-'
+                  59:23 NUMBER '48.335'
+                59:31 UNARY '-'
+                  59:32 NUMBER '18.808'
+                59:40 NUMBER '38.470'
+          60:5 DEFINITION
+            60:5 NAME 'rf_uca_outer'
+            60:20 ITEMS
+              60:20 POINT
+                60:22 UNARY '-'
+                  60:23 NUMBER '39.868'
+                60:31 UNARY '-'
+                  60:32 NUMBER '28.170'
+                60:40 NUMBER '39.254'
+          61:5 DEFINITION
+            61:5 NAME 'rf_lca_front'
+            61:20 ITEMS
+              61:20 POINT
+                61:22 UNARY '-'
+                  61:23 NUMBER '28.990'
+                61:31 UNARY '-'
+                  61:32 NUMBER '12.090'
+                61:40 NUMBER '30.770'
+          62:5 DEFINITION
+            62:5 NAME 'rf_lca_rear'
+            62:20 ITEMS
+              62:20 POINT
+                62:22 UNARY '-'
+                  62:23 NUMBER '46.570'
+                62:31 UNARY '-'
+                  62:32 NUMBER '12.090'
+                62:40 NUMBER '30.770'
+          63:5 DEFINITION
+            63:5 NAME 'rf_lca_outer'
+            63:20 ITEMS
+              63:20 POINT
+                63:22 UNARY '-'
+                  63:23 NUMBER '39.180'
+                63:31 UNARY '-'
+                  63:32 NUMBER '30.965'
+                63:40 NUMBER '26.120'
+          64:5 DEFINITION
+            64:5 NAME 'rf_tie_outer'
+            64:20 ITEMS
+              64:20 POINT
+                64:22 UNARY '-'
+                  64:23 NUMBER '44.702'
+                64:31 UNARY '-'
+                  64:32 NUMBER '32.327'
+                64:40 NUMBER '30.127'
+          65:5 DEFINITION
+            65:5 NAME 'rf_tie_inner'
+            65:20 ITEMS
+              65:20 POINT
+                65:22 UNARY '-'
+                  65:23 NUMBER '47.635'
+                65:31 UNARY '-'
+                  65:32 NUMBER '17.655'
+                65:40 NUMBER '32.905'
+          66:5 DEFINITION
+            66:5 NAME 'rf_spring_lo'
+            66:20 ITEMS
+              66:20 POINT
+                66:22 UNARY '-'
+                  66:23 NUMBER '33.953'
+                66:31 UNARY '-'
+                  66:32 NUMBER '21.385'
+                66:40 NUMBER '28.935'
+          67:5 DEFINITION
+            67:5 NAME 'rf_spring_up'
+            67:20 ITEMS
+              67:20 POINT
+                67:22 UNARY '-'
+                  67:23 NUMBER '33.685'
+                67:31 UNARY '-'
+                  67:32 NUMBER '20.070'
+                67:40 NUMBER '38.545'
+          68:5 DEFINITION
+            68:5 NAME 'rf_shock_lo'
+            68:20 ITEMS
+              68:20 POINT
+                68:22 UNARY '-'
+                  68:23 NUMBER '33.953'
+                68:31 UNARY '-'
+                  68:32 NUMBER '21.415'
+                68:40 NUMBER '29.259'
+          69:5 DEFINITION
+            69:5 NAME 'rf_shock_up'
+            69:20 ITEMS
+              69:20 POINT
+                69:22 UNARY '-'
+                  69:23 NUMBER '33.685'
+                69:31 UNARY '-'
+                  69:32 NUMBER '19.598'
+                69:40 NUMBER '43.492'
+          70:5 DEFINITION
+            70:5 NAME 'rf_wheel'
+            70:20 ITEMS
+              70:20 POINT
+                70:22 UNARY '-'
+                  70:23 NUMBER '39.370'
+                70:31 UNARY '-'
+                  70:32 NUMBER '35.815'
+                70:40 NUMBER '29.735'
+          73:5 DEFINITION
+            73:5 NAME 'lr_uca_front'
+            73:20 ITEMS
+              73:20 POINT
+                73:21 UNARY '-'
+                  73:22 NUMBER '156.990'
+                73:32 NUMBER '18.195'
+                73:40 NUMBER '39.655'
+          74:5 DEFINITION
+            74:5 NAME 'lr_uca_rear'
+            74:20 ITEMS
+              74:20 POINT
+                74:21 UNARY '-'
+                  74:22 NUMBER '167.770'
+                74:32 NUMBER '18.195'
+                74:40 NUMBER '39.655'
+          75:5 DEFINITION
+            75:5 NAME 'lr_uca_outer'
+            75:20 ITEMS
+              75:20 POINT
+                75:21 UNARY '-'
+                  75:22 NUMBER '169.370'
+                75:32 NUMBER '28.170'
+                75:40 NUMBER '39.270'
+          76:5 DEFINITION
+            76:5 NAME 'lr_lca_front'
+            76:20 ITEMS
+              76:20 POINT
+                76:21 UNARY '-'
+                  76:22 NUMBER '161.980'
+                76:32 NUMBER '12.090'
+                76:40 NUMBER '30.770'
+          77:5 DEFINITION
+            77:5 NAME 'lr_lca_rear'
+            77:20 ITEMS
+              77:20 POINT
+                77:21 UNARY '-'
+                  77:22 NUMBER '179.560'
+                77:32 NUMBER '12.090'
+                77:40 NUMBER '30.770'
+          78:5 DEFINITION
+            78:5 NAME 'lr_lca_outer'
+            78:20 ITEMS
+              78:20 POINT
+                78:21 UNARY '-'
+                  78:22 NUMBER '169.370'
+                78:32 NUMBER '30.965'
+                78:40 NUMBER '26.120'
+          79:5 DEFINITION
+            79:5 NAME 'lr_tie_outer'
+            79:20 ITEMS
+              79:20 POINT
+                79:21 UNARY '-'
+                  79:22 NUMBER '164.066'
+                79:32 NUMBER '32.327'
+                79:40 NUMBER '30.405'
+          80:5 DEFINITION
+            80:5 NAME 'lr_tie_inner'
+            80:20 ITEMS
+              80:20 POINT
+                80:21 UNARY '-'
+                  80:22 NUMBER '161.980'
+                80:32 NUMBER '16.380'
+                80:40 NUMBER '33.080'
+          81:5 DEFINITION
+            81:5 NAME 'lr_spring_lo'
+            81:20 ITEMS
+              81:20 POINT
+                81:21 UNARY '-'
+                  81:22 NUMBER '174.597'
+                81:32 NUMBER '21.385'
+                81:40 NUMBER '28.935'
+          82:5 DEFINITION
+            82:5 NAME 'lr_spring_up'
+            82:20 ITEMS
+              82:20 POINT
+                82:21 UNARY '-'
+                  82:22 NUMBER '174.865'
+                82:32 NUMBER '19.747'
+                82:40 NUMBER '40.868'
+          83:5 DEFINITION
+            83:5 NAME 'lr_shock_lo'
+            83:20 ITEMS
+              83:20 POINT
+                83:21 UNARY '-'
+                  83:22 NUMBER '174.597'
+                83:32 NUMBER '21.415'
+                83:40 NUMBER '29.259'
+          84:5 DEFINITION
+            84:5 NAME 'lr_shock_up'
+            84:20 ITEMS
+              84:20 POINT
+                84:21 UNARY '-'
+                  84:22 NUMBER '174.865'
+                84:32 NUMBER '19.598'
+                84:40 NUMBER '43.492'
+          85:5 DEFINITION
+            85:5 NAME 'lr_wheel'
+            85:20 ITEMS
+              85:20 POINT
+                85:21 UNARY '-'
+                  85:22 NUMBER '169.370'
+                85:32 NUMBER '35.815'
+                85:40 NUMBER '29.735'
+          88:5 DEFINITION
+            88:5 NAME 'rr_uca_front'
+            88:20 ITEMS
+              88:20 POINT
+                88:21 UNARY '-'
+                  88:22 NUMBER '156.990'
+                88:31 UNARY '-'
+                  88:32 NUMBER '18.195'
+                88:40 NUMBER '39.655'
+          89:5 DEFINITION
+            89:5 NAME 'rr_uca_rear'
+            89:20 ITEMS
+              89:20 POINT
+                89:21 UNARY '-'
+                  89:22 NUMBER '167.770'
+                89:31 UNARY '-'
+                  89:32 NUMBER '18.195'
+                89:40 NUMBER '39.655'
+          90:5 DEFINITION
+            90:5 NAME 'rr_uca_outer'
+            90:20 ITEMS
+              90:20 POINT
+                90:21 UNARY '-'
+                  90:22 NUMBER '169.370'
+                90:31 UNARY '-'
+                  90:32 NUMBER '28.170'
+                90:40 NUMBER '39.270'
+          91:5 DEFINITION
+            91:5 NAME 'rr_lca_front'
+            91:20 ITEMS
+              91:20 POINT
+                91:21 UNARY '-'
+                  91:22 NUMBER '161.980'
+                91:31 UNARY '-'
+                  91:32 NUMBER '12.090'
+                91:40 NUMBER '30.770'
+          92:5 DEFINITION
+            92:5 NAME 'rr_lca_rear'
+            92:20 ITEMS
+              92:20 POINT
+                92:21 UNARY '-'
+                  92:22 NUMBER '179.560'
+                92:31 UNARY '-'
+                  92:32 NUMBER '12.090'
+                92:40 NUMBER '30.770'
+          93:5 DEFINITION
+            93:5 NAME 'rr_lca_outer'
+            93:20 ITEMS
+              93:20 POINT
+                93:21 UNARY '-'
+                  93:22 NUMBER '169.370'
+                93:31 UNARY '-'
+                  93:32 NUMBER '30.965'
+                93:40 NUMBER '26.120'
+          94:5 DEFINITION
+            94:5 NAME 'rr_tie_outer'
+            94:20 ITEMS
+              94:20 POINT
+                94:21 UNARY '-'
+                  94:22 NUMBER '164.066'
+                94:31 UNARY '-'
+                  94:32 NUMBER '32.327'
+                94:40 NUMBER '30.405'
+          95:5 DEFINITION
+            95:5 NAME 'rr_tie_inner'
+            95:20 ITEMS
+              95:20 POINT
+                95:21 UNARY '-'
+                  95:22 NUMBER '161.980'
+                95:31 UNARY '-'
+                  95:32 NUMBER '16.380'
+                95:40 NUMBER '33.080'
+          96:5 DEFINITION
+            96:5 NAME 'rr_spring_lo'
+            96:20 ITEMS
+              96:20 POINT
+                96:21 UNARY '-'
+                  96:22 NUMBER '174.597'
+                96:31 UNARY '-'
+                  96:32 NUMBER '21.385'
+                96:40 NUMBER '28.935'
+          97:5 DEFINITION
+            97:5 NAME 'rr_spring_up'
+            97:20 ITEMS
+              97:20 POINT
+                97:21 UNARY '-'
+                  97:22 NUMBER '174.865'
+                97:31 UNARY '-'
+                  97:32 NUMBER '19.747'
+                97:40 NUMBER '40.868'
+          98:5 DEFINITION
+            98:5 NAME 'rr_shock_lo'
+            98:20 ITEMS
+              98:20 POINT
+                98:21 UNARY '-'
+                  98:22 NUMBER '174.597'
+                98:31 UNARY '-'
+                  98:32 NUMBER '21.415'
+                98:40 NUMBER '29.259'
+          99:5 DEFINITION
+            99:5 NAME 'rr_shock_up'
+            99:20 ITEMS
+              99:20 POINT
+                99:21 UNARY '-'
+                  99:22 NUMBER '174.865'
+                99:31 UNARY '-'
+                  99:32 NUMBER '19.598'
+                99:40 NUMBER '43.492'
+          100:5 DEFINITION
+            100:5 NAME 'rr_wheel'
+            100:20 ITEMS
+              100:20 POINT
+                100:21 UNARY '-'
+                  100:22 NUMBER '169.370'
+                100:31 UNARY '-'
+                  100:32 NUMBER '35.815'
+                100:40 NUMBER '29.735'
+      103:3 SCOPE
+        103:3 NAME 'bodies'
+        103:10 BLOCK
+          105:5 SCOPE
+            105:5 NAME 'bGround'
+            105:14 BLOCK
+              105:16 DECLARATION
+                105:16 NAME 'mass'
+                105:22 ITEMS
+                  105:22 QUANTITY
+                    105:22 NUMBER '1000'
+                    105:27 UNIT 'lb'
+              105:31 DECLARATION
+                105:31 NAME 'cg'
+                105:35 ITEMS
+                  105:35 POINT
+                    105:36 NUMBER '0'
+                    105:39 NUMBER '0'
+                    105:42 NUMBER '0'
+              105:46 DECLARATION
+                105:46 NAME 'inertia'
+                105:55 ITEMS
+                  105:55 QUANTITY
+                    105:55 CALL
+                      105:55 NAME 'diag'
+                      105:60 NUMBER '1.0e6'
+                      105:67 NUMBER '1.0e6'
+                      105:74 NUMBER '1.0e6'
+                    105:81 UNIT 'lb-in2'
+              106:16 DECLARATION
+                106:16 NAME 'surface'
+                106:25 BLOCK
+                  106:27 DECLARATION
+                    106:27 NAME 'z'
+                    106:30 ITEMS
+                      106:30 NAME 'course'
+                  106:38 DECLARATION
+                    106:38 NAME 'mu'
+                    106:42 ITEMS
+                      106:42 NUMBER '0.80'
+          109:5 SCOPE
+            109:5 NAME 'bChassis'
+            109:14 BLOCK
+              109:16 DECLARATION
+                109:16 NAME 'mass'
+                109:22 ITEMS
+                  109:22 QUANTITY
+                    109:22 NUMBER '7747'
+                    109:27 UNIT 'lb'
+              109:31 DECLARATION
+                109:31 NAME 'cg'
+                109:35 ITEMS
+                  109:35 POINT
+                    109:36 UNARY '-'
+                      109:37 NUMBER '123.170'
+                    109:46 UNARY '-'
+                      109:47 NUMBER '0.585'
+                    109:54 NUMBER '63.064'
+              109:63 DECLARATION
+                109:63 NAME 'inertia'
+                109:72 ITEMS
+                  109:72 QUANTITY
+                    109:72 CALL
+                      109:72 NAME 'diag'
+                      109:77 NUMBER '5.1468e6'
+                      109:87 NUMBER '2.03556e7'
+                      109:98 NUMBER '2.17466e7'
+                    109:109 UNIT 'lb-in2'
+              110:16 SCOPE
+                110:16 NAME 'points'
+                110:23 BLOCK
+                  110:25 DEFINITION
+                    110:25 NAME 'nose'
+                    110:32 ITEMS
+                      110:32 POINT
+                        110:33 UNARY '-'
+                          110:34 NUMBER '39.37'
+                        110:41 NUMBER '0'
+                        110:44 NUMBER '38.96'
+                  110:53 DEFINITION
+                    110:53 NAME 'tail'
+                    110:60 ITEMS
+                      110:60 POINT
+                        110:61 UNARY '-'
+                          110:62 NUMBER '169.37'
+                        110:70 NUMBER '0'
+                        110:73 NUMBER '38.96'
+                  111:25 DEFINITION
+                    111:25 NAME 'side'
+                    111:32 ITEMS
+                      111:32 POINT
+                        111:33 UNARY '-'
+                          111:34 NUMBER '169.37'
+                        111:42 NUMBER '20'
+                        111:46 NUMBER '38.96'
+                  112:25 DEFINITION
+                    112:25 NAME 'lf_su'
+                    112:33 ITEMS
+                      112:33 NAME 'lf_spring_up'
+                  112:48 DEFINITION
+                    112:48 NAME 'rf_su'
+                    112:56 ITEMS
+                      112:56 NAME 'rf_spring_up'
+                  112:71 DEFINITION
+                    112:71 NAME 'lr_su'
+                    112:79 ITEMS
+                      112:79 NAME 'lr_spring_up'
+                  112:94 DEFINITION
+                    112:94 NAME 'rr_su'
+                    112:102 ITEMS
+                      112:102 NAME 'rr_spring_up'
+                  113:25 DEFINITION
+                    113:25 NAME 'lf_hu'
+                    113:33 ITEMS
+                      113:33 NAME 'lf_shock_up'
+                  113:48 DEFINITION
+                    113:48 NAME 'rf_hu'
+                    113:56 ITEMS
+                      113:56 NAME 'rf_shock_up'
+                  113:71 DEFINITION
+                    113:71 NAME 'lr_hu'
+                    113:79 ITEMS
+                      113:79 NAME 'lr_shock_up'
+                  113:94 DEFINITION
+                    113:94 NAME 'rr_hu'
+                    113:102 ITEMS
+                      113:102 NAME 'rr_shock_up'
+          114:5 SCOPE
+            114:5 NAME 'bRack'
+            114:14 BLOCK
+              114:16 DECLARATION
+                114:16 NAME 'mass'
+                114:22 ITEMS
+                  114:22 QUANTITY
+                    114:22 NUMBER '25'
+                    114:25 UNIT 'lb'
+              114:29 DECLARATION
+                114:29 NAME 'cg'
+                114:33 ITEMS
+                  114:33 POINT
+                    114:34 UNARY '-'
+                      114:35 NUMBER '51.034'
+                    114:43 NUMBER '1.956'
+                    114:50 NUMBER '32.593'
+              114:59 DECLARATION
+                114:59 NAME 'inertia'
+                114:68 ITEMS
+                  114:68 QUANTITY
+                    114:68 CALL
+                      114:68 NAME 'diag'
+                      114:73 NUMBER '2690'
+                      114:79 NUMBER '25'
+                      114:83 NUMBER '2690'
+                    114:89 UNIT 'lb-in2'
+          116:5 SCOPE
+            116:5 NAME 'lf_bUCA'
+            116:13 BLOCK
+              116:15 DECLARATION
+                116:15 NAME 'mass'
+                116:21 ITEMS
+                  116:21 QUANTITY
+                    116:21 NUMBER '12'
+                    116:24 UNIT 'lb'
+              116:28 DECLARATION
+                116:28 NAME 'cg'
+                116:32 ITEMS
+                  116:32 POINT
+                    116:33 UNARY '-'
+                      116:34 NUMBER '41.935'
+                    116:42 NUMBER '23.1765'
+                    116:51 NUMBER '39.3445'
+              116:61 DECLARATION
+                116:61 NAME 'inertia'
+                116:70 ITEMS
+                  116:70 QUANTITY
+                    116:70 CALL
+                      116:70 NAME 'diag'
+                      116:75 NUMBER '386'
+                      116:80 NUMBER '386'
+                      116:85 NUMBER '386'
+                    116:90 UNIT 'lb-in2'
+          117:5 SCOPE
+            117:5 NAME 'lf_bLCA'
+            117:13 BLOCK
+              117:15 DECLARATION
+                117:15 NAME 'mass'
+                117:21 ITEMS
+                  117:21 QUANTITY
+                    117:21 NUMBER '36'
+                    117:24 UNIT 'lb'
+              117:28 DECLARATION
+                117:28 NAME 'cg'
+                117:32 ITEMS
+                  117:32 POINT
+                    117:33 UNARY '-'
+                      117:34 NUMBER '37.780'
+                    117:42 NUMBER '21.5275'
+                    117:51 NUMBER '28.445'
+              117:60 DECLARATION
+                117:60 NAME 'inertia'
+                117:69 ITEMS
+                  117:69 QUANTITY
+                    117:69 CALL
+                      117:69 NAME 'diag'
+                      117:74 NUMBER '386'
+                      117:79 NUMBER '386'
+                      117:84 NUMBER '386'
+                    117:89 UNIT 'lb-in2'
+              118:15 SCOPE
+                118:15 NAME 'points'
+                118:22 BLOCK
+                  118:24 DEFINITION
+                    118:24 NAME 'sl'
+                    118:29 ITEMS
+                      118:29 NAME 'lf_spring_lo'
+                  118:44 DEFINITION
+                    118:44 NAME 'hl'
+                    118:49 ITEMS
+                      118:49 NAME 'lf_shock_lo'
+          119:5 SCOPE
+            119:5 NAME 'lf_bUpr'
+            119:13 BLOCK
+              119:15 DECLARATION
+                119:15 NAME 'mass'
+                119:21 ITEMS
+                  119:21 QUANTITY
+                    119:21 NUMBER '43'
+                    119:24 UNIT 'lb'
+              119:28 DECLARATION
+                119:28 NAME 'cg'
+                119:32 ITEMS
+                  119:32 NAME 'lf_wheel'
+              119:42 DECLARATION
+                119:42 NAME 'inertia'
+                119:51 ITEMS
+                  119:51 QUANTITY
+                    119:51 CALL
+                      119:51 NAME 'diag'
+                      119:56 NUMBER '570'
+                      119:61 NUMBER '660'
+                      119:66 NUMBER '150'
+                    119:71 UNIT 'lb-in2'
+              120:15 SCOPE
+                120:15 NAME 'points'
+                120:22 BLOCK
+                  120:24 DEFINITION
+                    120:24 NAME 'hub'
+                    120:30 ITEMS
+                      120:30 NAME 'lf_wheel'
+                  120:41 DEFINITION
+                    120:41 NAME 'ubj'
+                    120:47 ITEMS
+                      120:47 NAME 'lf_uca_outer'
+                  120:62 DEFINITION
+                    120:62 NAME 'lbj'
+                    120:68 ITEMS
+                      120:68 NAME 'lf_lca_outer'
+          121:5 SCOPE
+            121:5 NAME 'lf_bWhl'
+            121:13 BLOCK
+              121:15 DECLARATION
+                121:15 NAME 'mass'
+                121:21 ITEMS
+                  121:21 QUANTITY
+                    121:21 NUMBER '72'
+                    121:24 UNIT 'lb'
+              121:28 DECLARATION
+                121:28 NAME 'cg'
+                121:32 ITEMS
+                  121:32 NAME 'lf_wheel'
+              121:42 DECLARATION
+                121:42 NAME 'inertia'
+                121:51 ITEMS
+                  121:51 QUANTITY
+                    121:51 CALL
+                      121:51 NAME 'diag'
+                      121:56 NUMBER '1450'
+                      121:62 NUMBER '2000'
+                      121:68 NUMBER '1450'
+                    121:74 UNIT 'lb-in2'
+          123:5 SCOPE
+            123:5 NAME 'rf_bUCA'
+            123:13 BLOCK
+              123:15 DECLARATION
+                123:15 NAME 'mass'
+                123:21 ITEMS
+                  123:21 QUANTITY
+                    123:21 NUMBER '12'
+                    123:24 UNIT 'lb'
+              123:28 DECLARATION
+                123:28 NAME 'cg'
+                123:32 ITEMS
+                  123:32 POINT
+                    123:33 UNARY '-'
+                      123:34 NUMBER '41.935'
+                    123:42 UNARY '-'
+                      123:43 NUMBER '23.1765'
+                    123:52 NUMBER '39.3445'
+              123:62 DECLARATION
+                123:62 NAME 'inertia'
+                123:71 ITEMS
+                  123:71 QUANTITY
+                    123:71 CALL
+                      123:71 NAME 'diag'
+                      123:76 NUMBER '386'
+                      123:81 NUMBER '386'
+                      123:86 NUMBER '386'
+                    123:91 UNIT 'lb-in2'
+          124:5 SCOPE
+            124:5 NAME 'rf_bLCA'
+            124:13 BLOCK
+              124:15 DECLARATION
+                124:15 NAME 'mass'
+                124:21 ITEMS
+                  124:21 QUANTITY
+                    124:21 NUMBER '36'
+                    124:24 UNIT 'lb'
+              124:28 DECLARATION
+                124:28 NAME 'cg'
+                124:32 ITEMS
+                  124:32 POINT
+                    124:33 UNARY '-'
+                      124:34 NUMBER '37.780'
+                    124:42 UNARY '-'
+                      124:43 NUMBER '21.5275'
+                    124:52 NUMBER '28.445'
+              124:61 DECLARATION
+                124:61 NAME 'inertia'
+                124:70 ITEMS
+                  124:70 QUANTITY
+                    124:70 CALL
+                      124:70 NAME 'diag'
+                      124:75 NUMBER '386'
+                      124:80 NUMBER '386'
+                      124:85 NUMBER '386'
+                    124:90 UNIT 'lb-in2'
+              125:15 SCOPE
+                125:15 NAME 'points'
+                125:22 BLOCK
+                  125:24 DEFINITION
+                    125:24 NAME 'sl'
+                    125:29 ITEMS
+                      125:29 NAME 'rf_spring_lo'
+                  125:44 DEFINITION
+                    125:44 NAME 'hl'
+                    125:49 ITEMS
+                      125:49 NAME 'rf_shock_lo'
+          126:5 SCOPE
+            126:5 NAME 'rf_bUpr'
+            126:13 BLOCK
+              126:15 DECLARATION
+                126:15 NAME 'mass'
+                126:21 ITEMS
+                  126:21 QUANTITY
+                    126:21 NUMBER '43'
+                    126:24 UNIT 'lb'
+              126:28 DECLARATION
+                126:28 NAME 'cg'
+                126:32 ITEMS
+                  126:32 NAME 'rf_wheel'
+              126:42 DECLARATION
+                126:42 NAME 'inertia'
+                126:51 ITEMS
+                  126:51 QUANTITY
+                    126:51 CALL
+                      126:51 NAME 'diag'
+                      126:56 NUMBER '570'
+                      126:61 NUMBER '660'
+                      126:66 NUMBER '150'
+                    126:71 UNIT 'lb-in2'
+              127:15 SCOPE
+                127:15 NAME 'points'
+                127:22 BLOCK
+                  127:24 DEFINITION
+                    127:24 NAME 'hub'
+                    127:30 ITEMS
+                      127:30 NAME 'rf_wheel'
+                  127:41 DEFINITION
+                    127:41 NAME 'ubj'
+                    127:47 ITEMS
+                      127:47 NAME 'rf_uca_outer'
+                  127:62 DEFINITION
+                    127:62 NAME 'lbj'
+                    127:68 ITEMS
+                      127:68 NAME 'rf_lca_outer'
+          128:5 SCOPE
+            128:5 NAME 'rf_bWhl'
+            128:13 BLOCK
+              128:15 DECLARATION
+                128:15 NAME 'mass'
+                128:21 ITEMS
+                  128:21 QUANTITY
+                    128:21 NUMBER '72'
+                    128:24 UNIT 'lb'
+              128:28 DECLARATION
+                128:28 NAME 'cg'
+                128:32 ITEMS
+                  128:32 NAME 'rf_wheel'
+              128:42 DECLARATION
+                128:42 NAME 'inertia'
+                128:51 ITEMS
+                  128:51 QUANTITY
+                    128:51 CALL
+                      128:51 NAME 'diag'
+                      128:56 NUMBER '1450'
+                      128:62 NUMBER '2000'
+                      128:68 NUMBER '1450'
+                    128:74 UNIT 'lb-in2'
+          130:5 SCOPE
+            130:5 NAME 'lr_bUCA'
+            130:13 BLOCK
+              130:15 DECLARATION
+                130:15 NAME 'mass'
+                130:21 ITEMS
+                  130:21 QUANTITY
+                    130:21 NUMBER '12'
+                    130:24 UNIT 'lb'
+              130:28 DECLARATION
+                130:28 NAME 'cg'
+                130:32 ITEMS
+                  130:32 POINT
+                    130:33 UNARY '-'
+                      130:34 NUMBER '165.875'
+                    130:43 NUMBER '23.1825'
+                    130:52 NUMBER '39.4625'
+              130:62 DECLARATION
+                130:62 NAME 'inertia'
+                130:71 ITEMS
+                  130:71 QUANTITY
+                    130:71 CALL
+                      130:71 NAME 'diag'
+                      130:76 NUMBER '386'
+                      130:81 NUMBER '386'
+                      130:86 NUMBER '386'
+                    130:91 UNIT 'lb-in2'
+          131:5 SCOPE
+            131:5 NAME 'lr_bLCA'
+            131:13 BLOCK
+              131:15 DECLARATION
+                131:15 NAME 'mass'
+                131:21 ITEMS
+                  131:21 QUANTITY
+                    131:21 NUMBER '36'
+                    131:24 UNIT 'lb'
+              131:28 DECLARATION
+                131:28 NAME 'cg'
+                131:32 ITEMS
+                  131:32 POINT
+                    131:33 UNARY '-'
+                      131:34 NUMBER '170.770'
+                    131:43 NUMBER '21.5275'
+                    131:52 NUMBER '28.445'
+              131:61 DECLARATION
+                131:61 NAME 'inertia'
+                131:70 ITEMS
+                  131:70 QUANTITY
+                    131:70 CALL
+                      131:70 NAME 'diag'
+                      131:75 NUMBER '386'
+                      131:80 NUMBER '386'
+                      131:85 NUMBER '386'
+                    131:90 UNIT 'lb-in2'
+              132:15 SCOPE
+                132:15 NAME 'points'
+                132:22 BLOCK
+                  132:24 DEFINITION
+                    132:24 NAME 'sl'
+                    132:29 ITEMS
+                      132:29 NAME 'lr_spring_lo'
+                  132:44 DEFINITION
+                    132:44 NAME 'hl'
+                    132:49 ITEMS
+                      132:49 NAME 'lr_shock_lo'
+          133:5 SCOPE
+            133:5 NAME 'lr_bUpr'
+            133:13 BLOCK
+              133:15 DECLARATION
+                133:15 NAME 'mass'
+                133:21 ITEMS
+                  133:21 QUANTITY
+                    133:21 NUMBER '43'
+                    133:24 UNIT 'lb'
+              133:28 DECLARATION
+                133:28 NAME 'cg'
+                133:32 ITEMS
+                  133:32 NAME 'lr_wheel'
+              133:42 DECLARATION
+                133:42 NAME 'inertia'
+                133:51 ITEMS
+                  133:51 QUANTITY
+                    133:51 CALL
+                      133:51 NAME 'diag'
+                      133:56 NUMBER '570'
+                      133:61 NUMBER '660'
+                      133:66 NUMBER '150'
+                    133:71 UNIT 'lb-in2'
+              134:15 SCOPE
+                134:15 NAME 'points'
+                134:22 BLOCK
+                  134:24 DEFINITION
+                    134:24 NAME 'hub'
+                    134:30 ITEMS
+                      134:30 NAME 'lr_wheel'
+                  134:41 DEFINITION
+                    134:41 NAME 'ubj'
+                    134:47 ITEMS
+                      134:47 NAME 'lr_uca_outer'
+                  134:62 DEFINITION
+                    134:62 NAME 'lbj'
+                    134:68 ITEMS
+                      134:68 NAME 'lr_lca_outer'
+          135:5 SCOPE
+            135:5 NAME 'lr_bWhl'
+            135:13 BLOCK
+              135:15 DECLARATION
+                135:15 NAME 'mass'
+                135:21 ITEMS
+                  135:21 QUANTITY
+                    135:21 NUMBER '72'
+                    135:24 UNIT 'lb'
+              135:28 DECLARATION
+                135:28 NAME 'cg'
+                135:32 ITEMS
+                  135:32 NAME 'lr_wheel'
+              135:42 DECLARATION
+                135:42 NAME 'inertia'
+                135:51 ITEMS
+                  135:51 QUANTITY
+                    135:51 CALL
+                      135:51 NAME 'diag'
+                      135:56 NUMBER '1450'
+                      135:62 NUMBER '2000'
+                      135:68 NUMBER '1450'
+                    135:74 UNIT 'lb-in2'
+          137:5 SCOPE
+            137:5 NAME 'rr_bUCA'
+            137:13 BLOCK
+              137:15 DECLARATION
+                137:15 NAME 'mass'
+                137:21 ITEMS
+                  137:21 QUANTITY
+                    137:21 NUMBER '12'
+                    137:24 UNIT 'lb'
+              137:28 DECLARATION
+                137:28 NAME 'cg'
+                137:32 ITEMS
+                  137:32 POINT
+                    137:33 UNARY '-'
+                      137:34 NUMBER '165.875'
+                    137:43 UNARY '-'
+                      137:44 NUMBER '23.1825'
+                    137:53 NUMBER '39.4625'
+              137:63 DECLARATION
+                137:63 NAME 'inertia'
+                137:72 ITEMS
+                  137:72 QUANTITY
+                    137:72 CALL
+                      137:72 NAME 'diag'
+                      137:77 NUMBER '386'
+                      137:82 NUMBER '386'
+                      137:87 NUMBER '386'
+                    137:92 UNIT 'lb-in2'
+          138:5 SCOPE
+            138:5 NAME 'rr_bLCA'
+            138:13 BLOCK
+              138:15 DECLARATION
+                138:15 NAME 'mass'
+                138:21 ITEMS
+                  138:21 QUANTITY
+                    138:21 NUMBER '36'
+                    138:24 UNIT 'lb'
+              138:28 DECLARATION
+                138:28 NAME 'cg'
+                138:32 ITEMS
+                  138:32 POINT
+                    138:33 UNARY '-'
+                      138:34 NUMBER '170.770'
+                    138:43 UNARY '-'
+                      138:44 NUMBER '21.5275'
+                    138:53 NUMBER '28.445'
+              138:62 DECLARATION
+                138:62 NAME 'inertia'
+                138:71 ITEMS
+                  138:71 QUANTITY
+                    138:71 CALL
+                      138:71 NAME 'diag'
+                      138:76 NUMBER '386'
+                      138:81 NUMBER '386'
+                      138:86 NUMBER '386'
+                    138:91 UNIT 'lb-in2'
+              139:15 SCOPE
+                139:15 NAME 'points'
+                139:22 BLOCK
+                  139:24 DEFINITION
+                    139:24 NAME 'sl'
+                    139:29 ITEMS
+                      139:29 NAME 'rr_spring_lo'
+                  139:44 DEFINITION
+                    139:44 NAME 'hl'
+                    139:49 ITEMS
+                      139:49 NAME 'rr_shock_lo'
+          140:5 SCOPE
+            140:5 NAME 'rr_bUpr'
+            140:13 BLOCK
+              140:15 DECLARATION
+                140:15 NAME 'mass'
+                140:21 ITEMS
+                  140:21 QUANTITY
+                    140:21 NUMBER '43'
+                    140:24 UNIT 'lb'
+              140:28 DECLARATION
+                140:28 NAME 'cg'
+                140:32 ITEMS
+                  140:32 NAME 'rr_wheel'
+              140:42 DECLARATION
+                140:42 NAME 'inertia'
+                140:51 ITEMS
+                  140:51 QUANTITY
+                    140:51 CALL
+                      140:51 NAME 'diag'
+                      140:56 NUMBER '570'
+                      140:61 NUMBER '660'
+                      140:66 NUMBER '150'
+                    140:71 UNIT 'lb-in2'
+              141:15 SCOPE
+                141:15 NAME 'points'
+                141:22 BLOCK
+                  141:24 DEFINITION
+                    141:24 NAME 'hub'
+                    141:30 ITEMS
+                      141:30 NAME 'rr_wheel'
+                  141:41 DEFINITION
+                    141:41 NAME 'ubj'
+                    141:47 ITEMS
+                      141:47 NAME 'rr_uca_outer'
+                  141:62 DEFINITION
+                    141:62 NAME 'lbj'
+                    141:68 ITEMS
+                      141:68 NAME 'rr_lca_outer'
+          142:5 SCOPE
+            142:5 NAME 'rr_bWhl'
+            142:13 BLOCK
+              142:15 DECLARATION
+                142:15 NAME 'mass'
+                142:21 ITEMS
+                  142:21 QUANTITY
+                    142:21 NUMBER '72'
+                    142:24 UNIT 'lb'
+              142:28 DECLARATION
+                142:28 NAME 'cg'
+                142:32 ITEMS
+                  142:32 NAME 'rr_wheel'
+              142:42 DECLARATION
+                142:42 NAME 'inertia'
+                142:51 ITEMS
+                  142:51 QUANTITY
+                    142:51 CALL
+                      142:51 NAME 'diag'
+                      142:56 NUMBER '1450'
+                      142:62 NUMBER '2000'
+                      142:68 NUMBER '1450'
+                    142:74 UNIT 'lb-in2'
+      145:3 SCOPE
+        145:3 NAME 'tires'
+        145:9 BLOCK
+          147:5 DEFINITION
+            147:5 NAME 'allTires'
+            147:16 TYPED_BLOCK
+              147:16 NAME 'tire'
+              147:21 BLOCK
+                148:7 DECLARATION
+                  148:7 NAME 'pressure'
+                  148:24 ITEMS
+                    148:24 QUANTITY
+                      148:24 NUMBER '20'
+                      148:27 UNIT 'psi'
+                149:7 DECLARATION
+                  149:7 NAME 'unloaded_radius'
+                  149:24 ITEMS
+                    149:24 QUANTITY
+                      149:24 NUMBER '18.15'
+                      149:30 UNIT 'in'
+                150:7 DECLARATION
+                  150:7 NAME 'section_width'
+                  150:24 ITEMS
+                    150:24 QUANTITY
+                      150:24 NUMBER '12.5'
+                      150:29 UNIT 'in'
+                151:7 DECLARATION
+                  151:7 NAME 'profile'
+                  151:24 ITEMS
+                    151:24 NAME 'treadShape'
+                152:7 DECLARATION
+                  152:7 NAME 'insert'
+                  152:24 ITEMS
+                    152:24 NAME 'runFlat'
+                153:7 DECLARATION
+                  153:7 NAME 'belt'
+                  153:13 BLOCK
+                    153:15 DECLARATION
+                      153:15 NAME 'mass'
+                      153:21 ITEMS
+                        153:21 QUANTITY
+                          153:21 NUMBER '80'
+                          153:24 UNIT 'lb'
+                    153:28 DECLARATION
+                      153:28 NAME 'inertia'
+                      153:37 ITEMS
+                        153:37 QUANTITY
+                          153:37 CALL
+                            153:37 NAME 'diag'
+                            153:42 NUMBER '7800'
+                            153:48 NUMBER '13444'
+                            153:55 NUMBER '7800'
+                          153:61 UNIT 'lb-in2'
+                154:7 DECLARATION
+                  154:7 NAME 'sidewall'
+                  154:17 BLOCK
+                    155:9 DECLARATION
+                      155:9 NAME 'stiffness'
+                      155:20 ITEMS
+                        155:20 SPATIAL
+                          155:23 HALF
+                            155:23 NUMBER '2700'
+                            155:29 NUMBER '900'
+                            155:34 NUMBER '6300'
+                            155:39 UNIT 'lb/in'
+                          155:47 HALF
+                            155:47 NUMBER '600000'
+                            155:55 NUMBER '600000'
+                            155:63 NUMBER '600000'
+                            155:70 UNIT 'lb-in/rad'
+                    156:9 DECLARATION
+                      156:9 NAME 'damping'
+                      156:20 ITEMS
+                        156:20 SPATIAL
+                          156:23 HALF
+                            156:23 NUMBER '20'
+                            156:27 NUMBER '15'
+                            156:31 NUMBER '100'
+                            156:35 UNIT 'lb-s/in'
+                          156:45 HALF
+                            156:45 NUMBER '2500'
+                            156:51 NUMBER '2500'
+                            156:57 NUMBER '2500'
+                            156:62 UNIT 'lb-in-s/rad'
+                158:7 DECLARATION
+                  158:7 NAME 'tread'
+                  158:14 BLOCK
+                    158:16 DECLARATION
+                      158:16 NAME 'shear_stiffness'
+                      158:33 ITEMS
+                        158:33 QUANTITY
+                          158:33 LIST
+                            158:34 NUMBER '42'
+                            158:38 NUMBER '50'
+                          158:42 UNIT 'psi/in'
+      162:3 SCOPE
+        162:3 NAME 'forces'
+        162:10 BLOCK
+          163:5 DEFINITION
+            163:5 NAME 'frontCoil'
+            163:18 ITEMS
+              163:18 NAME 'TSDA'
+              163:24 PROPERTY
+                163:24 NAME 'rate'
+                163:30 QUANTITY
+                  163:30 NUMBER '954'
+                  163:34 UNIT 'lb/in'
+              163:41 PROPERTY
+                163:41 NAME 'free'
+                163:47 QUANTITY
+                  163:47 NUMBER '13.36'
+                  163:53 UNIT 'in'
+          164:5 DEFINITION
+            164:5 NAME 'rearCoil'
+            164:18 ITEMS
+              164:18 NAME 'TSDA'
+              164:24 PROPERTY
+                164:24 NAME 'rate'
+                164:30 QUANTITY
+                  164:30 NUMBER '2108'
+                  164:35 UNIT 'lb/in'
+              164:42 PROPERTY
+                164:42 NAME 'free'
+                164:48 QUANTITY
+                  164:48 NUMBER '15.03'
+                  164:54 UNIT 'in'
+          165:5 DEFINITION
+            165:5 NAME 'frontShock'
+            165:18 ITEMS
+              165:18 NAME 'TSDA'
+              165:24 PROPERTY
+                165:24 NAME 'damping'
+                165:33 NAME 'frontShockCurve'
+              165:50 PROPERTY
+                165:50 NAME 'force'
+                165:57 NAME 'stopCurve'
+          166:5 DEFINITION
+            166:5 NAME 'rearShock'
+            166:18 ITEMS
+              166:18 NAME 'TSDA'
+              166:24 PROPERTY
+                166:24 NAME 'damping'
+                166:33 NAME 'rearShockCurve'
+              166:50 PROPERTY
+                166:50 NAME 'force'
+                166:57 NAME 'stopCurve'
+      169:3 SCOPE
+        169:3 NAME 'maps'
+        169:8 BLOCK
+          171:5 DEFINITION
+            171:5 NAME 'course'
+            171:14 TYPED_BLOCK
+              171:14 NAME 'map'
+              171:18 BLOCK
+                172:7 AXIS 'in'
+                  172:11 NAME 'x'
+                  172:14 ITEMS
+                    172:14 QUANTITY
+                      172:14 LIST
+                        172:15 NUMBER '1300.00'
+                        172:24 NUMBER '1302.52'
+                        172:33 NUMBER '1384.12'
+                        172:42 NUMBER '1428.28'
+                        172:51 NUMBER '1432.96'
+                        172:60 NUMBER '1474.84'
+                        172:69 NUMBER '1476.76'
+                        172:78 NUMBER '1519.60'
+                        172:87 NUMBER '1519.84'
+                        173:15 NUMBER '1593.16'
+                        173:24 NUMBER '1596.16'
+                        173:33 NUMBER '1668.40'
+                        173:42 NUMBER '1672.36'
+                        173:51 NUMBER '1718.08'
+                        173:60 NUMBER '1720.00'
+                        173:69 NUMBER '1755.40'
+                        173:78 NUMBER '1757.32'
+                        173:87 NUMBER '1823.56'
+                        174:15 NUMBER '1827.76'
+                        174:24 NUMBER '1892.56'
+                        174:33 NUMBER '1898.20'
+                        174:42 NUMBER '1975.00'
+                        174:51 NUMBER '1975.36'
+                        174:60 NUMBER '2030.08'
+                        174:69 NUMBER '2032.48'
+                        174:78 NUMBER '2078.56'
+                        174:87 NUMBER '2078.92'
+                        175:15 NUMBER '2154.28'
+                        175:24 NUMBER '2156.68'
+                        175:33 NUMBER '2227.48'
+                        175:42 NUMBER '2231.68'
+                        175:51 NUMBER '2266.36'
+                        175:60 NUMBER '2266.60'
+                        175:69 NUMBER '2323.24'
+                        175:78 NUMBER '2326.24'
+                        175:87 NUMBER '2381.68'
+                        176:15 NUMBER '2382.04'
+                        176:24 NUMBER '2432.80'
+                        176:33 NUMBER '2438.32'
+                        176:42 NUMBER '2501.56'
+                        176:51 NUMBER '2504.20'
+                        176:60 NUMBER '2536.96'
+                        176:69 NUMBER '2540.56'
+                        176:78 NUMBER '2576.68'
+                        176:87 NUMBER '2585.68'
+                        177:15 NUMBER '2678.44'
+                        177:24 NUMBER '2684.08'
+                        177:33 NUMBER '2760.40'
+                        177:42 NUMBER '2762.68'
+                        177:51 NUMBER '2796.76'
+                        177:60 NUMBER '2800.72'
+                        177:69 NUMBER '2843.92'
+                        177:78 NUMBER '2844.16'
+                        177:87 NUMBER '2921.80'
+                        178:15 NUMBER '2925.28'
+                        178:24 NUMBER '2990.20'
+                        178:33 NUMBER '2992.60'
+                        178:42 NUMBER '3060.40'
+                        178:51 NUMBER '3067.60'
+                        178:60 NUMBER '3105.40'
+                        178:69 NUMBER '3106.12'
+                        178:78 NUMBER '3164.44'
+                        178:87 NUMBER '3169.36'
+                        179:15 NUMBER '3246.88'
+                        179:24 NUMBER '3251.20'
+                        179:33 NUMBER '3300.00'
+                        179:42 NUMBER '4300.00'
+                        179:51 NUMBER '5300.00'
+                        179:60 NUMBER '6300.00'
+                        179:69 NUMBER '7300.00'
+                        179:78 NUMBER '8300.00'
+                        179:87 NUMBER '9300.00'
+                      179:96 UNIT 'in'
+                180:7 AXIS 'in'
+                  180:11 NAME 'y'
+                  180:14 ITEMS
+                    180:14 QUANTITY
+                      180:14 LIST
+                        180:15 UNARY '-'
+                          180:16 NUMBER '108'
+                        180:21 NUMBER '108'
+                      180:26 UNIT 'in'
+                181:7 AXIS 'out'
+                  181:11 NAME 'z'
+                  181:14 ITEMS
+                    181:14 QUANTITY
+                      181:14 GRID
+                        181:19 ROW
+                          181:19 NUMBER '14.51'
+                          181:25 NUMBER '13.38'
+                        181:33 ROW
+                          181:33 NUMBER '14.46'
+                          181:39 NUMBER '13.36'
+                        181:47 ROW
+                          181:47 NUMBER '12.78'
+                          181:53 NUMBER '12.78'
+                        181:61 ROW
+                          181:61 NUMBER '20.38'
+                          181:67 NUMBER '21.18'
+                        181:75 ROW
+                          181:75 NUMBER '21.18'
+                          181:81 NUMBER '22.56'
+                        181:89 ROW
+                          181:89 NUMBER '30.30'
+                          181:95 NUMBER '34.89'
+                        182:19 ROW
+                          182:19 NUMBER '30.00'
+                          182:25 NUMBER '35.46'
+                        182:33 ROW
+                          182:33 NUMBER '23.26'
+                          182:39 NUMBER '25.14'
+                        182:47 ROW
+                          182:47 NUMBER '23.22'
+                          182:53 NUMBER '25.10'
+                        182:61 ROW
+                          182:61 NUMBER '13.26'
+                          182:67 NUMBER '12.46'
+                        182:75 ROW
+                          182:75 NUMBER '13.65'
+                          182:81 NUMBER '11.94'
+                        182:89 ROW
+                          182:89 NUMBER '22.95'
+                          182:95 NUMBER '21.42'
+                        183:19 ROW
+                          183:19 NUMBER '23.46'
+                          183:25 NUMBER '22.25'
+                        183:33 ROW
+                          183:33 NUMBER '27.78'
+                          183:39 NUMBER '31.82'
+                        183:47 ROW
+                          183:47 NUMBER '27.46'
+                          183:53 NUMBER '32.22'
+                        183:61 ROW
+                          183:61 NUMBER '21.50'
+                          183:67 NUMBER '23.10'
+                        183:75 ROW
+                          183:75 NUMBER '21.18'
+                          183:81 NUMBER '22.81'
+                        183:89 ROW
+                          183:89 NUMBER '10.86'
+                          183:95 NUMBER '12.81'
+                        184:19 ROW
+                          184:19 NUMBER '11.06'
+                          184:25 NUMBER '12.18'
+                        184:33 ROW
+                          184:33 NUMBER '14.08'
+                          184:39 NUMBER '12.66'
+                        184:47 ROW
+                          184:47 NUMBER '14.34'
+                          184:53 NUMBER '13.29'
+                        184:61 ROW
+                          184:61 NUMBER '20.22'
+                          184:67 NUMBER '21.86'
+                        184:75 ROW
+                          184:75 NUMBER '20.28'
+                          184:81 NUMBER '21.90'
+                        184:89 ROW
+                          184:89 NUMBER '29.94'
+                          184:95 NUMBER '33.28'
+                        185:19 ROW
+                          185:19 NUMBER '29.67'
+                          185:25 NUMBER '33.78'
+                        185:33 ROW
+                          185:33 NUMBER '24.58'
+                          185:39 NUMBER '22.14'
+                        185:47 ROW
+                          185:47 NUMBER '24.54'
+                          185:53 NUMBER '22.10'
+                        185:61 ROW
+                          185:61 NUMBER '13.50'
+                          185:67 NUMBER '13.53'
+                        185:75 ROW
+                          185:75 NUMBER '13.78'
+                          185:81 NUMBER '13.26'
+                        185:89 ROW
+                          185:89 NUMBER '21.90'
+                          185:95 NUMBER '19.62'
+                        186:19 ROW
+                          186:19 NUMBER '22.38'
+                          186:25 NUMBER '20.41'
+                        186:33 ROW
+                          186:33 NUMBER '28.10'
+                          186:39 NUMBER '26.94'
+                        186:47 ROW
+                          186:47 NUMBER '28.14'
+                          186:53 NUMBER '26.89'
+                        186:61 ROW
+                          186:61 NUMBER '18.54'
+                          186:67 NUMBER '15.77'
+                        186:75 ROW
+                          186:75 NUMBER '18.29'
+                          186:81 NUMBER '15.18'
+                        186:89 ROW
+                          186:89 NUMBER '13.65'
+                          186:95 NUMBER '12.54'
+                        187:19 ROW
+                          187:19 NUMBER '13.62'
+                          187:25 NUMBER '12.55'
+                        187:33 ROW
+                          187:33 NUMBER '14.70'
+                          187:39 NUMBER '14.06'
+                        187:47 ROW
+                          187:47 NUMBER '15.37'
+                          187:53 NUMBER '14.22'
+                        187:61 ROW
+                          187:61 NUMBER '23.10'
+                          187:67 NUMBER '23.20'
+                        187:75 ROW
+                          187:75 NUMBER '23.78'
+                          187:81 NUMBER '23.58'
+                        187:89 ROW
+                          187:89 NUMBER '32.22'
+                          187:95 NUMBER '30.61'
+                        188:19 ROW
+                          188:19 NUMBER '32.18'
+                          188:25 NUMBER '31.38'
+                        188:33 ROW
+                          188:33 NUMBER '22.98'
+                          188:39 NUMBER '23.31'
+                        188:47 ROW
+                          188:47 NUMBER '22.11'
+                          188:53 NUMBER '21.30'
+                        188:61 ROW
+                          188:61 NUMBER '13.14'
+                          188:67 NUMBER '13.27'
+                        188:75 ROW
+                          188:75 NUMBER '13.95'
+                          188:81 NUMBER '12.78'
+                        188:89 ROW
+                          188:89 NUMBER '24.90'
+                          188:95 NUMBER '21.29'
+                        189:19 ROW
+                          189:19 NUMBER '25.28'
+                          189:25 NUMBER '21.54'
+                        189:33 ROW
+                          189:33 NUMBER '30.90'
+                          189:39 NUMBER '26.92'
+                        189:47 ROW
+                          189:47 NUMBER '30.11'
+                          189:53 NUMBER '27.54'
+                        189:61 ROW
+                          189:61 NUMBER '21.47'
+                          189:67 NUMBER '20.46'
+                        189:75 ROW
+                          189:75 NUMBER '21.42'
+                          189:81 NUMBER '20.43'
+                        189:89 ROW
+                          189:89 NUMBER '10.62'
+                          189:95 NUMBER '11.10'
+                        190:19 ROW
+                          190:19 NUMBER '10.14'
+                          190:25 NUMBER '11.34'
+                        190:33 ROW
+                          190:33 NUMBER '12.78'
+                          190:39 NUMBER '15.85'
+                        190:47 ROW
+                          190:47 NUMBER '13.17'
+                          190:53 NUMBER '16.02'
+                        190:61 ROW
+                          190:61 NUMBER '24.21'
+                          190:67 NUMBER '26.94'
+                        190:75 ROW
+                          190:75 NUMBER '25.38'
+                          190:81 NUMBER '27.80'
+                        190:89 ROW
+                          190:89 NUMBER '29.97'
+                          190:95 NUMBER '32.34'
+                        191:19 ROW
+                          191:19 NUMBER '30.06'
+                          191:25 NUMBER '32.24'
+                        191:33 ROW
+                          191:33 NUMBER '22.31'
+                          191:39 NUMBER '24.06'
+                        191:47 ROW
+                          191:47 NUMBER '21.66'
+                          191:53 NUMBER '23.56'
+                        191:61 ROW
+                          191:61 NUMBER '14.46'
+                          191:67 NUMBER '15.62'
+                        191:75 ROW
+                          191:75 NUMBER '14.06'
+                          191:81 NUMBER '15.18'
+                        191:89 ROW
+                          191:89 NUMBER '14.38'
+                          191:95 NUMBER '14.38'
+                        192:19 ROW
+                          192:19 NUMBER '14.38'
+                          192:25 NUMBER '14.38'
+                        192:33 ROW
+                          192:33 NUMBER '14.38'
+                          192:39 NUMBER '14.38'
+                        192:47 ROW
+                          192:47 NUMBER '14.38'
+                          192:53 NUMBER '14.38'
+                        192:61 ROW
+                          192:61 NUMBER '14.38'
+                          192:67 NUMBER '14.38'
+                        192:75 ROW
+                          192:75 NUMBER '14.38'
+                          192:81 NUMBER '14.38'
+                        192:89 ROW
+                          192:89 NUMBER '14.38'
+                          192:95 NUMBER '14.38'
+                      192:104 UNIT 'in'
+          197:5 DEFINITION
+            197:5 NAME 'frontShockCurve'
+            197:23 TYPED_BLOCK
+              197:23 NAME 'map'
+              197:27 BLOCK
+                198:7 AXIS 'in'
+                  198:11 NAME 'length'
+                  198:19 ITEMS
+                    198:19 QUANTITY
+                      198:19 LIST
+                        198:20 NUMBER '13.635'
+                        198:28 NUMBER '13.885'
+                        198:36 NUMBER '15.725'
+                        198:44 NUMBER '15.975'
+                      198:52 UNIT 'in'
+                199:7 AXIS 'in'
+                  199:11 NAME 'speed'
+                  199:19 ITEMS
+                    199:19 QUANTITY
+                      199:19 LIST
+                        199:20 UNARY '-'
+                          199:21 NUMBER '50'
+                        199:25 UNARY '-'
+                          199:26 NUMBER '0.5'
+                        199:31 NUMBER '0'
+                        199:34 NUMBER '0.5'
+                        199:39 NUMBER '50'
+                      199:43 UNIT 'in/s'
+                    199:49 PROPERTY
+                      199:49 NAME 'edges'
+                      199:56 NAME 'extrapolate'
+                200:7 AXIS 'out'
+                  200:11 NAME 'force'
+                  200:19 ITEMS
+                    200:19 QUANTITY
+                      200:19 GRID
+                        200:23 ROW
+                          200:23 UNARY '-'
+                            200:24 NUMBER '5139.5'
+                          200:33 UNARY '-'
+                            200:34 NUMBER '3472.8'
+                          200:47 NUMBER '0.0'
+                          200:55 NUMBER '170.1'
+                          200:64 NUMBER '6518.5'
+                        201:23 ROW
+                          201:23 UNARY '-'
+                            201:24 NUMBER '3681.0'
+                          201:34 UNARY '-'
+                            201:35 NUMBER '141.8'
+                          201:47 NUMBER '0.0'
+                          201:55 NUMBER '170.1'
+                          201:64 NUMBER '6518.5'
+                        202:23 ROW
+                          202:23 UNARY '-'
+                            202:24 NUMBER '3681.0'
+                          202:34 UNARY '-'
+                            202:35 NUMBER '141.8'
+                          202:47 NUMBER '0.0'
+                          202:55 NUMBER '170.1'
+                          202:64 NUMBER '6518.5'
+                        203:23 ROW
+                          203:23 UNARY '-'
+                            203:24 NUMBER '3681.0'
+                          203:34 UNARY '-'
+                            203:35 NUMBER '141.8'
+                          203:47 NUMBER '0.0'
+                          203:55 NUMBER '277.5'
+                          203:63 NUMBER '17256.0'
+                      203:74 UNIT 'lbf'
+          205:5 DEFINITION
+            205:5 NAME 'rearShockCurve'
+            205:22 TYPED_BLOCK
+              205:22 NAME 'map'
+              205:26 BLOCK
+                206:7 AXIS 'in'
+                  206:11 NAME 'length'
+                  206:19 ITEMS
+                    206:19 QUANTITY
+                      206:19 LIST
+                        206:20 NUMBER '13.635'
+                        206:28 NUMBER '13.885'
+                        206:36 NUMBER '15.725'
+                        206:44 NUMBER '15.975'
+                      206:52 UNIT 'in'
+                207:7 AXIS 'in'
+                  207:11 NAME 'speed'
+                  207:19 ITEMS
+                    207:19 QUANTITY
+                      207:19 LIST
+                        207:20 UNARY '-'
+                          207:21 NUMBER '50'
+                        207:25 UNARY '-'
+                          207:26 NUMBER '0.5'
+                        207:31 NUMBER '0'
+                        207:34 NUMBER '0.5'
+                        207:39 NUMBER '50'
+                      207:43 UNIT 'in/s'
+                    207:49 PROPERTY
+                      207:49 NAME 'edges'
+                      207:56 NAME 'extrapolate'
+                208:7 AXIS 'out'
+                  208:11 NAME 'force'
+                  208:19 ITEMS
+                    208:19 QUANTITY
+                      208:19 GRID
+                        208:23 ROW
+                          208:23 UNARY '-'
+                            208:24 NUMBER '5899.5'
+                          208:33 UNARY '-'
+                            208:34 NUMBER '3486.4'
+                          208:47 NUMBER '0.0'
+                          208:55 NUMBER '212.0'
+                          208:63 NUMBER '10112.0'
+                        209:23 ROW
+                          209:23 UNARY '-'
+                            209:24 NUMBER '4262.0'
+                          209:34 UNARY '-'
+                            209:35 NUMBER '153.5'
+                          209:47 NUMBER '0.0'
+                          209:55 NUMBER '212.0'
+                          209:63 NUMBER '10112.0'
+                        210:23 ROW
+                          210:23 UNARY '-'
+                            210:24 NUMBER '4262.0'
+                          210:34 UNARY '-'
+                            210:35 NUMBER '153.5'
+                          210:47 NUMBER '0.0'
+                          210:55 NUMBER '212.0'
+                          210:63 NUMBER '10112.0'
+                        211:23 ROW
+                          211:23 UNARY '-'
+                            211:24 NUMBER '4262.0'
+                          211:34 UNARY '-'
+                            211:35 NUMBER '153.5'
+                          211:47 NUMBER '0.0'
+                          211:55 NUMBER '294.5'
+                          211:63 NUMBER '18362.0'
+                      211:74 UNIT 'lbf'
+          213:5 DEFINITION
+            213:5 NAME 'stopCurve'
+            213:17 TYPED_BLOCK
+              213:17 NAME 'map'
+              213:21 BLOCK
+                213:23 AXIS 'in'
+                  213:26 NAME 'length'
+                  213:34 ITEMS
+                    213:34 QUANTITY
+                      213:34 LIST
+                        213:35 NUMBER '12.66'
+                        213:42 NUMBER '12.76'
+                        213:49 NUMBER '16.48'
+                        213:56 NUMBER '16.58'
+                      213:63 UNIT 'in'
+                213:68 AXIS 'out'
+                  213:72 NAME 'force'
+                  213:79 ITEMS
+                    213:79 QUANTITY
+                      213:79 LIST
+                        213:80 UNARY '-'
+                          213:81 NUMBER '15000'
+                        213:88 NUMBER '0'
+                        213:91 NUMBER '0'
+                        213:94 NUMBER '15000'
+                      213:101 UNIT 'lbf'
+                213:107 DECLARATION
+                  213:107 NAME 'edges'
+                  213:114 ITEMS
+                    213:114 NAME 'extrapolate'
+          216:5 DEFINITION
+            216:5 NAME 'runFlat'
+            216:15 TYPED_BLOCK
+              216:15 NAME 'map'
+              216:19 BLOCK
+                216:21 AXIS 'in'
+                  216:24 NAME 'deflection'
+                  216:36 ITEMS
+                    216:36 QUANTITY
+                      216:36 LIST
+                        216:37 NUMBER '0'
+                        216:40 NUMBER '4.65'
+                        216:46 NUMBER '5.65'
+                      216:52 UNIT 'in'
+                216:57 AXIS 'out'
+                  216:61 NAME 'force'
+                  216:68 ITEMS
+                    216:68 QUANTITY
+                      216:68 LIST
+                        216:69 NUMBER '0'
+                        216:72 NUMBER '0'
+                        216:75 NUMBER '10000'
+                      216:82 UNIT 'lbf'
+                216:88 DECLARATION
+                  216:88 NAME 'edges'
+                  216:95 ITEMS
+                    216:95 NAME 'extrapolate'
+          219:5 DEFINITION
+            219:5 NAME 'treadShape'
+            219:18 TYPED_BLOCK
+              219:18 NAME 'map'
+              219:22 BLOCK
+                220:7 AXIS 'in'
+                  220:11 NAME 'y'
+                  220:17 ITEMS
+                    220:17 QUANTITY
+                      220:17 LIST
+                        220:18 UNARY '-'
+                          220:19 NUMBER '6.25'
+                        220:25 UNARY '-'
+                          220:26 NUMBER '5.75'
+                        220:32 UNARY '-'
+                          220:33 NUMBER '4.75'
+                        220:39 UNARY '-'
+                          220:40 NUMBER '3.50'
+                        220:46 UNARY '-'
+                          220:47 NUMBER '2.00'
+                        220:53 NUMBER '0'
+                        220:56 NUMBER '2.00'
+                        220:62 NUMBER '3.50'
+                        220:68 NUMBER '4.75'
+                        220:74 NUMBER '5.75'
+                        220:80 NUMBER '6.25'
+                      220:86 UNIT 'in'
+                221:7 AXIS 'out'
+                  221:11 NAME 'drop'
+                  221:17 ITEMS
+                    221:17 QUANTITY
+                      221:17 LIST
+                        221:19 NUMBER '1.50'
+                        221:26 NUMBER '1.48'
+                        221:33 NUMBER '1.26'
+                        221:40 NUMBER '0.90'
+                        221:47 NUMBER '0.55'
+                        221:53 NUMBER '0'
+                        221:56 NUMBER '0.55'
+                        221:62 NUMBER '0.90'
+                        221:68 NUMBER '1.26'
+                        221:74 NUMBER '1.48'
+                        221:80 NUMBER '1.50'
+                      221:86 UNIT 'in'
+      225:3 SCOPE
+        225:3 NAME 'joints'
+        225:10 BLOCK
+          226:5 DECLARATION
+            226:5 NAME 'jRack'
+            226:15 ITEMS
+              226:15 NAME 'prismatic'
+              226:26 PROPERTY
+                226:26 NAME 'at'
+                226:30 NAME 'rack_center'
+              226:43 PROPERTY
+                226:43 NAME 'axis'
+                226:49 LIST
+                  226:50 NUMBER '0'
+                  226:53 NUMBER '1'
+                  226:56 NUMBER '0'
+          227:5 DECLARATION
+            227:5 NAME 'push'
+            227:15 ITEMS
+              227:15 NAME 'load'
+              227:26 PROPERTY
+                227:26 NAME 'at'
+                227:30 POINT
+                  227:31 UNARY '-'
+                    227:32 NUMBER '123.170'
+                  227:41 UNARY '-'
+                    227:42 NUMBER '0.585'
+                  227:49 NUMBER '63.064'
+          229:5 DECLARATION
+            229:5 NAME 'lf_jUCA'
+            229:15 ITEMS
+              229:15 NAME 'revolute'
+              229:26 PROPERTY
+                229:26 NAME 'at'
+                229:30 NAME 'lf_uca_front'
+              229:44 PROPERTY
+                229:44 NAME 'axis'
+                229:50 BINARY '-'
+                  229:50 NAME 'lf_uca_rear'
+                  229:64 NAME 'lf_uca_front'
+          230:5 DECLARATION
+            230:5 NAME 'lf_jLCA'
+            230:15 ITEMS
+              230:15 NAME 'revolute'
+              230:26 PROPERTY
+                230:26 NAME 'at'
+                230:30 NAME 'lf_lca_front'
+              230:44 PROPERTY
+                230:44 NAME 'axis'
+                230:50 BINARY '-'
+                  230:50 NAME 'lf_lca_rear'
+                  230:64 NAME 'lf_lca_front'
+          231:5 DECLARATION
+            231:5 NAME 'lf_jUBJ'
+            231:15 ITEMS
+              231:15 NAME 'spherical'
+              231:26 PROPERTY
+                231:26 NAME 'at'
+                231:30 NAME 'lf_uca_outer'
+          232:5 DECLARATION
+            232:5 NAME 'lf_jLBJ'
+            232:15 ITEMS
+              232:15 NAME 'spherical'
+              232:26 PROPERTY
+                232:26 NAME 'at'
+                232:30 NAME 'lf_lca_outer'
+          233:5 DECLARATION
+            233:5 NAME 'lf_jTie'
+            233:15 ITEMS
+              233:15 NAME 'distance'
+              233:26 NAME 'lf_tie_outer'
+              233:40 NAME 'lf_tie_inner'
+          234:5 DECLARATION
+            234:5 NAME 'lf_jSpin'
+            234:15 ITEMS
+              234:15 NAME 'revolute'
+              234:26 PROPERTY
+                234:26 NAME 'at'
+                234:30 NAME 'lf_wheel'
+              234:40 PROPERTY
+                234:40 NAME 'axis'
+                234:46 LIST
+                  234:47 NUMBER '0.0042935'
+                  234:58 NUMBER '0.9999908'
+                  234:69 NUMBER '0'
+          235:5 DECLARATION
+            235:5 NAME 'lf_coil'
+            235:15 ITEMS
+              235:15 NAME 'frontCoil'
+              235:26 PROPERTY
+                235:26 NAME 'p1'
+                235:30 NAME 'lf_spring_lo'
+              235:44 PROPERTY
+                235:44 NAME 'p2'
+                235:48 NAME 'lf_spring_up'
+          236:5 DECLARATION
+            236:5 NAME 'lf_shock'
+            236:15 ITEMS
+              236:15 NAME 'frontShock'
+              236:27 PROPERTY
+                236:27 NAME 'p1'
+                236:31 NAME 'lf_shock_lo'
+              236:44 PROPERTY
+                236:44 NAME 'p2'
+                236:48 NAME 'lf_shock_up'
+          237:5 DECLARATION
+            237:5 NAME 'lf_tire'
+            237:15 ITEMS
+              237:15 NAME 'allTires'
+              237:26 PROPERTY
+                237:26 NAME 'at'
+                237:30 NAME 'lf_wheel'
+          238:5 DECLARATION
+            238:5 NAME 'lf_bar'
+            238:15 ITEMS
+              238:15 NAME 'load'
+              238:26 PROPERTY
+                238:26 NAME 'at'
+                238:30 POINT
+                  238:31 UNARY '-'
+                    238:32 NUMBER '37.780'
+                  238:40 NUMBER '21.5275'
+                  238:49 NUMBER '28.445'
+          240:5 DECLARATION
+            240:5 NAME 'rf_jUCA'
+            240:15 ITEMS
+              240:15 NAME 'revolute'
+              240:26 PROPERTY
+                240:26 NAME 'at'
+                240:30 NAME 'rf_uca_front'
+              240:44 PROPERTY
+                240:44 NAME 'axis'
+                240:50 BINARY '-'
+                  240:50 NAME 'rf_uca_rear'
+                  240:64 NAME 'rf_uca_front'
+          241:5 DECLARATION
+            241:5 NAME 'rf_jLCA'
+            241:15 ITEMS
+              241:15 NAME 'revolute'
+              241:26 PROPERTY
+                241:26 NAME 'at'
+                241:30 NAME 'rf_lca_front'
+              241:44 PROPERTY
+                241:44 NAME 'axis'
+                241:50 BINARY '-'
+                  241:50 NAME 'rf_lca_rear'
+                  241:64 NAME 'rf_lca_front'
+          242:5 DECLARATION
+            242:5 NAME 'rf_jUBJ'
+            242:15 ITEMS
+              242:15 NAME 'spherical'
+              242:26 PROPERTY
+                242:26 NAME 'at'
+                242:30 NAME 'rf_uca_outer'
+          243:5 DECLARATION
+            243:5 NAME 'rf_jLBJ'
+            243:15 ITEMS
+              243:15 NAME 'spherical'
+              243:26 PROPERTY
+                243:26 NAME 'at'
+                243:30 NAME 'rf_lca_outer'
+          244:5 DECLARATION
+            244:5 NAME 'rf_jTie'
+            244:15 ITEMS
+              244:15 NAME 'distance'
+              244:26 NAME 'rf_tie_outer'
+              244:40 NAME 'rf_tie_inner'
+          245:5 DECLARATION
+            245:5 NAME 'rf_jSpin'
+            245:15 ITEMS
+              245:15 NAME 'revolute'
+              245:26 PROPERTY
+                245:26 NAME 'at'
+                245:30 NAME 'rf_wheel'
+              245:40 PROPERTY
+                245:40 NAME 'axis'
+                245:46 LIST
+                  245:47 UNARY '-'
+                    245:48 NUMBER '0.0042935'
+                  245:59 NUMBER '0.9999908'
+                  245:70 NUMBER '0'
+          246:5 DECLARATION
+            246:5 NAME 'rf_coil'
+            246:15 ITEMS
+              246:15 NAME 'frontCoil'
+              246:26 PROPERTY
+                246:26 NAME 'p1'
+                246:30 NAME 'rf_spring_lo'
+              246:44 PROPERTY
+                246:44 NAME 'p2'
+                246:48 NAME 'rf_spring_up'
+          247:5 DECLARATION
+            247:5 NAME 'rf_shock'
+            247:15 ITEMS
+              247:15 NAME 'frontShock'
+              247:27 PROPERTY
+                247:27 NAME 'p1'
+                247:31 NAME 'rf_shock_lo'
+              247:44 PROPERTY
+                247:44 NAME 'p2'
+                247:48 NAME 'rf_shock_up'
+          248:5 DECLARATION
+            248:5 NAME 'rf_tire'
+            248:15 ITEMS
+              248:15 NAME 'allTires'
+              248:26 PROPERTY
+                248:26 NAME 'at'
+                248:30 NAME 'rf_wheel'
+          249:5 DECLARATION
+            249:5 NAME 'rf_bar'
+            249:15 ITEMS
+              249:15 NAME 'load'
+              249:26 PROPERTY
+                249:26 NAME 'at'
+                249:30 POINT
+                  249:31 UNARY '-'
+                    249:32 NUMBER '37.780'
+                  249:40 UNARY '-'
+                    249:41 NUMBER '21.5275'
+                  249:50 NUMBER '28.445'
+          251:5 DECLARATION
+            251:5 NAME 'lr_jUCA'
+            251:15 ITEMS
+              251:15 NAME 'revolute'
+              251:26 PROPERTY
+                251:26 NAME 'at'
+                251:30 NAME 'lr_uca_front'
+              251:44 PROPERTY
+                251:44 NAME 'axis'
+                251:50 BINARY '-'
+                  251:50 NAME 'lr_uca_rear'
+                  251:64 NAME 'lr_uca_front'
+          252:5 DECLARATION
+            252:5 NAME 'lr_jLCA'
+            252:15 ITEMS
+              252:15 NAME 'revolute'
+              252:26 PROPERTY
+                252:26 NAME 'at'
+                252:30 NAME 'lr_lca_front'
+              252:44 PROPERTY
+                252:44 NAME 'axis'
+                252:50 BINARY '-'
+                  252:50 NAME 'lr_lca_rear'
+                  252:64 NAME 'lr_lca_front'
+          253:5 DECLARATION
+            253:5 NAME 'lr_jUBJ'
+            253:15 ITEMS
+              253:15 NAME 'spherical'
+              253:26 PROPERTY
+                253:26 NAME 'at'
+                253:30 NAME 'lr_uca_outer'
+          254:5 DECLARATION
+            254:5 NAME 'lr_jLBJ'
+            254:15 ITEMS
+              254:15 NAME 'spherical'
+              254:26 PROPERTY
+                254:26 NAME 'at'
+                254:30 NAME 'lr_lca_outer'
+          255:5 DECLARATION
+            255:5 NAME 'lr_jTie'
+            255:15 ITEMS
+              255:15 NAME 'distance'
+              255:26 NAME 'lr_tie_outer'
+              255:40 NAME 'lr_tie_inner'
+          256:5 DECLARATION
+            256:5 NAME 'lr_jSpin'
+            256:15 ITEMS
+              256:15 NAME 'revolute'
+              256:26 PROPERTY
+                256:26 NAME 'at'
+                256:30 NAME 'lr_wheel'
+              256:40 PROPERTY
+                256:40 NAME 'axis'
+                256:46 LIST
+                  256:47 UNARY '-'
+                    256:48 NUMBER '0.0042935'
+                  256:59 NUMBER '0.9999908'
+                  256:70 NUMBER '0'
+          257:5 DECLARATION
+            257:5 NAME 'lr_coil'
+            257:15 ITEMS
+              257:15 NAME 'rearCoil'
+              257:26 PROPERTY
+                257:26 NAME 'p1'
+                257:30 NAME 'lr_spring_lo'
+              257:44 PROPERTY
+                257:44 NAME 'p2'
+                257:48 NAME 'lr_spring_up'
+          258:5 DECLARATION
+            258:5 NAME 'lr_shock'
+            258:15 ITEMS
+              258:15 NAME 'rearShock'
+              258:26 PROPERTY
+                258:26 NAME 'p1'
+                258:30 NAME 'lr_shock_lo'
+              258:43 PROPERTY
+                258:43 NAME 'p2'
+                258:47 NAME 'lr_shock_up'
+          259:5 DECLARATION
+            259:5 NAME 'lr_tire'
+            259:15 ITEMS
+              259:15 NAME 'allTires'
+              259:26 PROPERTY
+                259:26 NAME 'at'
+                259:30 NAME 'lr_wheel'
+          261:5 DECLARATION
+            261:5 NAME 'rr_jUCA'
+            261:15 ITEMS
+              261:15 NAME 'revolute'
+              261:26 PROPERTY
+                261:26 NAME 'at'
+                261:30 NAME 'rr_uca_front'
+              261:44 PROPERTY
+                261:44 NAME 'axis'
+                261:50 BINARY '-'
+                  261:50 NAME 'rr_uca_rear'
+                  261:64 NAME 'rr_uca_front'
+          262:5 DECLARATION
+            262:5 NAME 'rr_jLCA'
+            262:15 ITEMS
+              262:15 NAME 'revolute'
+              262:26 PROPERTY
+                262:26 NAME 'at'
+                262:30 NAME 'rr_lca_front'
+              262:44 PROPERTY
+                262:44 NAME 'axis'
+                262:50 BINARY '-'
+                  262:50 NAME 'rr_lca_rear'
+                  262:64 NAME 'rr_lca_front'
+          263:5 DECLARATION
+            263:5 NAME 'rr_jUBJ'
+            263:15 ITEMS
+              263:15 NAME 'spherical'
+              263:26 PROPERTY
+                263:26 NAME 'at'
+                263:30 NAME 'rr_uca_outer'
+          264:5 DECLARATION
+            264:5 NAME 'rr_jLBJ'
+            264:15 ITEMS
+              264:15 NAME 'spherical'
+              264:26 PROPERTY
+                264:26 NAME 'at'
+                264:30 NAME 'rr_lca_outer'
+          265:5 DECLARATION
+            265:5 NAME 'rr_jTie'
+            265:15 ITEMS
+              265:15 NAME 'distance'
+              265:26 NAME 'rr_tie_outer'
+              265:40 NAME 'rr_tie_inner'
+          266:5 DECLARATION
+            266:5 NAME 'rr_jSpin'
+            266:15 ITEMS
+              266:15 NAME 'revolute'
+              266:26 PROPERTY
+                266:26 NAME 'at'
+                266:30 NAME 'rr_wheel'
+              266:40 PROPERTY
+                266:40 NAME 'axis'
+                266:46 LIST
+                  266:47 NUMBER '0.0042935'
+                  266:58 NUMBER '0.9999908'
+                  266:69 NUMBER '0'
+          267:5 DECLARATION
+            267:5 NAME 'rr_coil'
+            267:15 ITEMS
+              267:15 NAME 'rearCoil'
+              267:26 PROPERTY
+                267:26 NAME 'p1'
+                267:30 NAME 'rr_spring_lo'
+              267:44 PROPERTY
+                267:44 NAME 'p2'
+                267:48 NAME 'rr_spring_up'
+          268:5 DECLARATION
+            268:5 NAME 'rr_shock'
+            268:15 ITEMS
+              268:15 NAME 'rearShock'
+              268:26 PROPERTY
+                268:26 NAME 'p1'
+                268:30 NAME 'rr_shock_lo'
+              268:43 PROPERTY
+                268:43 NAME 'p2'
+                268:47 NAME 'rr_shock_up'
+          269:5 DECLARATION
+            269:5 NAME 'rr_tire'
+            269:15 ITEMS
+              269:15 NAME 'allTires'
+              269:26 PROPERTY
+                269:26 NAME 'at'
+                269:30 NAME 'rr_wheel'
+      272:3 SCOPE
+        272:3 NAME 'assembly'
+        272:12 BLOCK
+          273:5 CHAIN
+            273:5 NAME 'world'
+            273:11 SLOT
+              273:12 NAME 'lock'
+            273:18 NAME 'bGround'
+          274:5 CHAIN
+            274:5 NAME 'world'
+            274:11 SLOT
+              274:12 NAME 'push'
+            274:18 NAME 'bChassis'
+          275:5 CHAIN
+            275:5 NAME 'bChassis'
+            275:14 SLOT
+              275:15 NAME 'jRack'
+            275:22 NAME 'bRack'
+          278:5 CHAIN
+            278:5 NAME 'bChassis'
+            278:14 SLOT
+              278:15 NAME 'lf_jUCA'
+            278:24 NAME 'lf_bUCA'
+            278:32 SLOT
+              278:33 NAME 'lf_jUBJ'
+            278:42 NAME 'lf_bUpr'
+          279:5 CHAIN
+            279:5 NAME 'bChassis'
+            279:14 SLOT
+              279:15 NAME 'lf_jLCA'
+            279:24 NAME 'lf_bLCA'
+            279:32 SLOT
+              279:33 NAME 'lf_jLBJ'
+            279:42 NAME 'lf_bUpr'
+          280:5 CHAIN
+            280:5 NAME 'lf_bUpr'
+            280:13 SLOT
+              280:14 NAME 'lf_jTie'
+            280:24 NAME 'bRack'
+          281:5 CHAIN
+            281:5 NAME 'lf_bLCA'
+            281:13 SLOT
+              281:14 NAME 'lf_coil'
+            281:24 NAME 'bChassis'
+          282:5 CHAIN
+            282:5 NAME 'lf_bLCA'
+            282:13 SLOT
+              282:14 NAME 'lf_shock'
+            282:24 NAME 'bChassis'
+          283:5 CHAIN
+            283:5 NAME 'lf_bUpr'
+            283:13 SLOT
+              283:14 NAME 'lf_jSpin'
+            283:24 NAME 'lf_bWhl'
+          284:5 CHAIN
+            284:5 NAME 'lf_bWhl'
+            284:13 SLOT
+              284:14 NAME 'lf_tire'
+            284:24 NAME 'bGround'
+          285:5 CHAIN
+            285:5 NAME 'bChassis'
+            285:14 SLOT
+              285:15 NAME 'lf_bar'
+            285:23 NAME 'lf_bLCA'
+          288:5 CHAIN
+            288:5 NAME 'bChassis'
+            288:14 SLOT
+              288:15 NAME 'rf_jUCA'
+            288:24 NAME 'rf_bUCA'
+            288:32 SLOT
+              288:33 NAME 'rf_jUBJ'
+            288:42 NAME 'rf_bUpr'
+          289:5 CHAIN
+            289:5 NAME 'bChassis'
+            289:14 SLOT
+              289:15 NAME 'rf_jLCA'
+            289:24 NAME 'rf_bLCA'
+            289:32 SLOT
+              289:33 NAME 'rf_jLBJ'
+            289:42 NAME 'rf_bUpr'
+          290:5 CHAIN
+            290:5 NAME 'rf_bUpr'
+            290:13 SLOT
+              290:14 NAME 'rf_jTie'
+            290:24 NAME 'bRack'
+          291:5 CHAIN
+            291:5 NAME 'rf_bLCA'
+            291:13 SLOT
+              291:14 NAME 'rf_coil'
+            291:24 NAME 'bChassis'
+          292:5 CHAIN
+            292:5 NAME 'rf_bLCA'
+            292:13 SLOT
+              292:14 NAME 'rf_shock'
+            292:24 NAME 'bChassis'
+          293:5 CHAIN
+            293:5 NAME 'rf_bUpr'
+            293:13 SLOT
+              293:14 NAME 'rf_jSpin'
+            293:24 NAME 'rf_bWhl'
+          294:5 CHAIN
+            294:5 NAME 'rf_bWhl'
+            294:13 SLOT
+              294:14 NAME 'rf_tire'
+            294:24 NAME 'bGround'
+          295:5 CHAIN
+            295:5 NAME 'bChassis'
+            295:14 SLOT
+              295:15 NAME 'rf_bar'
+            295:23 NAME 'rf_bLCA'
+          298:5 CHAIN
+            298:5 NAME 'bChassis'
+            298:14 SLOT
+              298:15 NAME 'lr_jUCA'
+            298:24 NAME 'lr_bUCA'
+            298:32 SLOT
+              298:33 NAME 'lr_jUBJ'
+            298:42 NAME 'lr_bUpr'
+          299:5 CHAIN
+            299:5 NAME 'bChassis'
+            299:14 SLOT
+              299:15 NAME 'lr_jLCA'
+            299:24 NAME 'lr_bLCA'
+            299:32 SLOT
+              299:33 NAME 'lr_jLBJ'
+            299:42 NAME 'lr_bUpr'
+          300:5 CHAIN
+            300:5 NAME 'lr_bUpr'
+            300:13 SLOT
+              300:14 NAME 'lr_jTie'
+            300:24 NAME 'bChassis'
+          301:5 CHAIN
+            301:5 NAME 'lr_bLCA'
+            301:13 SLOT
+              301:14 NAME 'lr_coil'
+            301:24 NAME 'bChassis'
+          302:5 CHAIN
+            302:5 NAME 'lr_bLCA'
+            302:13 SLOT
+              302:14 NAME 'lr_shock'
+            302:24 NAME 'bChassis'
+          303:5 CHAIN
+            303:5 NAME 'lr_bUpr'
+            303:13 SLOT
+              303:14 NAME 'lr_jSpin'
+            303:24 NAME 'lr_bWhl'
+          304:5 CHAIN
+            304:5 NAME 'lr_bWhl'
+            304:13 SLOT
+              304:14 NAME 'lr_tire'
+            304:24 NAME 'bGround'
+          307:5 CHAIN
+            307:5 NAME 'bChassis'
+            307:14 SLOT
+              307:15 NAME 'rr_jUCA'
+            307:24 NAME 'rr_bUCA'
+            307:32 SLOT
+              307:33 NAME 'rr_jUBJ'
+            307:42 NAME 'rr_bUpr'
+          308:5 CHAIN
+            308:5 NAME 'bChassis'
+            308:14 SLOT
+              308:15 NAME 'rr_jLCA'
+            308:24 NAME 'rr_bLCA'
+            308:32 SLOT
+              308:33 NAME 'rr_jLBJ'
+            308:42 NAME 'rr_bUpr'
+          309:5 CHAIN
+            309:5 NAME 'rr_bUpr'
+            309:13 SLOT
+              309:14 NAME 'rr_jTie'
+            309:24 NAME 'bChassis'
+          310:5 CHAIN
+            310:5 NAME 'rr_bLCA'
+            310:13 SLOT
+              310:14 NAME 'rr_coil'
+            310:24 NAME 'bChassis'
+          311:5 CHAIN
+            311:5 NAME 'rr_bLCA'
+            311:13 SLOT
+              311:14 NAME 'rr_shock'
+            311:24 NAME 'bChassis'
+          312:5 CHAIN
+            312:5 NAME 'rr_bUpr'
+            312:13 SLOT
+              312:14 NAME 'rr_jSpin'
+            312:24 NAME 'rr_bWhl'
+          313:5 CHAIN
+            313:5 NAME 'rr_bWhl'
+            313:13 SLOT
+              313:14 NAME 'rr_tire'
+            313:24 NAME 'bGround'
+      316:3 SCOPE
+        316:3 NAME 'signals'
+        316:11 BLOCK
+          317:5 DECLARATION
+            317:5 NAME 'pushing'
+            317:14 ITEMS
+              317:14 NAME 'open'
+          320:5 DEFINITION
+            320:5 NAME 'fwd'
+            320:12 ITEMS
+              320:13 BINARY '/'
+                320:13 BINARY '-'
+                  320:13 ACCESS
+                    320:13 ACCESS
+                      320:13 NAME 'bChassis'
+                      320:22 NAME 'nose'
+                    320:27 NAME 'pos'
+                  320:33 ACCESS
+                    320:33 ACCESS
+                      320:33 NAME 'bChassis'
+                      320:42 NAME 'tail'
+                    320:47 NAME 'pos'
+                320:54 QUANTITY
+                  320:54 NUMBER '130'
+                  320:58 UNIT 'in'
+          321:5 DEFINITION
+            321:5 NAME 'left'
+            321:12 ITEMS
+              321:13 BINARY '/'
+                321:13 BINARY '-'
+                  321:13 ACCESS
+                    321:13 ACCESS
+                      321:13 NAME 'bChassis'
+                      321:22 NAME 'side'
+                    321:27 NAME 'pos'
+                  321:33 ACCESS
+                    321:33 ACCESS
+                      321:33 NAME 'bChassis'
+                      321:42 NAME 'tail'
+                    321:47 NAME 'pos'
+                321:54 QUANTITY
+                  321:54 NUMBER '20'
+                  321:57 UNIT 'in'
+          322:5 DEFINITION
+            322:5 NAME 'up'
+            322:12 ITEMS
+              322:12 BINARY '\x'
+                322:12 NAME 'fwd'
+                322:19 NAME 'left'
+          324:5 DEFINITION
+            324:5 NAME 'speed'
+            324:13 ITEMS
+              324:13 BINARY '\.'
+                324:13 ACCESS
+                  324:13 ACCESS
+                    324:13 NAME 'bChassis'
+                    324:22 NAME 'tail'
+                  324:27 NAME 'vel'
+                324:34 NAME 'fwd'
+          325:5 DEFINITION
+            325:5 NAME 'pitch'
+            325:13 ITEMS
+              325:13 CALL
+                325:13 NAME 'asin'
+                325:18 ACCESS
+                  325:18 NAME 'fwd'
+                  325:22 NAME 'z'
+          326:5 DEFINITION
+            326:5 NAME 'roll'
+            326:13 ITEMS
+              326:13 CALL
+                326:13 NAME 'asin'
+                326:18 ACCESS
+                  326:18 NAME 'left'
+                  326:23 NAME 'z'
+          330:5 DEFINITION
+            330:5 NAME 'bar_lean'
+            330:17 ITEMS
+              330:19 BINARY '\.'
+                330:19 BINARY '/'
+                  330:19 BINARY '-'
+                    330:19 ACCESS
+                      330:19 ACCESS
+                        330:19 NAME 'lf_bLCA'
+                        330:27 NAME 'cg'
+                      330:30 NAME 'pos'
+                    330:36 ACCESS
+                      330:36 ACCESS
+                        330:36 NAME 'rf_bLCA'
+                        330:44 NAME 'cg'
+                      330:47 NAME 'pos'
+                  330:54 QUANTITY
+                    330:54 NUMBER '43.055'
+                    330:61 UNIT 'in'
+                330:68 NAME 'up'
+          331:5 DEFINITION
+            331:5 NAME 'bar_force'
+            331:17 ITEMS
+              331:17 BINARY '*'
+                331:17 QUANTITY
+                  331:17 NUMBER '14692'
+                  331:23 UNIT 'lbf'
+                331:29 NAME 'bar_lean'
+          337:5 DEFINITION
+            337:5 NAME 'lf_coil_line'
+            337:23 ITEMS
+              337:24 BINARY '/'
+                337:24 BINARY '-'
+                  337:24 ACCESS
+                    337:24 ACCESS
+                      337:24 NAME 'bChassis'
+                      337:33 NAME 'lf_su'
+                    337:39 NAME 'pos'
+                  337:45 ACCESS
+                    337:45 ACCESS
+                      337:45 NAME 'lf_bLCA'
+                      337:53 NAME 'sl'
+                    337:56 NAME 'pos'
+                337:63 QUANTITY
+                  337:63 NUMBER '1'
+                  337:65 UNIT 'in'
+          338:5 DEFINITION
+            338:5 NAME 'lf_spring'
+            338:23 ITEMS
+              338:23 BINARY '*'
+                338:23 QUANTITY
+                  338:23 NUMBER '954'
+                  338:27 UNIT 'lbf'
+                338:34 BINARY '-'
+                  338:34 NUMBER '13.36'
+                  338:42 CALL
+                    338:42 NAME 'sqrt'
+                    338:47 BINARY '\.'
+                      338:47 NAME 'lf_coil_line'
+                      338:63 NAME 'lf_coil_line'
+          339:5 DEFINITION
+            339:5 NAME 'lf_shock_line'
+            339:23 ITEMS
+              339:24 BINARY '/'
+                339:24 BINARY '-'
+                  339:24 ACCESS
+                    339:24 ACCESS
+                      339:24 NAME 'bChassis'
+                      339:33 NAME 'lf_hu'
+                    339:39 NAME 'pos'
+                  339:45 ACCESS
+                    339:45 ACCESS
+                      339:45 NAME 'lf_bLCA'
+                      339:53 NAME 'hl'
+                    339:56 NAME 'pos'
+                339:63 QUANTITY
+                  339:63 NUMBER '1'
+                  339:65 UNIT 'in'
+          340:5 DEFINITION
+            340:5 NAME 'lf_shock_length'
+            340:23 ITEMS
+              340:23 BINARY '*'
+                340:23 CALL
+                  340:23 NAME 'sqrt'
+                  340:28 BINARY '\.'
+                    340:28 NAME 'lf_shock_line'
+                    340:45 NAME 'lf_shock_line'
+                340:62 QUANTITY
+                  340:62 NUMBER '1'
+                  340:64 UNIT 'in'
+          341:5 DEFINITION
+            341:5 NAME 'lf_kingpin'
+            341:23 ITEMS
+              341:24 BINARY '/'
+                341:24 BINARY '-'
+                  341:24 ACCESS
+                    341:24 ACCESS
+                      341:24 NAME 'lf_bUpr'
+                      341:32 NAME 'ubj'
+                    341:36 NAME 'pos'
+                  341:42 ACCESS
+                    341:42 ACCESS
+                      341:42 NAME 'lf_bUpr'
+                      341:50 NAME 'lbj'
+                    341:54 NAME 'pos'
+                341:61 QUANTITY
+                  341:61 NUMBER '1'
+                  341:63 UNIT 'in'
+          342:5 DEFINITION
+            342:5 NAME 'lf_kingpin_axis'
+            342:23 ITEMS
+              342:23 BINARY '/'
+                342:23 NAME 'lf_kingpin'
+                342:36 CALL
+                  342:36 NAME 'sqrt'
+                  342:41 BINARY '\.'
+                    342:41 NAME 'lf_kingpin'
+                    342:55 NAME 'lf_kingpin'
+          343:5 DEFINITION
+            343:5 NAME 'lf_lower'
+            343:23 ITEMS
+              343:23 BINARY '/'
+                343:23 ACCESS
+                  343:23 NAME 'lf_jLBJ'
+                  343:31 NAME 'force'
+                343:39 QUANTITY
+                  343:39 NUMBER '1'
+                  343:41 UNIT 'lbf'
+          344:5 DEFINITION
+            344:5 NAME 'lf_upper'
+            344:23 ITEMS
+              344:23 BINARY '/'
+                344:23 ACCESS
+                  344:23 NAME 'lf_jUBJ'
+                  344:31 NAME 'force'
+                344:39 QUANTITY
+                  344:39 NUMBER '1'
+                  344:41 UNIT 'lbf'
+          345:5 DEFINITION
+            345:5 NAME 'lf_lower_along'
+            345:23 ITEMS
+              345:23 BINARY '\.'
+                345:23 NAME 'lf_lower'
+                345:35 NAME 'lf_kingpin_axis'
+          346:5 DEFINITION
+            346:5 NAME 'lf_upper_along'
+            346:23 ITEMS
+              346:23 BINARY '\.'
+                346:23 NAME 'lf_upper'
+                346:35 NAME 'lf_kingpin_axis'
+          347:5 DEFINITION
+            347:5 NAME 'lf_lower_tension'
+            347:24 ITEMS
+              347:24 BINARY '*'
+                347:24 UNARY '-'
+                  347:25 NAME 'lf_lower_along'
+                347:42 QUANTITY
+                  347:42 NUMBER '1'
+                  347:44 UNIT 'lbf'
+          348:5 DEFINITION
+            348:5 NAME 'lf_upper_tension'
+            348:24 ITEMS
+              348:24 BINARY '*'
+                348:24 NAME 'lf_upper_along'
+                348:41 QUANTITY
+                  348:41 NUMBER '1'
+                  348:43 UNIT 'lbf'
+          349:5 DEFINITION
+            349:5 NAME 'lf_lower_shear'
+            349:24 ITEMS
+              349:24 BINARY '*'
+                349:24 CALL
+                  349:24 NAME 'sqrt'
+                  349:29 BINARY '-'
+                    349:29 BINARY '\.'
+                      349:29 NAME 'lf_lower'
+                      349:41 NAME 'lf_lower'
+                    349:52 BINARY '*'
+                      349:52 NAME 'lf_lower_along'
+                      349:69 NAME 'lf_lower_along'
+                349:87 QUANTITY
+                  349:87 NUMBER '1'
+                  349:89 UNIT 'lbf'
+          350:5 DEFINITION
+            350:5 NAME 'lf_upper_shear'
+            350:24 ITEMS
+              350:24 BINARY '*'
+                350:24 CALL
+                  350:24 NAME 'sqrt'
+                  350:29 BINARY '-'
+                    350:29 BINARY '\.'
+                      350:29 NAME 'lf_upper'
+                      350:41 NAME 'lf_upper'
+                    350:52 BINARY '*'
+                      350:52 NAME 'lf_upper_along'
+                      350:69 NAME 'lf_upper_along'
+                350:87 QUANTITY
+                  350:87 NUMBER '1'
+                  350:89 UNIT 'lbf'
+          353:5 DEFINITION
+            353:5 NAME 'rf_coil_line'
+            353:23 ITEMS
+              353:24 BINARY '/'
+                353:24 BINARY '-'
+                  353:24 ACCESS
+                    353:24 ACCESS
+                      353:24 NAME 'bChassis'
+                      353:33 NAME 'rf_su'
+                    353:39 NAME 'pos'
+                  353:45 ACCESS
+                    353:45 ACCESS
+                      353:45 NAME 'rf_bLCA'
+                      353:53 NAME 'sl'
+                    353:56 NAME 'pos'
+                353:63 QUANTITY
+                  353:63 NUMBER '1'
+                  353:65 UNIT 'in'
+          354:5 DEFINITION
+            354:5 NAME 'rf_spring'
+            354:23 ITEMS
+              354:23 BINARY '*'
+                354:23 QUANTITY
+                  354:23 NUMBER '954'
+                  354:27 UNIT 'lbf'
+                354:34 BINARY '-'
+                  354:34 NUMBER '13.36'
+                  354:42 CALL
+                    354:42 NAME 'sqrt'
+                    354:47 BINARY '\.'
+                      354:47 NAME 'rf_coil_line'
+                      354:63 NAME 'rf_coil_line'
+          355:5 DEFINITION
+            355:5 NAME 'rf_shock_line'
+            355:23 ITEMS
+              355:24 BINARY '/'
+                355:24 BINARY '-'
+                  355:24 ACCESS
+                    355:24 ACCESS
+                      355:24 NAME 'bChassis'
+                      355:33 NAME 'rf_hu'
+                    355:39 NAME 'pos'
+                  355:45 ACCESS
+                    355:45 ACCESS
+                      355:45 NAME 'rf_bLCA'
+                      355:53 NAME 'hl'
+                    355:56 NAME 'pos'
+                355:63 QUANTITY
+                  355:63 NUMBER '1'
+                  355:65 UNIT 'in'
+          356:5 DEFINITION
+            356:5 NAME 'rf_shock_length'
+            356:23 ITEMS
+              356:23 BINARY '*'
+                356:23 CALL
+                  356:23 NAME 'sqrt'
+                  356:28 BINARY '\.'
+                    356:28 NAME 'rf_shock_line'
+                    356:45 NAME 'rf_shock_line'
+                356:62 QUANTITY
+                  356:62 NUMBER '1'
+                  356:64 UNIT 'in'
+          357:5 DEFINITION
+            357:5 NAME 'rf_kingpin'
+            357:23 ITEMS
+              357:24 BINARY '/'
+                357:24 BINARY '-'
+                  357:24 ACCESS
+                    357:24 ACCESS
+                      357:24 NAME 'rf_bUpr'
+                      357:32 NAME 'ubj'
+                    357:36 NAME 'pos'
+                  357:42 ACCESS
+                    357:42 ACCESS
+                      357:42 NAME 'rf_bUpr'
+                      357:50 NAME 'lbj'
+                    357:54 NAME 'pos'
+                357:61 QUANTITY
+                  357:61 NUMBER '1'
+                  357:63 UNIT 'in'
+          358:5 DEFINITION
+            358:5 NAME 'rf_kingpin_axis'
+            358:23 ITEMS
+              358:23 BINARY '/'
+                358:23 NAME 'rf_kingpin'
+                358:36 CALL
+                  358:36 NAME 'sqrt'
+                  358:41 BINARY '\.'
+                    358:41 NAME 'rf_kingpin'
+                    358:55 NAME 'rf_kingpin'
+          359:5 DEFINITION
+            359:5 NAME 'rf_lower'
+            359:23 ITEMS
+              359:23 BINARY '/'
+                359:23 ACCESS
+                  359:23 NAME 'rf_jLBJ'
+                  359:31 NAME 'force'
+                359:39 QUANTITY
+                  359:39 NUMBER '1'
+                  359:41 UNIT 'lbf'
+          360:5 DEFINITION
+            360:5 NAME 'rf_upper'
+            360:23 ITEMS
+              360:23 BINARY '/'
+                360:23 ACCESS
+                  360:23 NAME 'rf_jUBJ'
+                  360:31 NAME 'force'
+                360:39 QUANTITY
+                  360:39 NUMBER '1'
+                  360:41 UNIT 'lbf'
+          361:5 DEFINITION
+            361:5 NAME 'rf_lower_along'
+            361:23 ITEMS
+              361:23 BINARY '\.'
+                361:23 NAME 'rf_lower'
+                361:35 NAME 'rf_kingpin_axis'
+          362:5 DEFINITION
+            362:5 NAME 'rf_upper_along'
+            362:23 ITEMS
+              362:23 BINARY '\.'
+                362:23 NAME 'rf_upper'
+                362:35 NAME 'rf_kingpin_axis'
+          363:5 DEFINITION
+            363:5 NAME 'rf_lower_tension'
+            363:24 ITEMS
+              363:24 BINARY '*'
+                363:24 UNARY '-'
+                  363:25 NAME 'rf_lower_along'
+                363:42 QUANTITY
+                  363:42 NUMBER '1'
+                  363:44 UNIT 'lbf'
+          364:5 DEFINITION
+            364:5 NAME 'rf_upper_tension'
+            364:24 ITEMS
+              364:24 BINARY '*'
+                364:24 NAME 'rf_upper_along'
+                364:41 QUANTITY
+                  364:41 NUMBER '1'
+                  364:43 UNIT 'lbf'
+          365:5 DEFINITION
+            365:5 NAME 'rf_lower_shear'
+            365:24 ITEMS
+              365:24 BINARY '*'
+                365:24 CALL
+                  365:24 NAME 'sqrt'
+                  365:29 BINARY '-'
+                    365:29 BINARY '\.'
+                      365:29 NAME 'rf_lower'
+                      365:41 NAME 'rf_lower'
+                    365:52 BINARY '*'
+                      365:52 NAME 'rf_lower_along'
+                      365:69 NAME 'rf_lower_along'
+                365:87 QUANTITY
+                  365:87 NUMBER '1'
+                  365:89 UNIT 'lbf'
+          366:5 DEFINITION
+            366:5 NAME 'rf_upper_shear'
+            366:24 ITEMS
+              366:24 BINARY '*'
+                366:24 CALL
+                  366:24 NAME 'sqrt'
+                  366:29 BINARY '-'
+                    366:29 BINARY '\.'
+                      366:29 NAME 'rf_upper'
+                      366:41 NAME 'rf_upper'
+                    366:52 BINARY '*'
+                      366:52 NAME 'rf_upper_along'
+                      366:69 NAME 'rf_upper_along'
+                366:87 QUANTITY
+                  366:87 NUMBER '1'
+                  366:89 UNIT 'lbf'
+          369:5 DEFINITION
+            369:5 NAME 'lr_coil_line'
+            369:23 ITEMS
+              369:24 BINARY '/'
+                369:24 BINARY '-'
+                  369:24 ACCESS
+                    369:24 ACCESS
+                      369:24 NAME 'bChassis'
+                      369:33 NAME 'lr_su'
+                    369:39 NAME 'pos'
+                  369:45 ACCESS
+                    369:45 ACCESS
+                      369:45 NAME 'lr_bLCA'
+                      369:53 NAME 'sl'
+                    369:56 NAME 'pos'
+                369:63 QUANTITY
+                  369:63 NUMBER '1'
+                  369:65 UNIT 'in'
+          370:5 DEFINITION
+            370:5 NAME 'lr_spring'
+            370:23 ITEMS
+              370:23 BINARY '*'
+                370:23 QUANTITY
+                  370:23 NUMBER '2108'
+                  370:28 UNIT 'lbf'
+                370:35 BINARY '-'
+                  370:35 NUMBER '15.03'
+                  370:43 CALL
+                    370:43 NAME 'sqrt'
+                    370:48 BINARY '\.'
+                      370:48 NAME 'lr_coil_line'
+                      370:64 NAME 'lr_coil_line'
+          371:5 DEFINITION
+            371:5 NAME 'lr_shock_line'
+            371:23 ITEMS
+              371:24 BINARY '/'
+                371:24 BINARY '-'
+                  371:24 ACCESS
+                    371:24 ACCESS
+                      371:24 NAME 'bChassis'
+                      371:33 NAME 'lr_hu'
+                    371:39 NAME 'pos'
+                  371:45 ACCESS
+                    371:45 ACCESS
+                      371:45 NAME 'lr_bLCA'
+                      371:53 NAME 'hl'
+                    371:56 NAME 'pos'
+                371:63 QUANTITY
+                  371:63 NUMBER '1'
+                  371:65 UNIT 'in'
+          372:5 DEFINITION
+            372:5 NAME 'lr_shock_length'
+            372:23 ITEMS
+              372:23 BINARY '*'
+                372:23 CALL
+                  372:23 NAME 'sqrt'
+                  372:28 BINARY '\.'
+                    372:28 NAME 'lr_shock_line'
+                    372:45 NAME 'lr_shock_line'
+                372:62 QUANTITY
+                  372:62 NUMBER '1'
+                  372:64 UNIT 'in'
+          373:5 DEFINITION
+            373:5 NAME 'lr_kingpin'
+            373:23 ITEMS
+              373:24 BINARY '/'
+                373:24 BINARY '-'
+                  373:24 ACCESS
+                    373:24 ACCESS
+                      373:24 NAME 'lr_bUpr'
+                      373:32 NAME 'ubj'
+                    373:36 NAME 'pos'
+                  373:42 ACCESS
+                    373:42 ACCESS
+                      373:42 NAME 'lr_bUpr'
+                      373:50 NAME 'lbj'
+                    373:54 NAME 'pos'
+                373:61 QUANTITY
+                  373:61 NUMBER '1'
+                  373:63 UNIT 'in'
+          374:5 DEFINITION
+            374:5 NAME 'lr_kingpin_axis'
+            374:23 ITEMS
+              374:23 BINARY '/'
+                374:23 NAME 'lr_kingpin'
+                374:36 CALL
+                  374:36 NAME 'sqrt'
+                  374:41 BINARY '\.'
+                    374:41 NAME 'lr_kingpin'
+                    374:55 NAME 'lr_kingpin'
+          375:5 DEFINITION
+            375:5 NAME 'lr_lower'
+            375:23 ITEMS
+              375:23 BINARY '/'
+                375:23 ACCESS
+                  375:23 NAME 'lr_jLBJ'
+                  375:31 NAME 'force'
+                375:39 QUANTITY
+                  375:39 NUMBER '1'
+                  375:41 UNIT 'lbf'
+          376:5 DEFINITION
+            376:5 NAME 'lr_upper'
+            376:23 ITEMS
+              376:23 BINARY '/'
+                376:23 ACCESS
+                  376:23 NAME 'lr_jUBJ'
+                  376:31 NAME 'force'
+                376:39 QUANTITY
+                  376:39 NUMBER '1'
+                  376:41 UNIT 'lbf'
+          377:5 DEFINITION
+            377:5 NAME 'lr_lower_along'
+            377:23 ITEMS
+              377:23 BINARY '\.'
+                377:23 NAME 'lr_lower'
+                377:35 NAME 'lr_kingpin_axis'
+          378:5 DEFINITION
+            378:5 NAME 'lr_upper_along'
+            378:23 ITEMS
+              378:23 BINARY '\.'
+                378:23 NAME 'lr_upper'
+                378:35 NAME 'lr_kingpin_axis'
+          379:5 DEFINITION
+            379:5 NAME 'lr_lower_tension'
+            379:24 ITEMS
+              379:24 BINARY '*'
+                379:24 UNARY '-'
+                  379:25 NAME 'lr_lower_along'
+                379:42 QUANTITY
+                  379:42 NUMBER '1'
+                  379:44 UNIT 'lbf'
+          380:5 DEFINITION
+            380:5 NAME 'lr_upper_tension'
+            380:24 ITEMS
+              380:24 BINARY '*'
+                380:24 NAME 'lr_upper_along'
+                380:41 QUANTITY
+                  380:41 NUMBER '1'
+                  380:43 UNIT 'lbf'
+          381:5 DEFINITION
+            381:5 NAME 'lr_lower_shear'
+            381:24 ITEMS
+              381:24 BINARY '*'
+                381:24 CALL
+                  381:24 NAME 'sqrt'
+                  381:29 BINARY '-'
+                    381:29 BINARY '\.'
+                      381:29 NAME 'lr_lower'
+                      381:41 NAME 'lr_lower'
+                    381:52 BINARY '*'
+                      381:52 NAME 'lr_lower_along'
+                      381:69 NAME 'lr_lower_along'
+                381:87 QUANTITY
+                  381:87 NUMBER '1'
+                  381:89 UNIT 'lbf'
+          382:5 DEFINITION
+            382:5 NAME 'lr_upper_shear'
+            382:24 ITEMS
+              382:24 BINARY '*'
+                382:24 CALL
+                  382:24 NAME 'sqrt'
+                  382:29 BINARY '-'
+                    382:29 BINARY '\.'
+                      382:29 NAME 'lr_upper'
+                      382:41 NAME 'lr_upper'
+                    382:52 BINARY '*'
+                      382:52 NAME 'lr_upper_along'
+                      382:69 NAME 'lr_upper_along'
+                382:87 QUANTITY
+                  382:87 NUMBER '1'
+                  382:89 UNIT 'lbf'
+          385:5 DEFINITION
+            385:5 NAME 'rr_coil_line'
+            385:23 ITEMS
+              385:24 BINARY '/'
+                385:24 BINARY '-'
+                  385:24 ACCESS
+                    385:24 ACCESS
+                      385:24 NAME 'bChassis'
+                      385:33 NAME 'rr_su'
+                    385:39 NAME 'pos'
+                  385:45 ACCESS
+                    385:45 ACCESS
+                      385:45 NAME 'rr_bLCA'
+                      385:53 NAME 'sl'
+                    385:56 NAME 'pos'
+                385:63 QUANTITY
+                  385:63 NUMBER '1'
+                  385:65 UNIT 'in'
+          386:5 DEFINITION
+            386:5 NAME 'rr_spring'
+            386:23 ITEMS
+              386:23 BINARY '*'
+                386:23 QUANTITY
+                  386:23 NUMBER '2108'
+                  386:28 UNIT 'lbf'
+                386:35 BINARY '-'
+                  386:35 NUMBER '15.03'
+                  386:43 CALL
+                    386:43 NAME 'sqrt'
+                    386:48 BINARY '\.'
+                      386:48 NAME 'rr_coil_line'
+                      386:64 NAME 'rr_coil_line'
+          387:5 DEFINITION
+            387:5 NAME 'rr_shock_line'
+            387:23 ITEMS
+              387:24 BINARY '/'
+                387:24 BINARY '-'
+                  387:24 ACCESS
+                    387:24 ACCESS
+                      387:24 NAME 'bChassis'
+                      387:33 NAME 'rr_hu'
+                    387:39 NAME 'pos'
+                  387:45 ACCESS
+                    387:45 ACCESS
+                      387:45 NAME 'rr_bLCA'
+                      387:53 NAME 'hl'
+                    387:56 NAME 'pos'
+                387:63 QUANTITY
+                  387:63 NUMBER '1'
+                  387:65 UNIT 'in'
+          388:5 DEFINITION
+            388:5 NAME 'rr_shock_length'
+            388:23 ITEMS
+              388:23 BINARY '*'
+                388:23 CALL
+                  388:23 NAME 'sqrt'
+                  388:28 BINARY '\.'
+                    388:28 NAME 'rr_shock_line'
+                    388:45 NAME 'rr_shock_line'
+                388:62 QUANTITY
+                  388:62 NUMBER '1'
+                  388:64 UNIT 'in'
+          389:5 DEFINITION
+            389:5 NAME 'rr_kingpin'
+            389:23 ITEMS
+              389:24 BINARY '/'
+                389:24 BINARY '-'
+                  389:24 ACCESS
+                    389:24 ACCESS
+                      389:24 NAME 'rr_bUpr'
+                      389:32 NAME 'ubj'
+                    389:36 NAME 'pos'
+                  389:42 ACCESS
+                    389:42 ACCESS
+                      389:42 NAME 'rr_bUpr'
+                      389:50 NAME 'lbj'
+                    389:54 NAME 'pos'
+                389:61 QUANTITY
+                  389:61 NUMBER '1'
+                  389:63 UNIT 'in'
+          390:5 DEFINITION
+            390:5 NAME 'rr_kingpin_axis'
+            390:23 ITEMS
+              390:23 BINARY '/'
+                390:23 NAME 'rr_kingpin'
+                390:36 CALL
+                  390:36 NAME 'sqrt'
+                  390:41 BINARY '\.'
+                    390:41 NAME 'rr_kingpin'
+                    390:55 NAME 'rr_kingpin'
+          391:5 DEFINITION
+            391:5 NAME 'rr_lower'
+            391:23 ITEMS
+              391:23 BINARY '/'
+                391:23 ACCESS
+                  391:23 NAME 'rr_jLBJ'
+                  391:31 NAME 'force'
+                391:39 QUANTITY
+                  391:39 NUMBER '1'
+                  391:41 UNIT 'lbf'
+          392:5 DEFINITION
+            392:5 NAME 'rr_upper'
+            392:23 ITEMS
+              392:23 BINARY '/'
+                392:23 ACCESS
+                  392:23 NAME 'rr_jUBJ'
+                  392:31 NAME 'force'
+                392:39 QUANTITY
+                  392:39 NUMBER '1'
+                  392:41 UNIT 'lbf'
+          393:5 DEFINITION
+            393:5 NAME 'rr_lower_along'
+            393:23 ITEMS
+              393:23 BINARY '\.'
+                393:23 NAME 'rr_lower'
+                393:35 NAME 'rr_kingpin_axis'
+          394:5 DEFINITION
+            394:5 NAME 'rr_upper_along'
+            394:23 ITEMS
+              394:23 BINARY '\.'
+                394:23 NAME 'rr_upper'
+                394:35 NAME 'rr_kingpin_axis'
+          395:5 DEFINITION
+            395:5 NAME 'rr_lower_tension'
+            395:24 ITEMS
+              395:24 BINARY '*'
+                395:24 UNARY '-'
+                  395:25 NAME 'rr_lower_along'
+                395:42 QUANTITY
+                  395:42 NUMBER '1'
+                  395:44 UNIT 'lbf'
+          396:5 DEFINITION
+            396:5 NAME 'rr_upper_tension'
+            396:24 ITEMS
+              396:24 BINARY '*'
+                396:24 NAME 'rr_upper_along'
+                396:41 QUANTITY
+                  396:41 NUMBER '1'
+                  396:43 UNIT 'lbf'
+          397:5 DEFINITION
+            397:5 NAME 'rr_lower_shear'
+            397:24 ITEMS
+              397:24 BINARY '*'
+                397:24 CALL
+                  397:24 NAME 'sqrt'
+                  397:29 BINARY '-'
+                    397:29 BINARY '\.'
+                      397:29 NAME 'rr_lower'
+                      397:41 NAME 'rr_lower'
+                    397:52 BINARY '*'
+                      397:52 NAME 'rr_lower_along'
+                      397:69 NAME 'rr_lower_along'
+                397:87 QUANTITY
+                  397:87 NUMBER '1'
+                  397:89 UNIT 'lbf'
+          398:5 DEFINITION
+            398:5 NAME 'rr_upper_shear'
+            398:24 ITEMS
+              398:24 BINARY '*'
+                398:24 CALL
+                  398:24 NAME 'sqrt'
+                  398:29 BINARY '-'
+                    398:29 BINARY '\.'
+                      398:29 NAME 'rr_upper'
+                      398:41 NAME 'rr_upper'
+                    398:52 BINARY '*'
+                      398:52 NAME 'rr_upper_along'
+                      398:69 NAME 'rr_upper_along'
+                398:87 QUANTITY
+                  398:87 NUMBER '1'
+                  398:89 UNIT 'lbf'
+      401:3 SCOPE
+        401:3 NAME 'drivers'
+        401:11 BLOCK
+          402:5 DRIVE
+            402:5 ACCESS
+              402:5 ACCESS
+                402:5 NAME 'jRack'
+                402:11 NAME 'disp'
+              402:16 NAME 'pos'
+            402:23 QUANTITY
+              402:23 NUMBER '0'
+              402:25 UNIT 'in'
+          403:5 DRIVE
+            403:5 ACCESS
+              403:5 NAME 'push'
+              403:10 NAME 'force'
+            403:23 BINARY '*'
+              403:23 BINARY '*'
+                403:23 NAME 'pushing'
+                403:33 QUANTITY
+                  403:33 NUMBER '3500'
+                  403:38 UNIT 'lbf'
+              403:44 NAME 'fwd'
+          404:5 DRIVE
+            404:5 ACCESS
+              404:5 NAME 'lf_bar'
+              404:12 NAME 'force'
+            404:23 BINARY '*'
+              404:23 UNARY '-'
+                404:24 NAME 'bar_force'
+              404:36 NAME 'up'
+          405:5 DRIVE
+            405:5 ACCESS
+              405:5 NAME 'rf_bar'
+              405:12 NAME 'force'
+            405:23 BINARY '*'
+              405:23 NAME 'bar_force'
+              405:35 NAME 'up'

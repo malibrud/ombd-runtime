@@ -1,0 +1,113 @@
+// m16_press.ombd -- a test of run-flat inserts at rest (D247, Unreal.md U35), not an example.
+//
+// Four wheels each come down on a road and rest there under a known weight:
+//   - `upright` rests on its insert. Its sidewall is soft, so the wheel comes 30 mm further down than
+//     the belt does, and it's the wheel's own squash that the insert goes by;
+//   - `leans` is cambered: the insert still pushes square to the road, under the wheel's center;
+//   - `capped` is past the end of its insert's curve, where the push holds (`edges: clamp`);
+//   - `bare` has no insert, beside the others that do.
+//
+// The guides' dampers do nothing at rest. m16_check.cpp finds the same rests from D237's pressure,
+// D247's push and the sidewall's stiffness.
+
+gravity: [0, 0, -9.81] m/s2;
+
+system m16_press {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    upright_c = (0, 0, 0.45);
+    leans_c   = (0, 1, 0.45);
+    capped_c  = (0, 2, 0.45);
+    bare_c    = (0, 3, 0.45);
+  }
+
+  bodies {
+    bRoad     { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 0.9; } }
+
+    bUpright  { mass: 2960 kg;  cg: upright_c;  inertia: diag(30, 30, 30) kg-m2; }
+    upright_w { mass: 40 kg;    cg: upright_c;  inertia: diag(1, 1.5, 1) kg-m2; }
+    bLeans    { mass: 2960 kg;  cg: leans_c;    inertia: diag(30, 30, 30) kg-m2; }
+    leans_w   { mass: 40 kg;    cg: leans_c;    inertia: diag(1, 1.5, 1) kg-m2; }
+    bCapped   { mass: 2960 kg;  cg: capped_c;   inertia: diag(30, 30, 30) kg-m2; }
+    capped_w  { mass: 40 kg;    cg: capped_c;   inertia: diag(1, 1.5, 1) kg-m2; }
+    bBare     { mass: 960 kg;   cg: bare_c;     inertia: diag(30, 30, 30) kg-m2; }
+    bare_w    { mass: 40 kg;    cg: bare_c;     inertia: diag(1, 1.5, 1) kg-m2; }
+  }
+
+  maps {
+    ring  = map { in deflection: [0, 90, 100, 120] mm;  out force: [0, 0, 6, 30] kN;  edges: extrapolate; }
+    crisp = map { in deflection: [0, 30, 50] mm;        out force: [0, 0, 14] kN; }
+  }
+
+  tires {
+    tBare = tire {
+      pressure:        80 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 1.4e6, 7e5, 4e5 N/m ; 7e4, 7e4, 7e4 N-m/rad |];  damping: [| 2000, 2000, 2000 N-s/m ; 100, 100, 100 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e7, 5e7] N/m3; }
+    }
+    tUpright = tBare, insert: ring;
+    tCapped  = tBare, insert: crisp;
+    tLeans   = tUpright {                                // stiff, so that only the patch moves
+      sidewall: { stiffness: [| 1e9, 1e9, 1e9 N/m ; 1e8, 1e8, 1e8 N-m/rad |];  damping: [| 3e5, 3e5, 3e5 N-s/m ; 3e4, 3e4, 3e4 N-m-s/rad |]; }
+    }
+  }
+
+  forces {
+    dashpot = TSDA, rate: 0 N/m, damping: 2.5e4 N-s/m, free: 1 m;
+  }
+
+  joints {
+    upright_g: prismatic, at: upright_c, axis: [0, 0, 1];
+    leans_g:   prismatic, at: leans_c,   axis: [0, 0, 1];
+    capped_g:  prismatic, at: capped_c,  axis: [0, 0, 1];
+    bare_g:    prismatic, at: bare_c,    axis: [0, 0, 1];
+    upright_d: dashpot, p1: (0, 0, 2), p2: upright_c;
+    leans_d:   dashpot, p1: (0, 1, 2), p2: leans_c;
+    capped_d:  dashpot, p1: (0, 2, 2), p2: capped_c;
+    bare_d:    dashpot, p1: (0, 3, 2), p2: bare_c;
+    upright_j: revolute, at: upright_c, axis: [0, 1, 0];
+    leans_j:   revolute, at: leans_c,   axis: [0, cos(6 deg), sin(6 deg)];
+    capped_j:  revolute, at: capped_c,  axis: [0, 1, 0];
+    bare_j:    revolute, at: bare_c,    axis: [0, 1, 0];
+    upright:   tUpright, at: upright_c;
+    leans:     tLeans,   at: leans_c;
+    capped:    tCapped,  at: capped_c;
+    bare:      tBare,    at: bare_c;
+  }
+
+  assembly {
+    world <lock> bRoad;
+    world <upright_g> bUpright <upright_j> upright_w <upright> bRoad;
+    world <leans_g>   bLeans   <leans_j>   leans_w   <leans>   bRoad;
+    world <capped_g>  bCapped  <capped_j>  capped_w  <capped>  bRoad;
+    world <bare_g>    bBare    <bare_j>    bare_w    <bare>    bRoad;
+    world <upright_d> bUpright;
+    world <leans_d>   bLeans;
+    world <capped_d>  bCapped;
+    world <bare_d>    bBare;
+  }
+
+  signals {
+    upright_z = upright_w.cg.pos.z;
+    leans_z   = leans_w.cg.pos.z;
+    capped_z  = capped_w.cg.pos.z;
+    bare_z    = bare_w.cg.pos.z;
+  }
+}
+
+simulation {
+  horizon: 5 s;
+  outputs {
+    update: 10 ms;
+    upright_z;  upright.Fz;  upright.Mx;  upright.deflection;  upright.patch_length;  upright.patch_area;
+    leans_z;    leans.Fz;    leans.Mx;    leans.deflection;    leans.patch_length;    leans.patch_area;
+    capped_z;   capped.Fz;   capped.Mx;   capped.deflection;   capped.patch_length;   capped.patch_area;
+    bare_z;     bare.Fz;     bare.Mx;     bare.deflection;     bare.patch_length;     bare.patch_area;
+  }
+}

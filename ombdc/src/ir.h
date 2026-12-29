@@ -193,6 +193,13 @@ struct IrSurface
 // of the squash, and its tip stays on the ground until `shear` times its bend
 // reaches mu mu_scale times the pressure there: then it slides. The patch is
 // continuous: how finely a back end cuts it up is numerics (D238).
+//
+// An insert (D247) carries the wheel straight onto the ground: with the deflection
+// `radius` less the distance h from the wheel's center to the ground in the
+// wheel's plane, or 0 when that is negative, it puts the force insert(deflection)
+// on the wheel along the ground's normal, at the point h away, and the
+// opposite on the ground. It pinches the tread between them, so all the patch's
+// pressure is multiplied, for the friction limit alone, by 1 + insert / (pressure * area).
 struct IrTire
 {
     const char *name;
@@ -213,6 +220,8 @@ struct IrTire
     double      muScale;
     bool        hasProfile;
     uint32_t    profile;         // a map from y to the drop in radius, both m
+    bool        hasInsert;
+    uint32_t    insert;          // a map from the wheel's deflection, m, to the insert's force, N
 };
 
 // Dry friction (D75, D76), exactly as a brake and a clutch share it. With

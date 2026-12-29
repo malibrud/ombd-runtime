@@ -119,6 +119,7 @@ static const PropertyInfo catalogTireProperties[] =
     { "sidewall",        VALUE_BLOCK,      true,  REQ_REQUIRED, TYPE_NONE,   DIM_NONE,     NULL },
     { "tread",           VALUE_BLOCK,      true,  REQ_REQUIRED, TYPE_NONE,   DIM_NONE,     NULL },
     { "profile",         VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_MAP,    DIM_LENGTH,   NULL },   // D111; absent is a half-circle (D237)
+    { "insert",          VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_MAP,    DIM_FORCE,    NULL },   // D247; a run-flat ring
     { "at",              VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,   NULL },   // D97
 };
 

@@ -1,0 +1,90 @@
+// m16_free.ombd -- a test of an insert's reaction (D247, Unreal.md U35), not an example.
+//
+// A wheel on an axle, over the bumps of a plate that floats free. A spring beside the wheel draws the two
+// together, until the tire's insert carries most of it, and a motor drives the wheel over the bumps and
+// back. Nothing outside acts, so the momentum of the whole stays zero: what the insert pushes the wheel
+// with, it pushes the plate with.
+//
+// m16_host.cpp checks that at every step, the tire's hidden belt included.
+
+gravity: [0, 0, 0] m/s2;
+
+system m16_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    plate_cg = (0.2, 0.1, -0.3);
+    wheel_c  = (0.3, 0.4, 0.40);
+    axle_cg  = (0.1, -0.2, 0.5);
+    pull_lo  = (0.28, 0.38, -0.3);
+    pull_up  = (0.30, 0.40, 0.9);
+  }
+
+  bodies {
+    bPlate { mass: 90 kg;  cg: plate_cg;  inertia: diag(8, 10, 12) kg-m2;  points { corner = (1.2, 0.1, -0.3); }
+             surface: { z: bumps; mu: 0.7; } }
+    bAxle  { mass: 60 kg;  cg: axle_cg;   inertia: diag(5, 4, 6) kg-m2;    points { corner = (0.1, 0.8, 0.5); } }
+    bWheel { mass: 15 kg;  cg: wheel_c;   inertia: diag(0.4, 0.7, 0.4) kg-m2; }
+  }
+
+  maps {
+    bumps = map { in x: [-0.8, 0, 0.25, 0.4, 0.7, 1.3] m;  in y: [0, 0.35, 0.8] m;
+                  out z: [[ 0, 0.05, 0.02 ; 0.03, 0.02, 0.05 ; 0.02, 0.02, 0.02 ; 0.05, 0.04, 0.01 ; 0, 0.03, 0.06 ; 0.05, 0, 0.02 ]] m; }
+    ring = map { in deflection: [0, 25, 45] mm;  out force: [0, 0, 20] kN;  edges: extrapolate; }
+    push = map { in time: [0, 0.3, 0.5, 0.9, 1.1, 1.4, 1.6, 2] s; out torque: [0, 0, 300, 300, -350, -350, 0, 0] N-m; }
+  }
+
+  tires {
+    tSmall = tire {
+      pressure:        150 kPa;
+      unloaded_radius: 400 mm;
+      section_width:   200 mm;
+      insert:          ring;
+      belt:     { mass: 9 kg;  inertia: diag(0.6, 1.1, 0.6) kg-m2; }
+      sidewall: { stiffness: [| 6e5, 3e5, 6e5 N/m ; 2e4, 4e4, 2e4 N-m/rad |];  damping: [| 900, 700, 900 N-s/m ; 60, 80, 60 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [5e7, 4e7] N/m3; }
+    }
+  }
+
+  forces {
+    puller = TSDA, rate: 2e4 N/m, damping: 800 N-s/m, free: 0.5 m;
+  }
+
+  joints {
+    jSpin: revolute, at: wheel_c, axis: [-0.1, 1, 0.08];
+    tire1: tSmall, at: wheel_c;
+    pull:  puller, p1: pull_lo, p2: pull_up;
+    mount: bushing {
+      frame:     <[ (-0.4, -0.3, 0.2), <| 20 deg, [1, 2, 3] |> ]>;
+      stiffness: [| 3000, 3000, 3000 N/m ; 2000, 2000, 2000 N-m/rad |];
+      damping:   [| 900, 900, 900 N-s/m ; 500, 500, 500 N-m-s/rad |];
+    }
+  }
+
+  assembly {
+    bPlate <pull>  bAxle;
+    bPlate <mount> bAxle;
+    bAxle  <jSpin> bWheel <tire1> bPlate;
+  }
+
+  signals {
+    spin = jSpin.angle.vel;
+  }
+
+  drivers {
+    jSpin.angle.torque <- push;
+  }
+}
+
+simulation {
+  horizon: 6 s;
+  outputs {
+    update: 10 ms;
+    bPlate.cg.vel;  bPlate.corner.vel;  bPlate.corner.pos;
+    bAxle.cg.vel;   bAxle.corner.vel;
+    bWheel.cg.vel;  spin;
+    tire1.Fx;  tire1.Fy;  tire1.Fz;  tire1.Mz;  tire1.slide_fraction;  tire1.deflection;
+  }
+}

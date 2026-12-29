@@ -395,5 +395,6 @@ void assembly_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAssembly( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenAssembly( examplesDir, goldenDir, "wheeled/rear_suspension" );
     test_goldenAssembly( examplesDir, goldenDir, "wheeled/bump_rig" );
+    test_goldenAssembly( examplesDir, goldenDir, "wheeled/m1037_course" );
     ut_endModule();
 }

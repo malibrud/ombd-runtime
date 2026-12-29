@@ -1,0 +1,862 @@
+root m1037_course
+scope TOP: m1037_course
+scope SYSTEM m1037_course: rack_center lf_uca_front lf_uca_rear lf_uca_outer lf_lca_front lf_lca_rear lf_lca_outer lf_tie_outer lf_tie_inner lf_spring_lo lf_spring_up lf_shock_lo lf_shock_up lf_wheel rf_uca_front rf_uca_rear rf_uca_outer rf_lca_front rf_lca_rear rf_lca_outer rf_tie_outer rf_tie_inner rf_spring_lo rf_spring_up rf_shock_lo rf_shock_up rf_wheel lr_uca_front lr_uca_rear lr_uca_outer lr_lca_front lr_lca_rear lr_lca_outer lr_tie_outer lr_tie_inner lr_spring_lo lr_spring_up lr_shock_lo lr_shock_up lr_wheel rr_uca_front rr_uca_rear rr_uca_outer rr_lca_front rr_lca_rear rr_lca_outer rr_tie_outer rr_tie_inner rr_spring_lo rr_spring_up rr_shock_lo rr_shock_up rr_wheel bGround bChassis bRack lf_bUCA lf_bLCA lf_bUpr lf_bWhl rf_bUCA rf_bLCA rf_bUpr rf_bWhl lr_bUCA lr_bLCA lr_bUpr lr_bWhl rr_bUCA rr_bLCA rr_bUpr rr_bWhl allTires frontCoil rearCoil frontShock rearShock course frontShockCurve rearShockCurve stopCurve runFlat treadShape jRack push lf_jUCA lf_jLCA lf_jUBJ lf_jLBJ lf_jTie lf_jSpin lf_coil lf_shock lf_tire lf_bar rf_jUCA rf_jLCA rf_jUBJ rf_jLBJ rf_jTie rf_jSpin rf_coil rf_shock rf_tire rf_bar lr_jUCA lr_jLCA lr_jUBJ lr_jLBJ lr_jTie lr_jSpin lr_coil lr_shock lr_tire rr_jUCA rr_jLCA rr_jUBJ rr_jLBJ rr_jTie rr_jSpin rr_coil rr_shock rr_tire pushing fwd left up speed pitch roll bar_lean bar_force lf_coil_line lf_spring lf_shock_line lf_shock_length lf_kingpin lf_kingpin_axis lf_lower lf_upper lf_lower_along lf_upper_along lf_lower_tension lf_upper_tension lf_lower_shear lf_upper_shear rf_coil_line rf_spring rf_shock_line rf_shock_length rf_kingpin rf_kingpin_axis rf_lower rf_upper rf_lower_along rf_upper_along rf_lower_tension rf_upper_tension rf_lower_shear rf_upper_shear lr_coil_line lr_spring lr_shock_line lr_shock_length lr_kingpin lr_kingpin_axis lr_lower lr_upper lr_lower_along lr_upper_along lr_lower_tension lr_upper_tension lr_lower_shear lr_upper_shear rr_coil_line rr_spring rr_shock_line rr_shock_length rr_kingpin rr_kingpin_axis rr_lower rr_upper rr_lower_along rr_upper_along rr_lower_tension rr_upper_tension rr_lower_shear rr_upper_shear
+scope BODY bGround:
+scope BODY bChassis: nose tail side lf_su rf_su lr_su rr_su lf_hu rf_hu lr_hu rr_hu
+scope BODY bRack:
+scope BODY lf_bUCA:
+scope BODY lf_bLCA: sl hl
+scope BODY lf_bUpr: hub ubj lbj
+scope BODY lf_bWhl:
+scope BODY rf_bUCA:
+scope BODY rf_bLCA: sl hl
+scope BODY rf_bUpr: hub ubj lbj
+scope BODY rf_bWhl:
+scope BODY lr_bUCA:
+scope BODY lr_bLCA: sl hl
+scope BODY lr_bUpr: hub ubj lbj
+scope BODY lr_bWhl:
+scope BODY rr_bUCA:
+scope BODY rr_bLCA: sl hl
+scope BODY rr_bUpr: hub ubj lbj
+scope BODY rr_bWhl:
+unit 1
+32:1 PROPERTY gravity
+34:1 SYSTEM m1037_course
+36:3 PROPERTY units
+37:3 PROPERTY axes
+39:3 SECTION points
+40:5 VALUE rack_center
+43:5 VALUE lf_uca_front
+44:5 VALUE lf_uca_rear
+45:5 VALUE lf_uca_outer
+46:5 VALUE lf_lca_front
+47:5 VALUE lf_lca_rear
+48:5 VALUE lf_lca_outer
+49:5 VALUE lf_tie_outer
+50:5 VALUE lf_tie_inner
+51:5 VALUE lf_spring_lo
+52:5 VALUE lf_spring_up
+53:5 VALUE lf_shock_lo
+54:5 VALUE lf_shock_up
+55:5 VALUE lf_wheel
+58:5 VALUE rf_uca_front
+59:5 VALUE rf_uca_rear
+60:5 VALUE rf_uca_outer
+61:5 VALUE rf_lca_front
+62:5 VALUE rf_lca_rear
+63:5 VALUE rf_lca_outer
+64:5 VALUE rf_tie_outer
+65:5 VALUE rf_tie_inner
+66:5 VALUE rf_spring_lo
+67:5 VALUE rf_spring_up
+68:5 VALUE rf_shock_lo
+69:5 VALUE rf_shock_up
+70:5 VALUE rf_wheel
+73:5 VALUE lr_uca_front
+74:5 VALUE lr_uca_rear
+75:5 VALUE lr_uca_outer
+76:5 VALUE lr_lca_front
+77:5 VALUE lr_lca_rear
+78:5 VALUE lr_lca_outer
+79:5 VALUE lr_tie_outer
+80:5 VALUE lr_tie_inner
+81:5 VALUE lr_spring_lo
+82:5 VALUE lr_spring_up
+83:5 VALUE lr_shock_lo
+84:5 VALUE lr_shock_up
+85:5 VALUE lr_wheel
+88:5 VALUE rr_uca_front
+89:5 VALUE rr_uca_rear
+90:5 VALUE rr_uca_outer
+91:5 VALUE rr_lca_front
+92:5 VALUE rr_lca_rear
+93:5 VALUE rr_lca_outer
+94:5 VALUE rr_tie_outer
+95:5 VALUE rr_tie_inner
+96:5 VALUE rr_spring_lo
+97:5 VALUE rr_spring_up
+98:5 VALUE rr_shock_lo
+99:5 VALUE rr_shock_up
+100:5 VALUE rr_wheel
+103:3 SECTION bodies
+105:5 BODY bGround
+105:16 PROPERTY mass
+105:31 PROPERTY cg
+105:46 PROPERTY inertia
+105:55 FUNCTION diag -> BUILTIN_FUNCTION
+106:16 PROPERTY surface
+106:27 PROPERTY z
+106:30 REFERENCE course -> DEFINITION 171:5
+106:38 PROPERTY mu
+109:5 BODY bChassis
+109:16 PROPERTY mass
+109:31 PROPERTY cg
+109:63 PROPERTY inertia
+109:72 FUNCTION diag -> BUILTIN_FUNCTION
+110:16 SECTION points
+110:25 VALUE nose
+110:53 VALUE tail
+111:25 VALUE side
+112:25 VALUE lf_su
+112:33 REFERENCE lf_spring_up -> VALUE 52:5
+112:48 VALUE rf_su
+112:56 REFERENCE rf_spring_up -> VALUE 67:5
+112:71 VALUE lr_su
+112:79 REFERENCE lr_spring_up -> VALUE 82:5
+112:94 VALUE rr_su
+112:102 REFERENCE rr_spring_up -> VALUE 97:5
+113:25 VALUE lf_hu
+113:33 REFERENCE lf_shock_up -> VALUE 54:5
+113:48 VALUE rf_hu
+113:56 REFERENCE rf_shock_up -> VALUE 69:5
+113:71 VALUE lr_hu
+113:79 REFERENCE lr_shock_up -> VALUE 84:5
+113:94 VALUE rr_hu
+113:102 REFERENCE rr_shock_up -> VALUE 99:5
+114:5 BODY bRack
+114:16 PROPERTY mass
+114:29 PROPERTY cg
+114:59 PROPERTY inertia
+114:68 FUNCTION diag -> BUILTIN_FUNCTION
+116:5 BODY lf_bUCA
+116:15 PROPERTY mass
+116:28 PROPERTY cg
+116:61 PROPERTY inertia
+116:70 FUNCTION diag -> BUILTIN_FUNCTION
+117:5 BODY lf_bLCA
+117:15 PROPERTY mass
+117:28 PROPERTY cg
+117:60 PROPERTY inertia
+117:69 FUNCTION diag -> BUILTIN_FUNCTION
+118:15 SECTION points
+118:24 VALUE sl
+118:29 REFERENCE lf_spring_lo -> VALUE 51:5
+118:44 VALUE hl
+118:49 REFERENCE lf_shock_lo -> VALUE 53:5
+119:5 BODY lf_bUpr
+119:15 PROPERTY mass
+119:28 PROPERTY cg
+119:32 REFERENCE lf_wheel -> VALUE 55:5
+119:42 PROPERTY inertia
+119:51 FUNCTION diag -> BUILTIN_FUNCTION
+120:15 SECTION points
+120:24 VALUE hub
+120:30 REFERENCE lf_wheel -> VALUE 55:5
+120:41 VALUE ubj
+120:47 REFERENCE lf_uca_outer -> VALUE 45:5
+120:62 VALUE lbj
+120:68 REFERENCE lf_lca_outer -> VALUE 48:5
+121:5 BODY lf_bWhl
+121:15 PROPERTY mass
+121:28 PROPERTY cg
+121:32 REFERENCE lf_wheel -> VALUE 55:5
+121:42 PROPERTY inertia
+121:51 FUNCTION diag -> BUILTIN_FUNCTION
+123:5 BODY rf_bUCA
+123:15 PROPERTY mass
+123:28 PROPERTY cg
+123:62 PROPERTY inertia
+123:71 FUNCTION diag -> BUILTIN_FUNCTION
+124:5 BODY rf_bLCA
+124:15 PROPERTY mass
+124:28 PROPERTY cg
+124:61 PROPERTY inertia
+124:70 FUNCTION diag -> BUILTIN_FUNCTION
+125:15 SECTION points
+125:24 VALUE sl
+125:29 REFERENCE rf_spring_lo -> VALUE 66:5
+125:44 VALUE hl
+125:49 REFERENCE rf_shock_lo -> VALUE 68:5
+126:5 BODY rf_bUpr
+126:15 PROPERTY mass
+126:28 PROPERTY cg
+126:32 REFERENCE rf_wheel -> VALUE 70:5
+126:42 PROPERTY inertia
+126:51 FUNCTION diag -> BUILTIN_FUNCTION
+127:15 SECTION points
+127:24 VALUE hub
+127:30 REFERENCE rf_wheel -> VALUE 70:5
+127:41 VALUE ubj
+127:47 REFERENCE rf_uca_outer -> VALUE 60:5
+127:62 VALUE lbj
+127:68 REFERENCE rf_lca_outer -> VALUE 63:5
+128:5 BODY rf_bWhl
+128:15 PROPERTY mass
+128:28 PROPERTY cg
+128:32 REFERENCE rf_wheel -> VALUE 70:5
+128:42 PROPERTY inertia
+128:51 FUNCTION diag -> BUILTIN_FUNCTION
+130:5 BODY lr_bUCA
+130:15 PROPERTY mass
+130:28 PROPERTY cg
+130:62 PROPERTY inertia
+130:71 FUNCTION diag -> BUILTIN_FUNCTION
+131:5 BODY lr_bLCA
+131:15 PROPERTY mass
+131:28 PROPERTY cg
+131:61 PROPERTY inertia
+131:70 FUNCTION diag -> BUILTIN_FUNCTION
+132:15 SECTION points
+132:24 VALUE sl
+132:29 REFERENCE lr_spring_lo -> VALUE 81:5
+132:44 VALUE hl
+132:49 REFERENCE lr_shock_lo -> VALUE 83:5
+133:5 BODY lr_bUpr
+133:15 PROPERTY mass
+133:28 PROPERTY cg
+133:32 REFERENCE lr_wheel -> VALUE 85:5
+133:42 PROPERTY inertia
+133:51 FUNCTION diag -> BUILTIN_FUNCTION
+134:15 SECTION points
+134:24 VALUE hub
+134:30 REFERENCE lr_wheel -> VALUE 85:5
+134:41 VALUE ubj
+134:47 REFERENCE lr_uca_outer -> VALUE 75:5
+134:62 VALUE lbj
+134:68 REFERENCE lr_lca_outer -> VALUE 78:5
+135:5 BODY lr_bWhl
+135:15 PROPERTY mass
+135:28 PROPERTY cg
+135:32 REFERENCE lr_wheel -> VALUE 85:5
+135:42 PROPERTY inertia
+135:51 FUNCTION diag -> BUILTIN_FUNCTION
+137:5 BODY rr_bUCA
+137:15 PROPERTY mass
+137:28 PROPERTY cg
+137:63 PROPERTY inertia
+137:72 FUNCTION diag -> BUILTIN_FUNCTION
+138:5 BODY rr_bLCA
+138:15 PROPERTY mass
+138:28 PROPERTY cg
+138:62 PROPERTY inertia
+138:71 FUNCTION diag -> BUILTIN_FUNCTION
+139:15 SECTION points
+139:24 VALUE sl
+139:29 REFERENCE rr_spring_lo -> VALUE 96:5
+139:44 VALUE hl
+139:49 REFERENCE rr_shock_lo -> VALUE 98:5
+140:5 BODY rr_bUpr
+140:15 PROPERTY mass
+140:28 PROPERTY cg
+140:32 REFERENCE rr_wheel -> VALUE 100:5
+140:42 PROPERTY inertia
+140:51 FUNCTION diag -> BUILTIN_FUNCTION
+141:15 SECTION points
+141:24 VALUE hub
+141:30 REFERENCE rr_wheel -> VALUE 100:5
+141:41 VALUE ubj
+141:47 REFERENCE rr_uca_outer -> VALUE 90:5
+141:62 VALUE lbj
+141:68 REFERENCE rr_lca_outer -> VALUE 93:5
+142:5 BODY rr_bWhl
+142:15 PROPERTY mass
+142:28 PROPERTY cg
+142:32 REFERENCE rr_wheel -> VALUE 100:5
+142:42 PROPERTY inertia
+142:51 FUNCTION diag -> BUILTIN_FUNCTION
+145:3 SECTION tires
+147:5 DEFINITION allTires : tire
+147:16 TYPE tire -> BUILTIN_TYPE
+148:7 PROPERTY pressure
+149:7 PROPERTY unloaded_radius
+150:7 PROPERTY section_width
+151:7 PROPERTY profile
+151:24 REFERENCE treadShape -> DEFINITION 219:5
+152:7 PROPERTY insert
+152:24 REFERENCE runFlat -> DEFINITION 216:5
+153:7 PROPERTY belt
+153:15 PROPERTY mass
+153:28 PROPERTY inertia
+153:37 FUNCTION diag -> BUILTIN_FUNCTION
+154:7 PROPERTY sidewall
+155:9 PROPERTY stiffness
+156:9 PROPERTY damping
+158:7 PROPERTY tread
+158:16 PROPERTY shear_stiffness
+162:3 SECTION forces
+163:5 DEFINITION frontCoil : TSDA
+163:18 TYPE TSDA -> BUILTIN_TYPE
+163:24 PROPERTY rate
+163:41 PROPERTY free
+164:5 DEFINITION rearCoil : TSDA
+164:18 TYPE TSDA -> BUILTIN_TYPE
+164:24 PROPERTY rate
+164:42 PROPERTY free
+165:5 DEFINITION frontShock : TSDA
+165:18 TYPE TSDA -> BUILTIN_TYPE
+165:24 PROPERTY damping
+165:33 REFERENCE frontShockCurve -> DEFINITION 197:5
+165:50 PROPERTY force
+165:57 REFERENCE stopCurve -> DEFINITION 213:5
+166:5 DEFINITION rearShock : TSDA
+166:18 TYPE TSDA -> BUILTIN_TYPE
+166:24 PROPERTY damping
+166:33 REFERENCE rearShockCurve -> DEFINITION 205:5
+166:50 PROPERTY force
+166:57 REFERENCE stopCurve -> DEFINITION 213:5
+169:3 SECTION maps
+171:5 DEFINITION course : map
+171:14 TYPE map -> BUILTIN_TYPE
+197:5 DEFINITION frontShockCurve : map
+197:23 TYPE map -> BUILTIN_TYPE
+199:49 PROPERTY edges
+205:5 DEFINITION rearShockCurve : map
+205:22 TYPE map -> BUILTIN_TYPE
+207:49 PROPERTY edges
+213:5 DEFINITION stopCurve : map
+213:17 TYPE map -> BUILTIN_TYPE
+213:107 PROPERTY edges
+216:5 DEFINITION runFlat : map
+216:15 TYPE map -> BUILTIN_TYPE
+216:88 PROPERTY edges
+219:5 DEFINITION treadShape : map
+219:18 TYPE map -> BUILTIN_TYPE
+225:3 SECTION joints
+226:5 INSTANCE jRack : prismatic
+226:15 TYPE prismatic -> BUILTIN_TYPE
+226:26 PROPERTY at
+226:30 REFERENCE rack_center -> VALUE 40:5
+226:43 PROPERTY axis
+227:5 INSTANCE push : load
+227:15 TYPE load -> BUILTIN_TYPE
+227:26 PROPERTY at
+229:5 INSTANCE lf_jUCA : revolute
+229:15 TYPE revolute -> BUILTIN_TYPE
+229:26 PROPERTY at
+229:30 REFERENCE lf_uca_front -> VALUE 43:5
+229:44 PROPERTY axis
+229:50 REFERENCE lf_uca_rear -> VALUE 44:5
+229:64 REFERENCE lf_uca_front -> VALUE 43:5
+230:5 INSTANCE lf_jLCA : revolute
+230:15 TYPE revolute -> BUILTIN_TYPE
+230:26 PROPERTY at
+230:30 REFERENCE lf_lca_front -> VALUE 46:5
+230:44 PROPERTY axis
+230:50 REFERENCE lf_lca_rear -> VALUE 47:5
+230:64 REFERENCE lf_lca_front -> VALUE 46:5
+231:5 INSTANCE lf_jUBJ : spherical
+231:15 TYPE spherical -> BUILTIN_TYPE
+231:26 PROPERTY at
+231:30 REFERENCE lf_uca_outer -> VALUE 45:5
+232:5 INSTANCE lf_jLBJ : spherical
+232:15 TYPE spherical -> BUILTIN_TYPE
+232:26 PROPERTY at
+232:30 REFERENCE lf_lca_outer -> VALUE 48:5
+233:5 INSTANCE lf_jTie : distance
+233:15 TYPE distance -> BUILTIN_TYPE
+233:26 REFERENCE lf_tie_outer -> VALUE 49:5
+233:40 REFERENCE lf_tie_inner -> VALUE 50:5
+234:5 INSTANCE lf_jSpin : revolute
+234:15 TYPE revolute -> BUILTIN_TYPE
+234:26 PROPERTY at
+234:30 REFERENCE lf_wheel -> VALUE 55:5
+234:40 PROPERTY axis
+235:5 INSTANCE lf_coil : TSDA
+235:15 TYPE frontCoil -> DEFINITION 163:5
+235:26 PROPERTY p1
+235:30 REFERENCE lf_spring_lo -> VALUE 51:5
+235:44 PROPERTY p2
+235:48 REFERENCE lf_spring_up -> VALUE 52:5
+236:5 INSTANCE lf_shock : TSDA
+236:15 TYPE frontShock -> DEFINITION 165:5
+236:27 PROPERTY p1
+236:31 REFERENCE lf_shock_lo -> VALUE 53:5
+236:44 PROPERTY p2
+236:48 REFERENCE lf_shock_up -> VALUE 54:5
+237:5 INSTANCE lf_tire : tire
+237:15 TYPE allTires -> DEFINITION 147:5
+237:26 PROPERTY at
+237:30 REFERENCE lf_wheel -> VALUE 55:5
+238:5 INSTANCE lf_bar : load
+238:15 TYPE load -> BUILTIN_TYPE
+238:26 PROPERTY at
+240:5 INSTANCE rf_jUCA : revolute
+240:15 TYPE revolute -> BUILTIN_TYPE
+240:26 PROPERTY at
+240:30 REFERENCE rf_uca_front -> VALUE 58:5
+240:44 PROPERTY axis
+240:50 REFERENCE rf_uca_rear -> VALUE 59:5
+240:64 REFERENCE rf_uca_front -> VALUE 58:5
+241:5 INSTANCE rf_jLCA : revolute
+241:15 TYPE revolute -> BUILTIN_TYPE
+241:26 PROPERTY at
+241:30 REFERENCE rf_lca_front -> VALUE 61:5
+241:44 PROPERTY axis
+241:50 REFERENCE rf_lca_rear -> VALUE 62:5
+241:64 REFERENCE rf_lca_front -> VALUE 61:5
+242:5 INSTANCE rf_jUBJ : spherical
+242:15 TYPE spherical -> BUILTIN_TYPE
+242:26 PROPERTY at
+242:30 REFERENCE rf_uca_outer -> VALUE 60:5
+243:5 INSTANCE rf_jLBJ : spherical
+243:15 TYPE spherical -> BUILTIN_TYPE
+243:26 PROPERTY at
+243:30 REFERENCE rf_lca_outer -> VALUE 63:5
+244:5 INSTANCE rf_jTie : distance
+244:15 TYPE distance -> BUILTIN_TYPE
+244:26 REFERENCE rf_tie_outer -> VALUE 64:5
+244:40 REFERENCE rf_tie_inner -> VALUE 65:5
+245:5 INSTANCE rf_jSpin : revolute
+245:15 TYPE revolute -> BUILTIN_TYPE
+245:26 PROPERTY at
+245:30 REFERENCE rf_wheel -> VALUE 70:5
+245:40 PROPERTY axis
+246:5 INSTANCE rf_coil : TSDA
+246:15 TYPE frontCoil -> DEFINITION 163:5
+246:26 PROPERTY p1
+246:30 REFERENCE rf_spring_lo -> VALUE 66:5
+246:44 PROPERTY p2
+246:48 REFERENCE rf_spring_up -> VALUE 67:5
+247:5 INSTANCE rf_shock : TSDA
+247:15 TYPE frontShock -> DEFINITION 165:5
+247:27 PROPERTY p1
+247:31 REFERENCE rf_shock_lo -> VALUE 68:5
+247:44 PROPERTY p2
+247:48 REFERENCE rf_shock_up -> VALUE 69:5
+248:5 INSTANCE rf_tire : tire
+248:15 TYPE allTires -> DEFINITION 147:5
+248:26 PROPERTY at
+248:30 REFERENCE rf_wheel -> VALUE 70:5
+249:5 INSTANCE rf_bar : load
+249:15 TYPE load -> BUILTIN_TYPE
+249:26 PROPERTY at
+251:5 INSTANCE lr_jUCA : revolute
+251:15 TYPE revolute -> BUILTIN_TYPE
+251:26 PROPERTY at
+251:30 REFERENCE lr_uca_front -> VALUE 73:5
+251:44 PROPERTY axis
+251:50 REFERENCE lr_uca_rear -> VALUE 74:5
+251:64 REFERENCE lr_uca_front -> VALUE 73:5
+252:5 INSTANCE lr_jLCA : revolute
+252:15 TYPE revolute -> BUILTIN_TYPE
+252:26 PROPERTY at
+252:30 REFERENCE lr_lca_front -> VALUE 76:5
+252:44 PROPERTY axis
+252:50 REFERENCE lr_lca_rear -> VALUE 77:5
+252:64 REFERENCE lr_lca_front -> VALUE 76:5
+253:5 INSTANCE lr_jUBJ : spherical
+253:15 TYPE spherical -> BUILTIN_TYPE
+253:26 PROPERTY at
+253:30 REFERENCE lr_uca_outer -> VALUE 75:5
+254:5 INSTANCE lr_jLBJ : spherical
+254:15 TYPE spherical -> BUILTIN_TYPE
+254:26 PROPERTY at
+254:30 REFERENCE lr_lca_outer -> VALUE 78:5
+255:5 INSTANCE lr_jTie : distance
+255:15 TYPE distance -> BUILTIN_TYPE
+255:26 REFERENCE lr_tie_outer -> VALUE 79:5
+255:40 REFERENCE lr_tie_inner -> VALUE 80:5
+256:5 INSTANCE lr_jSpin : revolute
+256:15 TYPE revolute -> BUILTIN_TYPE
+256:26 PROPERTY at
+256:30 REFERENCE lr_wheel -> VALUE 85:5
+256:40 PROPERTY axis
+257:5 INSTANCE lr_coil : TSDA
+257:15 TYPE rearCoil -> DEFINITION 164:5
+257:26 PROPERTY p1
+257:30 REFERENCE lr_spring_lo -> VALUE 81:5
+257:44 PROPERTY p2
+257:48 REFERENCE lr_spring_up -> VALUE 82:5
+258:5 INSTANCE lr_shock : TSDA
+258:15 TYPE rearShock -> DEFINITION 166:5
+258:26 PROPERTY p1
+258:30 REFERENCE lr_shock_lo -> VALUE 83:5
+258:43 PROPERTY p2
+258:47 REFERENCE lr_shock_up -> VALUE 84:5
+259:5 INSTANCE lr_tire : tire
+259:15 TYPE allTires -> DEFINITION 147:5
+259:26 PROPERTY at
+259:30 REFERENCE lr_wheel -> VALUE 85:5
+261:5 INSTANCE rr_jUCA : revolute
+261:15 TYPE revolute -> BUILTIN_TYPE
+261:26 PROPERTY at
+261:30 REFERENCE rr_uca_front -> VALUE 88:5
+261:44 PROPERTY axis
+261:50 REFERENCE rr_uca_rear -> VALUE 89:5
+261:64 REFERENCE rr_uca_front -> VALUE 88:5
+262:5 INSTANCE rr_jLCA : revolute
+262:15 TYPE revolute -> BUILTIN_TYPE
+262:26 PROPERTY at
+262:30 REFERENCE rr_lca_front -> VALUE 91:5
+262:44 PROPERTY axis
+262:50 REFERENCE rr_lca_rear -> VALUE 92:5
+262:64 REFERENCE rr_lca_front -> VALUE 91:5
+263:5 INSTANCE rr_jUBJ : spherical
+263:15 TYPE spherical -> BUILTIN_TYPE
+263:26 PROPERTY at
+263:30 REFERENCE rr_uca_outer -> VALUE 90:5
+264:5 INSTANCE rr_jLBJ : spherical
+264:15 TYPE spherical -> BUILTIN_TYPE
+264:26 PROPERTY at
+264:30 REFERENCE rr_lca_outer -> VALUE 93:5
+265:5 INSTANCE rr_jTie : distance
+265:15 TYPE distance -> BUILTIN_TYPE
+265:26 REFERENCE rr_tie_outer -> VALUE 94:5
+265:40 REFERENCE rr_tie_inner -> VALUE 95:5
+266:5 INSTANCE rr_jSpin : revolute
+266:15 TYPE revolute -> BUILTIN_TYPE
+266:26 PROPERTY at
+266:30 REFERENCE rr_wheel -> VALUE 100:5
+266:40 PROPERTY axis
+267:5 INSTANCE rr_coil : TSDA
+267:15 TYPE rearCoil -> DEFINITION 164:5
+267:26 PROPERTY p1
+267:30 REFERENCE rr_spring_lo -> VALUE 96:5
+267:44 PROPERTY p2
+267:48 REFERENCE rr_spring_up -> VALUE 97:5
+268:5 INSTANCE rr_shock : TSDA
+268:15 TYPE rearShock -> DEFINITION 166:5
+268:26 PROPERTY p1
+268:30 REFERENCE rr_shock_lo -> VALUE 98:5
+268:43 PROPERTY p2
+268:47 REFERENCE rr_shock_up -> VALUE 99:5
+269:5 INSTANCE rr_tire : tire
+269:15 TYPE allTires -> DEFINITION 147:5
+269:26 PROPERTY at
+269:30 REFERENCE rr_wheel -> VALUE 100:5
+272:3 SECTION assembly
+273:5 REFERENCE world -> BUILTIN_VALUE
+273:12 CONNECTOR lock -> BUILTIN_TYPE
+273:18 REFERENCE bGround -> BODY 105:5
+274:5 REFERENCE world -> BUILTIN_VALUE
+274:12 CONNECTOR push -> INSTANCE 227:5
+274:18 REFERENCE bChassis -> BODY 109:5
+275:5 REFERENCE bChassis -> BODY 109:5
+275:15 CONNECTOR jRack -> INSTANCE 226:5
+275:22 REFERENCE bRack -> BODY 114:5
+278:5 REFERENCE bChassis -> BODY 109:5
+278:15 CONNECTOR lf_jUCA -> INSTANCE 229:5
+278:24 REFERENCE lf_bUCA -> BODY 116:5
+278:33 CONNECTOR lf_jUBJ -> INSTANCE 231:5
+278:42 REFERENCE lf_bUpr -> BODY 119:5
+279:5 REFERENCE bChassis -> BODY 109:5
+279:15 CONNECTOR lf_jLCA -> INSTANCE 230:5
+279:24 REFERENCE lf_bLCA -> BODY 117:5
+279:33 CONNECTOR lf_jLBJ -> INSTANCE 232:5
+279:42 REFERENCE lf_bUpr -> BODY 119:5
+280:5 REFERENCE lf_bUpr -> BODY 119:5
+280:14 CONNECTOR lf_jTie -> INSTANCE 233:5
+280:24 REFERENCE bRack -> BODY 114:5
+281:5 REFERENCE lf_bLCA -> BODY 117:5
+281:14 CONNECTOR lf_coil -> INSTANCE 235:5
+281:24 REFERENCE bChassis -> BODY 109:5
+282:5 REFERENCE lf_bLCA -> BODY 117:5
+282:14 CONNECTOR lf_shock -> INSTANCE 236:5
+282:24 REFERENCE bChassis -> BODY 109:5
+283:5 REFERENCE lf_bUpr -> BODY 119:5
+283:14 CONNECTOR lf_jSpin -> INSTANCE 234:5
+283:24 REFERENCE lf_bWhl -> BODY 121:5
+284:5 REFERENCE lf_bWhl -> BODY 121:5
+284:14 CONNECTOR lf_tire -> INSTANCE 237:5
+284:24 REFERENCE bGround -> BODY 105:5
+285:5 REFERENCE bChassis -> BODY 109:5
+285:15 CONNECTOR lf_bar -> INSTANCE 238:5
+285:23 REFERENCE lf_bLCA -> BODY 117:5
+288:5 REFERENCE bChassis -> BODY 109:5
+288:15 CONNECTOR rf_jUCA -> INSTANCE 240:5
+288:24 REFERENCE rf_bUCA -> BODY 123:5
+288:33 CONNECTOR rf_jUBJ -> INSTANCE 242:5
+288:42 REFERENCE rf_bUpr -> BODY 126:5
+289:5 REFERENCE bChassis -> BODY 109:5
+289:15 CONNECTOR rf_jLCA -> INSTANCE 241:5
+289:24 REFERENCE rf_bLCA -> BODY 124:5
+289:33 CONNECTOR rf_jLBJ -> INSTANCE 243:5
+289:42 REFERENCE rf_bUpr -> BODY 126:5
+290:5 REFERENCE rf_bUpr -> BODY 126:5
+290:14 CONNECTOR rf_jTie -> INSTANCE 244:5
+290:24 REFERENCE bRack -> BODY 114:5
+291:5 REFERENCE rf_bLCA -> BODY 124:5
+291:14 CONNECTOR rf_coil -> INSTANCE 246:5
+291:24 REFERENCE bChassis -> BODY 109:5
+292:5 REFERENCE rf_bLCA -> BODY 124:5
+292:14 CONNECTOR rf_shock -> INSTANCE 247:5
+292:24 REFERENCE bChassis -> BODY 109:5
+293:5 REFERENCE rf_bUpr -> BODY 126:5
+293:14 CONNECTOR rf_jSpin -> INSTANCE 245:5
+293:24 REFERENCE rf_bWhl -> BODY 128:5
+294:5 REFERENCE rf_bWhl -> BODY 128:5
+294:14 CONNECTOR rf_tire -> INSTANCE 248:5
+294:24 REFERENCE bGround -> BODY 105:5
+295:5 REFERENCE bChassis -> BODY 109:5
+295:15 CONNECTOR rf_bar -> INSTANCE 249:5
+295:23 REFERENCE rf_bLCA -> BODY 124:5
+298:5 REFERENCE bChassis -> BODY 109:5
+298:15 CONNECTOR lr_jUCA -> INSTANCE 251:5
+298:24 REFERENCE lr_bUCA -> BODY 130:5
+298:33 CONNECTOR lr_jUBJ -> INSTANCE 253:5
+298:42 REFERENCE lr_bUpr -> BODY 133:5
+299:5 REFERENCE bChassis -> BODY 109:5
+299:15 CONNECTOR lr_jLCA -> INSTANCE 252:5
+299:24 REFERENCE lr_bLCA -> BODY 131:5
+299:33 CONNECTOR lr_jLBJ -> INSTANCE 254:5
+299:42 REFERENCE lr_bUpr -> BODY 133:5
+300:5 REFERENCE lr_bUpr -> BODY 133:5
+300:14 CONNECTOR lr_jTie -> INSTANCE 255:5
+300:24 REFERENCE bChassis -> BODY 109:5
+301:5 REFERENCE lr_bLCA -> BODY 131:5
+301:14 CONNECTOR lr_coil -> INSTANCE 257:5
+301:24 REFERENCE bChassis -> BODY 109:5
+302:5 REFERENCE lr_bLCA -> BODY 131:5
+302:14 CONNECTOR lr_shock -> INSTANCE 258:5
+302:24 REFERENCE bChassis -> BODY 109:5
+303:5 REFERENCE lr_bUpr -> BODY 133:5
+303:14 CONNECTOR lr_jSpin -> INSTANCE 256:5
+303:24 REFERENCE lr_bWhl -> BODY 135:5
+304:5 REFERENCE lr_bWhl -> BODY 135:5
+304:14 CONNECTOR lr_tire -> INSTANCE 259:5
+304:24 REFERENCE bGround -> BODY 105:5
+307:5 REFERENCE bChassis -> BODY 109:5
+307:15 CONNECTOR rr_jUCA -> INSTANCE 261:5
+307:24 REFERENCE rr_bUCA -> BODY 137:5
+307:33 CONNECTOR rr_jUBJ -> INSTANCE 263:5
+307:42 REFERENCE rr_bUpr -> BODY 140:5
+308:5 REFERENCE bChassis -> BODY 109:5
+308:15 CONNECTOR rr_jLCA -> INSTANCE 262:5
+308:24 REFERENCE rr_bLCA -> BODY 138:5
+308:33 CONNECTOR rr_jLBJ -> INSTANCE 264:5
+308:42 REFERENCE rr_bUpr -> BODY 140:5
+309:5 REFERENCE rr_bUpr -> BODY 140:5
+309:14 CONNECTOR rr_jTie -> INSTANCE 265:5
+309:24 REFERENCE bChassis -> BODY 109:5
+310:5 REFERENCE rr_bLCA -> BODY 138:5
+310:14 CONNECTOR rr_coil -> INSTANCE 267:5
+310:24 REFERENCE bChassis -> BODY 109:5
+311:5 REFERENCE rr_bLCA -> BODY 138:5
+311:14 CONNECTOR rr_shock -> INSTANCE 268:5
+311:24 REFERENCE bChassis -> BODY 109:5
+312:5 REFERENCE rr_bUpr -> BODY 140:5
+312:14 CONNECTOR rr_jSpin -> INSTANCE 266:5
+312:24 REFERENCE rr_bWhl -> BODY 142:5
+313:5 REFERENCE rr_bWhl -> BODY 142:5
+313:14 CONNECTOR rr_tire -> INSTANCE 269:5
+313:24 REFERENCE bGround -> BODY 105:5
+316:3 SECTION signals
+317:5 OPEN pushing
+320:5 VALUE fwd
+320:13 REFERENCE bChassis -> BODY 109:5
+320:33 REFERENCE bChassis -> BODY 109:5
+321:5 VALUE left
+321:13 REFERENCE bChassis -> BODY 109:5
+321:33 REFERENCE bChassis -> BODY 109:5
+322:5 VALUE up
+322:12 REFERENCE fwd -> VALUE 320:5
+322:19 REFERENCE left -> VALUE 321:5
+324:5 VALUE speed
+324:13 REFERENCE bChassis -> BODY 109:5
+324:34 REFERENCE fwd -> VALUE 320:5
+325:5 VALUE pitch
+325:13 FUNCTION asin -> BUILTIN_FUNCTION
+325:18 REFERENCE fwd -> VALUE 320:5
+326:5 VALUE roll
+326:13 FUNCTION asin -> BUILTIN_FUNCTION
+326:18 REFERENCE left -> VALUE 321:5
+330:5 VALUE bar_lean
+330:19 REFERENCE lf_bLCA -> BODY 117:5
+330:36 REFERENCE rf_bLCA -> BODY 124:5
+330:68 REFERENCE up -> VALUE 322:5
+331:5 VALUE bar_force
+331:29 REFERENCE bar_lean -> VALUE 330:5
+337:5 VALUE lf_coil_line
+337:24 REFERENCE bChassis -> BODY 109:5
+337:45 REFERENCE lf_bLCA -> BODY 117:5
+338:5 VALUE lf_spring
+338:42 FUNCTION sqrt -> BUILTIN_FUNCTION
+338:47 REFERENCE lf_coil_line -> VALUE 337:5
+338:63 REFERENCE lf_coil_line -> VALUE 337:5
+339:5 VALUE lf_shock_line
+339:24 REFERENCE bChassis -> BODY 109:5
+339:45 REFERENCE lf_bLCA -> BODY 117:5
+340:5 VALUE lf_shock_length
+340:23 FUNCTION sqrt -> BUILTIN_FUNCTION
+340:28 REFERENCE lf_shock_line -> VALUE 339:5
+340:45 REFERENCE lf_shock_line -> VALUE 339:5
+341:5 VALUE lf_kingpin
+341:24 REFERENCE lf_bUpr -> BODY 119:5
+341:42 REFERENCE lf_bUpr -> BODY 119:5
+342:5 VALUE lf_kingpin_axis
+342:23 REFERENCE lf_kingpin -> VALUE 341:5
+342:36 FUNCTION sqrt -> BUILTIN_FUNCTION
+342:41 REFERENCE lf_kingpin -> VALUE 341:5
+342:55 REFERENCE lf_kingpin -> VALUE 341:5
+343:5 VALUE lf_lower
+343:23 REFERENCE lf_jLBJ -> INSTANCE 232:5
+344:5 VALUE lf_upper
+344:23 REFERENCE lf_jUBJ -> INSTANCE 231:5
+345:5 VALUE lf_lower_along
+345:23 REFERENCE lf_lower -> VALUE 343:5
+345:35 REFERENCE lf_kingpin_axis -> VALUE 342:5
+346:5 VALUE lf_upper_along
+346:23 REFERENCE lf_upper -> VALUE 344:5
+346:35 REFERENCE lf_kingpin_axis -> VALUE 342:5
+347:5 VALUE lf_lower_tension
+347:25 REFERENCE lf_lower_along -> VALUE 345:5
+348:5 VALUE lf_upper_tension
+348:24 REFERENCE lf_upper_along -> VALUE 346:5
+349:5 VALUE lf_lower_shear
+349:24 FUNCTION sqrt -> BUILTIN_FUNCTION
+349:29 REFERENCE lf_lower -> VALUE 343:5
+349:41 REFERENCE lf_lower -> VALUE 343:5
+349:52 REFERENCE lf_lower_along -> VALUE 345:5
+349:69 REFERENCE lf_lower_along -> VALUE 345:5
+350:5 VALUE lf_upper_shear
+350:24 FUNCTION sqrt -> BUILTIN_FUNCTION
+350:29 REFERENCE lf_upper -> VALUE 344:5
+350:41 REFERENCE lf_upper -> VALUE 344:5
+350:52 REFERENCE lf_upper_along -> VALUE 346:5
+350:69 REFERENCE lf_upper_along -> VALUE 346:5
+353:5 VALUE rf_coil_line
+353:24 REFERENCE bChassis -> BODY 109:5
+353:45 REFERENCE rf_bLCA -> BODY 124:5
+354:5 VALUE rf_spring
+354:42 FUNCTION sqrt -> BUILTIN_FUNCTION
+354:47 REFERENCE rf_coil_line -> VALUE 353:5
+354:63 REFERENCE rf_coil_line -> VALUE 353:5
+355:5 VALUE rf_shock_line
+355:24 REFERENCE bChassis -> BODY 109:5
+355:45 REFERENCE rf_bLCA -> BODY 124:5
+356:5 VALUE rf_shock_length
+356:23 FUNCTION sqrt -> BUILTIN_FUNCTION
+356:28 REFERENCE rf_shock_line -> VALUE 355:5
+356:45 REFERENCE rf_shock_line -> VALUE 355:5
+357:5 VALUE rf_kingpin
+357:24 REFERENCE rf_bUpr -> BODY 126:5
+357:42 REFERENCE rf_bUpr -> BODY 126:5
+358:5 VALUE rf_kingpin_axis
+358:23 REFERENCE rf_kingpin -> VALUE 357:5
+358:36 FUNCTION sqrt -> BUILTIN_FUNCTION
+358:41 REFERENCE rf_kingpin -> VALUE 357:5
+358:55 REFERENCE rf_kingpin -> VALUE 357:5
+359:5 VALUE rf_lower
+359:23 REFERENCE rf_jLBJ -> INSTANCE 243:5
+360:5 VALUE rf_upper
+360:23 REFERENCE rf_jUBJ -> INSTANCE 242:5
+361:5 VALUE rf_lower_along
+361:23 REFERENCE rf_lower -> VALUE 359:5
+361:35 REFERENCE rf_kingpin_axis -> VALUE 358:5
+362:5 VALUE rf_upper_along
+362:23 REFERENCE rf_upper -> VALUE 360:5
+362:35 REFERENCE rf_kingpin_axis -> VALUE 358:5
+363:5 VALUE rf_lower_tension
+363:25 REFERENCE rf_lower_along -> VALUE 361:5
+364:5 VALUE rf_upper_tension
+364:24 REFERENCE rf_upper_along -> VALUE 362:5
+365:5 VALUE rf_lower_shear
+365:24 FUNCTION sqrt -> BUILTIN_FUNCTION
+365:29 REFERENCE rf_lower -> VALUE 359:5
+365:41 REFERENCE rf_lower -> VALUE 359:5
+365:52 REFERENCE rf_lower_along -> VALUE 361:5
+365:69 REFERENCE rf_lower_along -> VALUE 361:5
+366:5 VALUE rf_upper_shear
+366:24 FUNCTION sqrt -> BUILTIN_FUNCTION
+366:29 REFERENCE rf_upper -> VALUE 360:5
+366:41 REFERENCE rf_upper -> VALUE 360:5
+366:52 REFERENCE rf_upper_along -> VALUE 362:5
+366:69 REFERENCE rf_upper_along -> VALUE 362:5
+369:5 VALUE lr_coil_line
+369:24 REFERENCE bChassis -> BODY 109:5
+369:45 REFERENCE lr_bLCA -> BODY 131:5
+370:5 VALUE lr_spring
+370:43 FUNCTION sqrt -> BUILTIN_FUNCTION
+370:48 REFERENCE lr_coil_line -> VALUE 369:5
+370:64 REFERENCE lr_coil_line -> VALUE 369:5
+371:5 VALUE lr_shock_line
+371:24 REFERENCE bChassis -> BODY 109:5
+371:45 REFERENCE lr_bLCA -> BODY 131:5
+372:5 VALUE lr_shock_length
+372:23 FUNCTION sqrt -> BUILTIN_FUNCTION
+372:28 REFERENCE lr_shock_line -> VALUE 371:5
+372:45 REFERENCE lr_shock_line -> VALUE 371:5
+373:5 VALUE lr_kingpin
+373:24 REFERENCE lr_bUpr -> BODY 133:5
+373:42 REFERENCE lr_bUpr -> BODY 133:5
+374:5 VALUE lr_kingpin_axis
+374:23 REFERENCE lr_kingpin -> VALUE 373:5
+374:36 FUNCTION sqrt -> BUILTIN_FUNCTION
+374:41 REFERENCE lr_kingpin -> VALUE 373:5
+374:55 REFERENCE lr_kingpin -> VALUE 373:5
+375:5 VALUE lr_lower
+375:23 REFERENCE lr_jLBJ -> INSTANCE 254:5
+376:5 VALUE lr_upper
+376:23 REFERENCE lr_jUBJ -> INSTANCE 253:5
+377:5 VALUE lr_lower_along
+377:23 REFERENCE lr_lower -> VALUE 375:5
+377:35 REFERENCE lr_kingpin_axis -> VALUE 374:5
+378:5 VALUE lr_upper_along
+378:23 REFERENCE lr_upper -> VALUE 376:5
+378:35 REFERENCE lr_kingpin_axis -> VALUE 374:5
+379:5 VALUE lr_lower_tension
+379:25 REFERENCE lr_lower_along -> VALUE 377:5
+380:5 VALUE lr_upper_tension
+380:24 REFERENCE lr_upper_along -> VALUE 378:5
+381:5 VALUE lr_lower_shear
+381:24 FUNCTION sqrt -> BUILTIN_FUNCTION
+381:29 REFERENCE lr_lower -> VALUE 375:5
+381:41 REFERENCE lr_lower -> VALUE 375:5
+381:52 REFERENCE lr_lower_along -> VALUE 377:5
+381:69 REFERENCE lr_lower_along -> VALUE 377:5
+382:5 VALUE lr_upper_shear
+382:24 FUNCTION sqrt -> BUILTIN_FUNCTION
+382:29 REFERENCE lr_upper -> VALUE 376:5
+382:41 REFERENCE lr_upper -> VALUE 376:5
+382:52 REFERENCE lr_upper_along -> VALUE 378:5
+382:69 REFERENCE lr_upper_along -> VALUE 378:5
+385:5 VALUE rr_coil_line
+385:24 REFERENCE bChassis -> BODY 109:5
+385:45 REFERENCE rr_bLCA -> BODY 138:5
+386:5 VALUE rr_spring
+386:43 FUNCTION sqrt -> BUILTIN_FUNCTION
+386:48 REFERENCE rr_coil_line -> VALUE 385:5
+386:64 REFERENCE rr_coil_line -> VALUE 385:5
+387:5 VALUE rr_shock_line
+387:24 REFERENCE bChassis -> BODY 109:5
+387:45 REFERENCE rr_bLCA -> BODY 138:5
+388:5 VALUE rr_shock_length
+388:23 FUNCTION sqrt -> BUILTIN_FUNCTION
+388:28 REFERENCE rr_shock_line -> VALUE 387:5
+388:45 REFERENCE rr_shock_line -> VALUE 387:5
+389:5 VALUE rr_kingpin
+389:24 REFERENCE rr_bUpr -> BODY 140:5
+389:42 REFERENCE rr_bUpr -> BODY 140:5
+390:5 VALUE rr_kingpin_axis
+390:23 REFERENCE rr_kingpin -> VALUE 389:5
+390:36 FUNCTION sqrt -> BUILTIN_FUNCTION
+390:41 REFERENCE rr_kingpin -> VALUE 389:5
+390:55 REFERENCE rr_kingpin -> VALUE 389:5
+391:5 VALUE rr_lower
+391:23 REFERENCE rr_jLBJ -> INSTANCE 264:5
+392:5 VALUE rr_upper
+392:23 REFERENCE rr_jUBJ -> INSTANCE 263:5
+393:5 VALUE rr_lower_along
+393:23 REFERENCE rr_lower -> VALUE 391:5
+393:35 REFERENCE rr_kingpin_axis -> VALUE 390:5
+394:5 VALUE rr_upper_along
+394:23 REFERENCE rr_upper -> VALUE 392:5
+394:35 REFERENCE rr_kingpin_axis -> VALUE 390:5
+395:5 VALUE rr_lower_tension
+395:25 REFERENCE rr_lower_along -> VALUE 393:5
+396:5 VALUE rr_upper_tension
+396:24 REFERENCE rr_upper_along -> VALUE 394:5
+397:5 VALUE rr_lower_shear
+397:24 FUNCTION sqrt -> BUILTIN_FUNCTION
+397:29 REFERENCE rr_lower -> VALUE 391:5
+397:41 REFERENCE rr_lower -> VALUE 391:5
+397:52 REFERENCE rr_lower_along -> VALUE 393:5
+397:69 REFERENCE rr_lower_along -> VALUE 393:5
+398:5 VALUE rr_upper_shear
+398:24 FUNCTION sqrt -> BUILTIN_FUNCTION
+398:29 REFERENCE rr_upper -> VALUE 392:5
+398:41 REFERENCE rr_upper -> VALUE 392:5
+398:52 REFERENCE rr_upper_along -> VALUE 394:5
+398:69 REFERENCE rr_upper_along -> VALUE 394:5
+401:3 SECTION drivers
+402:5 REFERENCE jRack -> INSTANCE 226:5
+403:5 REFERENCE push -> INSTANCE 227:5
+403:23 REFERENCE pushing -> OPEN 317:5
+403:44 REFERENCE fwd -> VALUE 320:5
+404:5 REFERENCE lf_bar -> INSTANCE 238:5
+404:24 REFERENCE bar_force -> VALUE 331:5
+404:36 REFERENCE up -> VALUE 322:5
+405:5 REFERENCE rf_bar -> INSTANCE 249:5
+405:23 REFERENCE bar_force -> VALUE 331:5
+405:35 REFERENCE up -> VALUE 322:5

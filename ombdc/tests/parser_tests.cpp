@@ -793,5 +793,6 @@ void parser_ut( const char *examplesDir, const char *goldenDir )
     test_goldenAst( examplesDir, goldenDir, "wheeled/hmmwv" );
     test_goldenAst( examplesDir, goldenDir, "wheeled/rear_suspension" );
     test_goldenAst( examplesDir, goldenDir, "wheeled/bump_rig" );
+    test_goldenAst( examplesDir, goldenDir, "wheeled/m1037_course" );
     ut_endModule();
 }

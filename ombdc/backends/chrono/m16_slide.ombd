@@ -1,0 +1,122 @@
+// m16_slide.ombd -- a test of the grip that an insert's push gives (D247, Unreal.md U35), not an example.
+//
+// A road slides back at 2 m/s under wheels whose hubs are held 0.33 m over it, low enough to be on
+// their inserts. So the loads are known, and the friction that comes of them is read:
+//   - `locked` doesn't turn: every bristle slides, straight back, at the limit under the whole load;
+//   - `sideways` doesn't either, and is dragged along its own axle;
+//   - `turns` rolls at 8 deg to its path, where some bristles stick and some slide. The insert moves the
+//     limit, but doesn't stiffen the bristles;
+//   - `hollow` is `turns` without an insert, beside it.
+//
+// And `hill`, on ground that slopes 1 in 4 and 3 in 25: a load presses it square onto that, down to its
+// insert. The road is a map as well, so all of this goes through the code for uneven ground.
+
+gravity: [0, 0, 0] m/s2;
+
+system m16_slide {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    locked_c   = (0, 0, 0.33);
+    sideways_c = (0, 1, 0.33);
+    turns_c    = (0, 2, 0.33);
+    hollow_c   = (0, 3, 0.33);
+    hill_c     = (-0.10118161581878891, 10.04856717559301867, 0.40472646327515566);
+  }
+
+  bodies {
+    bRoad      { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: road; mu: 0.7; } }
+    bHill      { mass: 1 kg;     cg: (0, 10, 0);  inertia: diag(1, 1, 1) kg-m2;        surface: { z: slope; mu: 0.7; } }
+    locked_w   { mass: 40 kg;  cg: locked_c;    inertia: diag(1, 1.5, 1) kg-m2; }
+    sideways_w { mass: 40 kg;  cg: sideways_c;  inertia: diag(1.5, 1, 1) kg-m2; }
+    turns_w    { mass: 40 kg;  cg: turns_c;     inertia: diag(1, 1.5, 1) kg-m2; }
+    hollow_w   { mass: 40 kg;  cg: hollow_c;    inertia: diag(1, 1.5, 1) kg-m2; }
+    hill_k     { mass: 40 kg;  cg: hill_c;      inertia: diag(1, 1, 1) kg-m2; }
+    hill_w     { mass: 40 kg;  cg: hill_c;      inertia: diag(1.5, 1.5, 1.5) kg-m2; }
+  }
+
+  maps {
+    road        = map { in x: [-10, 10] m;  in y: [-5, 5] m;  out z: [[0, 0 ; 0, 0]] m; }
+    slope       = map { in x: [-10, 10] m;  in y: [0, 20] m;  out z: [[-1.3, -3.7 ; 3.7, 1.3]] m; }
+    road_speed  = map { in time: [0, 0.2] s;  out v: [0, -2] m/s; }
+    wheel_speed = map { in time: [0, 0.2] s;  out w: [0, 4.83] rad/s; }
+    ring        = map { in deflection: [0, 90, 100, 120] mm;  out force: [0, 0, 6, 30] kN;  edges: extrapolate; }
+  }
+
+  tires {
+    tSoft = tire {
+      pressure:        80 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      insert:          ring;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 3e6, 3e6, 4e5 N/m ; 1e8, 1e8, 1e8 N-m/rad |];  damping: [| 5e3, 5e3, 5e3 N-s/m ; 3e4, 3e4, 3e4 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e7, 5e7] N/m3; }
+    }
+    tHollow = tire {                                     // stiff, so that the belt goes where the hub does
+      pressure:        80 kPa;
+      unloaded_radius: 450 mm;
+      section_width:   300 mm;
+      belt:     { mass: 18 kg;  inertia: diag(1.7, 3.3, 1.7) kg-m2; }
+      sidewall: { stiffness: [| 1e9, 1e9, 1e9 N/m ; 1e8, 1e8, 1e8 N-m/rad |];  damping: [| 3e5, 3e5, 3e5 N-s/m ; 3e4, 3e4, 3e4 N-m-s/rad |]; }
+      tread:    { shear_stiffness: [6e6, 5e6] N/m3; }
+    }
+    tStiff = tHollow, insert: ring;
+  }
+
+  forces {
+    dashpot = TSDA, rate: 0 N/m, damping: 2e4 N-s/m, free: 1 m;
+  }
+
+  joints {
+    jRoad:      prismatic, at: (0, 0, 0), axis: [1, 0, 0];
+    locked_j:   revolute, at: locked_c,   axis: [0, 1, 0];
+    sideways_j: revolute, at: sideways_c, axis: [1, 0, 0];
+    turns_j:    revolute, at: turns_c,    axis: [-sin(8 deg), cos(8 deg), 0];
+    hollow_j:   revolute, at: hollow_c,   axis: [-sin(8 deg), cos(8 deg), 0];
+    hill_z:     prismatic, at: hill_c, axis: [-0.24090860909235456, 0.11563613236433018, 0.9636344363694183];
+    hill_j:     revolute,  at: hill_c, axis: [0, 0.992877282, -0.119145274];
+    hill_f:     load,      at: hill_c;
+    hill_d:     dashpot,   p1: hill_c, p2: hill_c + [-0.24090860909235456, 0.11563613236433018, 0.9636344363694183];
+    locked:     tSoft,   at: locked_c;
+    sideways:   tSoft,   at: sideways_c;
+    turns:      tStiff,  at: turns_c;
+    hollow:     tHollow, at: hollow_c;
+    hill:       tSoft,   at: hill_c;
+  }
+
+  assembly {
+    world <jRoad>      bRoad;
+    world <locked_j>   locked_w   <locked>   bRoad;
+    world <sideways_j> sideways_w <sideways> bRoad;
+    world <turns_j>    turns_w    <turns>    bRoad;
+    world <hollow_j>   hollow_w   <hollow>   bRoad;
+    world <lock>       bHill;
+    world <hill_z>     hill_k <hill_j> hill_w <hill> bHill;
+    world <hill_f>     hill_k;
+    hill_k <hill_d>    world;
+  }
+
+  drivers {
+    jRoad.disp.vel       <- road_speed;
+    locked_j.angle.vel   <- 0 rad/s;
+    sideways_j.angle.vel <- 0 rad/s;
+    turns_j.angle.vel    <- wheel_speed;
+    hollow_j.angle.vel   <- wheel_speed;
+    hill_f.force         <- 28 kN * min(1, time / 0.3 s) * [0.24090860909235456, -0.11563613236433018, -0.9636344363694183];
+  }
+}
+
+simulation {
+  horizon: 2 s;
+  outputs {
+    update: 10 ms;
+    locked.Fx;    locked.Fy;    locked.Fz;    locked.deflection;    locked.slide_fraction;
+    sideways.Fx;  sideways.Fy;  sideways.Fz;  sideways.deflection;  sideways.slide_fraction;
+    turns.Fx;     turns.Fy;     turns.Fz;     turns.Mz;             turns.slide_fraction;
+    hollow.Fx;    hollow.Fy;    hollow.Fz;    hollow.Mz;            hollow.slide_fraction;
+    hill.Fx;      hill.Fy;      hill.Fz;      hill.deflection;      hill_z.disp.pos;  hill.camber;
+  }
+}
