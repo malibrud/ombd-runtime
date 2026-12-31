@@ -1976,6 +1976,12 @@ static const PortInfo *Checker_port( Checker *c, uint32_t unit, const Symbol *co
     uint32_t        length;
     const char     *text = Checker_text( c, unit, Checker_node( c, unit, name )->token, &length );
     const PortInfo *port = ElementInfo_findPort( component->type, text, length );
+    if ( port == NULL && component->type == &Catalog_tire && ElementInfo_findPort( &Catalog_tireOmbd, text, length ) != NULL )
+    {
+        Checker_failAt( c, unit, Checker_at( c, unit, name ), "'%.*s' is a basic tire, which has no contact patch, so it has no '%.*s'; only a "
+                        "'tire_ombd' reports that (§4.8, D263)", (int)component->length, component->name, (int)length, text );
+        return NULL;
+    }
     if ( port == NULL )
     {
         Checker_failAt( c, unit, Checker_at( c, unit, name ), "the %s '%.*s' has no port '%.*s' (§4.5)",

@@ -242,6 +242,15 @@ static int printModel( char **paths, uint32_t count, ModelStage stage, const cha
         return 1;
     }
 
+    if ( stage >= STAGE_IR )                                     // on stderr, apart from what is asked for
+    {
+        uint32_t size  = IrModel_formatNotes( &ir, NULL, 0 );
+        char    *notes = allocateDump( size );
+        IrModel_formatNotes( &ir, notes, size + 1 );
+        if ( size > 0 ) fprintf( stderr, "ombdc: %s", notes );
+        free( notes );
+    }
+
     BackendError backendError;
     if ( stage == STAGE_CHRONO && !tryCheckChrono( &ir, &backendError ) )
     {

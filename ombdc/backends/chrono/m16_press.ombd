@@ -43,7 +43,7 @@ system m16_press {
   }
 
   tires {
-    tBare = tire {
+    tBare = tire_ombd {
       pressure:        80 kPa;
       unloaded_radius: 450 mm;
       section_width:   300 mm;

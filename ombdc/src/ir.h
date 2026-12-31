@@ -173,7 +173,7 @@ struct IrSurface
     uint32_t map;                // into maps: m over m and m
 };
 
-// A tire (§4.9, D86): a belt body that `spring` and `damper` hang on the wheel,
+// OMBD's detailed tire, `tire_ombd` (§4.9, D86, D250): a belt body that `spring` and `damper` hang on the wheel,
 // and a tread of bristles between the belt and the ground.
 //
 // The tire's frame doesn't turn with the wheel (D97): y is the wheel's spin axis,
@@ -223,6 +223,69 @@ struct IrTire
     bool        hasInsert;
     uint32_t    insert;          // a map from the wheel's deflection, m, to the insert's force, N
 };
+
+// How a basic tire's force grows with its slip in one direction (D249, D256), as its
+// author gave it or from the defaults (D253, D255, D261). Each pair is at half the
+// rated load and at the rated load, for a ground whose mu is 1. On another, `peak`,
+// `sliding` and the slips are times its mu, and `stiffness` is not (D257). At another
+// load a value is IrPair_at's (D258). With the slips `s` there, the force is
+//     load stiffness s           from no slip,
+//     load peak                  at peakSlip, and
+//     load sliding               from slidingSlip on.
+// Between these the curve is the engine's own.
+struct IrSlipCurve
+{
+    double stiffness[2];         // per unit slip, times the load
+    double peak[2];              // times the load
+    double sliding[2];           // the same
+    double peakSlip[2];
+    double slidingSlip[2];
+};
+
+// The basic tire, `tire` (§4.9, D248, D251): a spring and damper along the ground's
+// normal, never pulling, and a slip curve in each direction. Its mass is the wheel's:
+// `mass` and the inertia are already in bodies[ wheel ] (D263).
+//
+// Forward slip is (spin · rolling radius − forward speed) / |forward speed|, and
+// sideways slip the tangent of the slip angle (D240, D255). The side force acts behind
+// the middle of the contact, by `trail` at no slip and by nothing at `trailSlip` (D254).
+// Rolling resistance is a moment on the wheel, against its spin (D259). The
+// ground is the plane that IrSurface says, and the wheel holds up when it's parked (D249).
+//
+// Where two pairs conflict at some load, `sliding` is lowered to the peak, `peakSlip`
+// raised to IR_PEAK_SLIP_LEAST times peak / stiffness, or `slidingSlip` raised to
+// `peakSlip` (D260). They don't at the two given loads.
+struct IrBasicTire
+{
+    const char *name;
+    uint32_t    length;
+    const char *law;             // the name of what gives its numbers: itself or a definition
+    uint32_t    lawLength;
+    uint32_t    wheel;           // bodies
+    uint32_t    surface;         // into surfaces
+    double      center[3];       // m, root frame, at assembly: on the spin axis
+    double      axis[3];         // unit: the spin axis, the wheel's revolute's, sign included
+    double      radius;          // m, unloaded
+    double      width;           // m
+    double      mass;            // kg
+    double      spin;            // kg·m², about the spin axis
+    double      turn;            // about any line across it
+    double      ratedLoad;       // N
+    double      stiffness;       // N/m, along the ground's normal
+    double      damping;         // N·s/m
+    double      rollingResistance;   // times the load
+    IrSlipCurve forward;
+    IrSlipCurve side;
+    double      trail[2];        // m
+    double      trailSlip[2];
+    uint32_t    defaults;        // which numbers the author left out: a bit for each of IrBasicTire_numbers, in order
+};
+
+#define IR_PEAK_SLIP_LEAST 2.0   // D255: below it, the curve would start stiffer than `stiffness`
+#define IR_LIGHTEST_LOAD   0.25  // of the rated load: below it the pairs stay as they are there (D258)
+
+// A pair's value at `load` times the rated load: the same ratio at each doubling (D258).
+double IrPair_at( const double pair[2], double load );
 
 // Dry friction (D75, D76), exactly as a brake and a clutch share it. With
 // `slip` the relative spin and limit = capacity * min(max(cmd, 0), 1) (D230):
@@ -387,7 +450,8 @@ enum IrSignalKind
     IR_SIGNAL_DOF,               // a joint DOF's .pos, .vel or .acc (§4.8)
     IR_SIGNAL_INPUT,             // an open signal, which the host sets (D80)
     IR_SIGNAL_SPIN,              // a rotor's spin about its axis, relative to a component's case (§4.8, D223)
-    IR_SIGNAL_TIRE,              // a tire's own measurement (§4.8, D118, D240)
+    IR_SIGNAL_TIRE,              // a detailed tire's own measurement (§4.8, D118, D240)
+    IR_SIGNAL_BASIC_TIRE,        // a basic tire's
     IR_SIGNAL_JOINT_LOAD,        // the whole force or torque of joint `joint` on its follower, drivers' included, at its point as
                                  // the follower carries it (a distance's is `point`), in the system's axes (§4.3, D241)
     IR_SIGNAL_MAP,               // map `map` of one axis at signal a (D95)
@@ -425,8 +489,8 @@ struct IrSignal
     uint32_t     component;      // COMPONENT: 0, 1 or 2
     uint32_t     input;          // INPUT
     uint32_t     rotor;          // SPIN
-    uint32_t     tire;           // TIRE
-    const PortInfo *port;        // TIRE: which measurement; JOINT_LOAD: `force` or `torque`
+    uint32_t     tire;           // TIRE: into tires; BASIC_TIRE: into basicTires
+    const PortInfo *port;        // TIRE, BASIC_TIRE: which measurement; JOINT_LOAD: `force` or `torque`
     uint32_t     map;            // MAP
     uint32_t     output;         // HELD, CONTINUOUS: an index into controllerOutputs
     bool         partial;        // it may be undefined (D73), and nothing before its use catches that
@@ -569,7 +633,8 @@ struct IrModel
     IrForce  *forces;    uint32_t forceCount;
     IrBrake  *brakes;    uint32_t brakeCount;
     IrSurface *surfaces; uint32_t surfaceCount;
-    IrTire   *tires;     uint32_t tireCount;
+    IrTire   *tires;     uint32_t tireCount;     // detailed
+    IrBasicTire *basicTires; uint32_t basicTireCount;
     IrRotor  *rotors;    uint32_t rotorCount;
     IrTie    *ties;      uint32_t tieCount;
     IrGear   *gears;     uint32_t gearCount;
@@ -605,6 +670,11 @@ void IrModel_free( IrModel *ir );
 // Write the `ombdc --ir` dump. Like snprintf: writes at most `size` bytes and
 // returns the size of the whole dump, NUL excluded.
 uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size );
+
+// Say which numbers of its basic tires the author left out, with the ones filled in
+// (D252), and at which loads some give way to others (D260). A line each, none for
+// a model with nothing to say. Measures and writes as IrModel_format does.
+uint32_t IrModel_formatNotes( const IrModel *ir, char *buffer, uint32_t size );
 
 const char *IrJointKind_name( IrJointKind kind );
 const char *IrForceKind_name( IrForceKind kind );

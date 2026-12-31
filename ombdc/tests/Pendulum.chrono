@@ -24,12 +24,20 @@ namespace pendulum {
 // The model's parts, by their names in Pendulum.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bRod;
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> jAxle;  // revolute, world -> bRod
+
+    #pragma endregion  // Kinematics: joints
 
     // Inputs and open ports, which the host writes before each step (D80, U22): none.
 };
@@ -66,6 +74,11 @@ void start( chrono::ChSystem &system );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; pendulum_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+// The rest is generated below:
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "pendulum_chrono.h"
 
@@ -81,9 +94,13 @@ using namespace chrono;
 
 namespace pendulum {
 
+#pragma region The model: build()
+
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -100,6 +117,10 @@ void build( ChSystem &system, Model *model )
     model->bRod->SetPos( ChVector3d( 0, 0, -0.5 ) );
     system.AddBody( model->bRod );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
     // jAxle: revolute, world -> bRod
@@ -107,7 +128,13 @@ void build( ChSystem &system, Model *model )
     model->jAxle->Initialize( model->bRod, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 1, 0, 0 ), ChVector3d( 0, 0, -1 ), ChVector3d( 0, 1, 0 ) ) ) );
     model->jAxle->SetName( "jAxle" );
     system.AddLink( model->jAxle );
+
+    #pragma endregion  // Kinematics: joints
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -410,6 +437,10 @@ void configureSolver( ChSystem &system )
     hht->SetStepControl( false );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // Chrono's acceleration-level assembly finds them by finite differences,
@@ -427,6 +458,8 @@ void start( ChSystem &system )
     system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
     system.StateScatterAcceleration( a );
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace pendulum
 
@@ -460,6 +493,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -635,6 +670,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jAxle.angle" };
 
@@ -652,6 +691,8 @@ const OmbdDescription description =
     1, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -660,6 +701,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -794,3 +837,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

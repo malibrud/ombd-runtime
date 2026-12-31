@@ -345,6 +345,21 @@ static bool tryBindProperty( Loader *l, uint32_t unit, uint32_t item, uint32_t k
         return Loader_failAt( l, unit, keyToken, "'mu' belongs to the ground, in its body's 'surface:'; a tread that grips more or less "
                                                  "than usual on pavement says how many times as much, with 'mu_scale:' (§4.9, D239)" );
     }
+    if ( property == NULL && element == &Catalog_tire && length == 2 && memcmp( key, "mu", 2 ) == 0 )
+    {
+        return Loader_failAt( l, unit, keyToken, "'mu' belongs to the ground, in its body's 'surface:'; a tire whose numbers were measured "
+                                                 "on a road with another says so with 'test_mu:' (§4.9, D239, D257)" );
+    }
+    if ( property == NULL && element == &Catalog_tire && ElementInfo_findProperty( &Catalog_tireOmbd, key, length ) != NULL )
+    {
+        return Loader_failAt( l, unit, keyToken, "'%.*s' is a property of 'tire_ombd', OMBD's detailed tire, and 'tire' is the basic one; "
+                                                 "for the detailed one, write 'tire_ombd' (§4.9, D251)", (int)length, key );
+    }
+    if ( property == NULL && element == &Catalog_tireOmbd && ElementInfo_findProperty( &Catalog_tire, key, length ) != NULL )
+    {
+        return Loader_failAt( l, unit, keyToken, "'%.*s' is a property of 'tire', the basic tire, and 'tire_ombd' is OMBD's detailed one "
+                                                 "(§4.9, D251)", (int)length, key );
+    }
     if ( property == NULL )
     {
         return Loader_failAt( l, unit, keyToken, "'%.*s' is not a property of %s (§4)", (int)length, key, element->name );

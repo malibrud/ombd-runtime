@@ -29,6 +29,8 @@ namespace m1037_course {
 // The model's parts, by their names in m1037_course.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bGround;
@@ -50,6 +52,10 @@ struct Model
     std::shared_ptr<chrono::ChBody> rr_bLCA;
     std::shared_ptr<chrono::ChBody> rr_bUpr;
     std::shared_ptr<chrono::ChBody> rr_bWhl;
+
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
 
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> bGround
@@ -79,6 +85,10 @@ struct Model
     std::shared_ptr<chrono::ChLinkDistance> rr_jTie;  // distance, rr_bUpr -> bChassis
     std::shared_ptr<chrono::ChLinkMateGeneric> rr_jSpin;  // revolute, rr_bUpr -> rr_bWhl
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
     // Force elements: left body -> right.
     std::shared_ptr<chrono::ChLoadCustomMultiple> push;  // load, world -> bChassis
     std::shared_ptr<chrono::ChLinkTSDA> lf_coil;  // TSDA, lf_bLCA -> bChassis
@@ -91,6 +101,10 @@ struct Model
     std::shared_ptr<chrono::ChLoadCustomMultiple> lr_shock;  // TSDA, lr_bLCA -> bChassis
     std::shared_ptr<chrono::ChLinkTSDA> rr_coil;  // TSDA, rr_bLCA -> bChassis
     std::shared_ptr<chrono::ChLoadCustomMultiple> rr_shock;  // TSDA, rr_bLCA -> bChassis
+
+    #pragma endregion  // Force elements
+
+    #pragma region Tires
 
     // Tires: a hidden belt, the sidewall that hangs it on its wheel, and its tread on the ground.
     std::shared_ptr<chrono::ChBody> lf_tire_belt;
@@ -105,6 +119,8 @@ struct Model
     std::shared_ptr<chrono::ChBody> rr_tire_belt;
     std::shared_ptr<chrono::ChLoadCustomMultiple> rr_tire_sidewall;  // rr_bWhl -> the belt
     std::shared_ptr<chrono::ChLoadCustomMultiple> rr_tire_tread;  // the belt -> bGround
+
+    #pragma endregion  // Tires
 
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
@@ -152,6 +168,15 @@ void placeTires( Model *model );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; m1037_course_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the springs and dampers (ChLinkTSDA)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the tires: Chrono::Vehicle has tires, but none with OMBD's law (U30)
+//   the shocks on measured curves: Newton's method never settles on them in a ChLinkTSDA (U34)
+//   the applied loads, which follow signals (U32)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "m1037_course_chrono.h"
 
@@ -171,6 +196,15 @@ using namespace chrono;
 namespace m1037_course {
 
 namespace {
+
+#pragma region Tire model
+
+// OMBD's own tire (D86), and not one of Chrono's: a belt hung on the wheel by its
+// sidewall, and a tread of bristles that grip the ground. Its slip curves come out of
+// those parts, and it holds a parked vehicle on a slope. To Chrono it is one body
+// and two loads for each wheel. build() makes them.
+
+#pragma region Tire model: uneven ground
 
 // Uneven ground (D91): its z over a grid of x and y, m, bilinear between the grid's
 // lines. Past the grid's edges it stays as it is at the edge (clamp).
@@ -288,6 +322,10 @@ struct Terrain
         normal->Normalize();
     }
 };
+
+#pragma endregion  // Tire model: uneven ground
+
+#pragma region Tire model: the contact patch
 
 // A number and its slopes, against the belt's place on the ground and its turn
 // there, three of each, and an insert's push. The tread's law below is written for
@@ -785,6 +823,10 @@ struct TirePatch
     }
 };
 
+#pragma endregion  // Tire model: the contact patch
+
+#pragma region Tire model: the sidewall
+
 // A tire (D86): a wheel, the hidden belt that carries its tread, and the ground.
 // The belt's y axis is its spin axis. Both loads read the tire's non-rotating
 // frame (D97): y along the spin axis, x forward along the ground, and z up from it.
@@ -877,6 +919,10 @@ struct SidewallLoad : public ChLoadCustomMultiple
         load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque ).eigen();
     }
 };
+
+#pragma endregion  // Tire model: the sidewall
+
+#pragma region Tire model: the tread
 
 // A tire's own measurements (D118, D240), in the wheel's contact frame: x is where
 // the wheel's plane meets the ground, z is out of the ground, and the origin is
@@ -1241,6 +1287,10 @@ struct TreadLoad : public ChLoadCustomMultiple
     }
 };
 
+#pragma endregion  // Tire model: the tread
+
+#pragma region Tire model: ground and tread data
+
 // bGround's surface: the map course, its z over x and y, m
 const double Ground_0_x[] = { 33.019999999999996, 33.084008, 35.156648, 36.278312, 36.397184, 37.460936, 37.509704, 38.59784,  38.603936, 40.466264, 40.542464, 42.37736, 42.477943999999994, 43.639232, 43.687999999999995, 44.58716,  44.635928, 46.318424, 46.425104, 48.071023999999994, 48.21428, 50.165, 50.174144, 51.564032,  51.624992, 52.795424, 52.804567999999996, 54.718712000000004, 54.77967199999999, 56.577991999999995, 56.68467199999999, 57.565544,  57.571639999999995, 59.01029599999999, 59.08649599999999, 60.494671999999994, 60.50381599999999, 61.79312, 61.933328, 63.539623999999996,  63.60667999999999, 64.438784, 64.53022399999999, 65.447672, 65.676272, 68.032376, 68.175632, 70.11416,  70.172072, 71.037704, 71.13828799999999, 72.235568, 72.241664, 74.21372, 74.30211200000001, 75.95107999999999,  76.01204, 77.73416, 77.91704, 78.87716, 78.89544799999999, 80.37677599999999, 80.501744, 82.470752,  82.58048, 83.82, 109.22, 134.62, 160.01999999999998, 185.42, 210.82, 236.22 };
 const double Ground_0_y[] = { -2.7432, 2.7432 };
@@ -1332,6 +1382,12 @@ const double Tire_2_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.1206
 
 // rr_tire's profile: the map treadShape, m, from the offset to the drop in radius
 const double Tire_3_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.12065, -0.08889999999999999, -0.0508, 0, 0.0508, 0.08889999999999999, 0.12065, 0.14604999999999999, 0.15875 }, { 0.038099999999999995, 0.037592, 0.032004, 0.02286, 0.01397, 0, 0.01397, 0.02286, 0.032004, 0.037592, 0.038099999999999995 } };
+
+#pragma endregion  // Tire model: ground and tread data
+
+#pragma endregion  // Tire model
+
+#pragma region Curves and controller settings
 
 // Where x falls in a strictly increasing grid: between entries *i and *j, a
 // fraction *f of the way along, and held at its ends (clamp).
@@ -1570,37 +1626,54 @@ const double Shock_10_forces[] =
 };
 const ShockCurve Shock_10 = { Shock_10_lengths, Shock_10_speeds, Shock_10_forces, 4, 5, false, true };
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma endregion  // Curves and controller settings
+
+#pragma region Signals and joint drivers
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;  // pushing
-    double     s2;
-    double     s3;
-    double     s4;
-    ChVector3d s5;
-    ChVector3d s6;
-    ChVector3d s7;
-    double     s8;
-    ChVector3d s9;  // fwd
-    ChVector3d s10;
-    double     s11;
-    ChVector3d s12;
-    ChVector3d s13;
-    ChVector3d s14;
-    double     s15;
-    ChVector3d s16;
-    ChVector3d s17;
-    ChVector3d s18;
-    ChVector3d s19;
-    double     s20;
-    ChVector3d s21;  // left
-    ChVector3d s22;  // up
-    double     s23;  // bar_lean
-    double     s24;  // bar_force
-    double     s25;
-    ChVector3d s26;
-    ChVector3d s27;
+    double     s1;  // pushing: the input pushing
+    double     s2;  // 0  -> jRack.disp.pos
+    double     s3;  // 15568.775653411749
+    double     s4;  // #1 * #3
+    ChVector3d s5;  // the position of a point on bChassis
+    ChVector3d s6;  // the position of a point on bChassis
+    ChVector3d s7;  // #5 - #6
+    double     s8;  // 3.302
+    ChVector3d s9;  // fwd: #7 / #8
+    ChVector3d s10;  // #4 * #9  -> push.force
+    double     s11;  // 65353.27197140726
+    ChVector3d s12;  // the position of a point on lf_bLCA
+    ChVector3d s13;  // the position of a point on rf_bLCA
+    ChVector3d s14;  // #12 - #13
+    double     s15;  // 1.093597
+    ChVector3d s16;  // #14 / #15
+    ChVector3d s17;  // the position of a point on bChassis
+    ChVector3d s18;  // the position of a point on bChassis
+    ChVector3d s19;  // #17 - #18
+    double     s20;  // 0.508
+    ChVector3d s21;  // left: #19 / #20
+    ChVector3d s22;  // up: #9 cross #21
+    double     s23;  // bar_lean: #16 dot #22
+    double     s24;  // bar_force: #11 * #23
+    double     s25;  // -#24
+    ChVector3d s26;  // #25 * #22  -> lf_bar.force
+    ChVector3d s27;  // #24 * #22  -> rf_bar.force
 };
 
 // A signal with no `default:` must have a finite value (D73).
@@ -1610,12 +1683,13 @@ void Signal_require( double value, const char *name, double t )
     throw std::runtime_error( std::string( name ) + " is undefined at t = " + std::to_string( t ) + " s, and has no default (D73)" );
 }
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
-    s->s1 = model->pushing;
+    s->s1 = model->pushing;  // pushing
     s->s2 = 0;
     s->s3 = 15568.775653411749;
     s->s4 = s->s1 * s->s3;
@@ -1623,7 +1697,7 @@ void Signals_evaluate( const Model *model, double t, Signals *s )
     s->s6 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s7 = s->s5 - s->s6;
     s->s8 = 3.302;
-    s->s9 = s->s7 / s->s8;
+    s->s9 = s->s7 / s->s8;  // fwd
     Signal_require( s->s9.x() + s->s9.y() + s->s9.z(), "fwd", t );
     s->s10 = s->s4 * s->s9;
     s->s11 = 65353.27197140726;
@@ -1636,12 +1710,12 @@ void Signals_evaluate( const Model *model, double t, Signals *s )
     s->s18 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s19 = s->s17 - s->s18;
     s->s20 = 0.508;
-    s->s21 = s->s19 / s->s20;
+    s->s21 = s->s19 / s->s20;  // left
     Signal_require( s->s21.x() + s->s21.y() + s->s21.z(), "left", t );
-    s->s22 = s->s9.Cross( s->s21 );
-    s->s23 = s->s16.Dot( s->s22 );
+    s->s22 = s->s9.Cross( s->s21 );  // up
+    s->s23 = s->s16.Dot( s->s22 );  // bar_lean
     Signal_require( s->s23, "bar_lean", t );
-    s->s24 = s->s11 * s->s23;
+    s->s24 = s->s11 * s->s23;  // bar_force
     s->s25 = -s->s24;
     s->s26 = s->s25 * s->s22;
     s->s27 = s->s24 * s->s22;
@@ -1658,7 +1732,7 @@ double Driver_0( const Model *model, double t )
     s->s6 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s7 = s->s5 - s->s6;
     s->s8 = 3.302;
-    s->s9 = s->s7 / s->s8;
+    s->s9 = s->s7 / s->s8;  // fwd
     Signal_require( s->s9.x() + s->s9.y() + s->s9.z(), "fwd", t );
     s->s12 = model->lf_bLCA->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
     s->s13 = model->rf_bLCA->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
@@ -1669,13 +1743,17 @@ double Driver_0( const Model *model, double t )
     s->s18 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s19 = s->s17 - s->s18;
     s->s20 = 0.508;
-    s->s21 = s->s19 / s->s20;
+    s->s21 = s->s19 / s->s20;  // left
     Signal_require( s->s21.x() + s->s21.y() + s->s21.z(), "left", t );
-    s->s22 = s->s9.Cross( s->s21 );
-    s->s23 = s->s16.Dot( s->s22 );
+    s->s22 = s->s9.Cross( s->s21 );  // up
+    s->s23 = s->s16.Dot( s->s22 );  // bar_lean
     Signal_require( s->s23, "bar_lean", t );
     return s->s2;
 }
+
+#pragma endregion  // Signals and joint drivers
+
+#pragma region Force elements
 
 // A `load` (D242): a force and a torque on the right body, at a point it carries, and
 // the opposite ones on the left body, at the same place. They are along the root's axes.
@@ -1728,14 +1806,14 @@ void Load_0( const Model *model, double t, ChVector3d *force, ChVector3d *torque
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = model->pushing;
+    s->s1 = model->pushing;  // pushing
     s->s3 = 15568.775653411749;
     s->s4 = s->s1 * s->s3;
     s->s5 = model->bChassis->TransformPointLocalToParent( ChVector3d( 2.12852, 0.014858999999999999, -0.6122415999999999 ) );
     s->s6 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s7 = s->s5 - s->s6;
     s->s8 = 3.302;
-    s->s9 = s->s7 / s->s8;
+    s->s9 = s->s7 / s->s8;  // fwd
     Signal_require( s->s9.x() + s->s9.y() + s->s9.z(), "fwd", t );
     s->s10 = s->s4 * s->s9;
     s->s12 = model->lf_bLCA->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
@@ -1747,10 +1825,10 @@ void Load_0( const Model *model, double t, ChVector3d *force, ChVector3d *torque
     s->s18 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s19 = s->s17 - s->s18;
     s->s20 = 0.508;
-    s->s21 = s->s19 / s->s20;
+    s->s21 = s->s19 / s->s20;  // left
     Signal_require( s->s21.x() + s->s21.y() + s->s21.z(), "left", t );
-    s->s22 = s->s9.Cross( s->s21 );
-    s->s23 = s->s16.Dot( s->s22 );
+    s->s22 = s->s9.Cross( s->s21 );  // up
+    s->s23 = s->s16.Dot( s->s22 );  // bar_lean
     Signal_require( s->s23, "bar_lean", t );
     *force  = s->s10;
     *torque = ChVector3d( 0, 0, 0 );
@@ -1766,7 +1844,7 @@ void Load_3( const Model *model, double t, ChVector3d *force, ChVector3d *torque
     s->s6 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s7 = s->s5 - s->s6;
     s->s8 = 3.302;
-    s->s9 = s->s7 / s->s8;
+    s->s9 = s->s7 / s->s8;  // fwd
     Signal_require( s->s9.x() + s->s9.y() + s->s9.z(), "fwd", t );
     s->s11 = 65353.27197140726;
     s->s12 = model->lf_bLCA->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
@@ -1778,12 +1856,12 @@ void Load_3( const Model *model, double t, ChVector3d *force, ChVector3d *torque
     s->s18 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s19 = s->s17 - s->s18;
     s->s20 = 0.508;
-    s->s21 = s->s19 / s->s20;
+    s->s21 = s->s19 / s->s20;  // left
     Signal_require( s->s21.x() + s->s21.y() + s->s21.z(), "left", t );
-    s->s22 = s->s9.Cross( s->s21 );
-    s->s23 = s->s16.Dot( s->s22 );
+    s->s22 = s->s9.Cross( s->s21 );  // up
+    s->s23 = s->s16.Dot( s->s22 );  // bar_lean
     Signal_require( s->s23, "bar_lean", t );
-    s->s24 = s->s11 * s->s23;
+    s->s24 = s->s11 * s->s23;  // bar_force
     s->s25 = -s->s24;
     s->s26 = s->s25 * s->s22;
     *force  = s->s26;
@@ -1800,7 +1878,7 @@ void Load_6( const Model *model, double t, ChVector3d *force, ChVector3d *torque
     s->s6 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s7 = s->s5 - s->s6;
     s->s8 = 3.302;
-    s->s9 = s->s7 / s->s8;
+    s->s9 = s->s7 / s->s8;  // fwd
     Signal_require( s->s9.x() + s->s9.y() + s->s9.z(), "fwd", t );
     s->s11 = 65353.27197140726;
     s->s12 = model->lf_bLCA->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
@@ -1812,22 +1890,28 @@ void Load_6( const Model *model, double t, ChVector3d *force, ChVector3d *torque
     s->s18 = model->bChassis->TransformPointLocalToParent( ChVector3d( -1.17348, 0.014858999999999999, -0.6122415999999999 ) );
     s->s19 = s->s17 - s->s18;
     s->s20 = 0.508;
-    s->s21 = s->s19 / s->s20;
+    s->s21 = s->s19 / s->s20;  // left
     Signal_require( s->s21.x() + s->s21.y() + s->s21.z(), "left", t );
-    s->s22 = s->s9.Cross( s->s21 );
-    s->s23 = s->s16.Dot( s->s22 );
+    s->s22 = s->s9.Cross( s->s21 );  // up
+    s->s23 = s->s16.Dot( s->s22 );  // bar_lean
     Signal_require( s->s23, "bar_lean", t );
-    s->s24 = s->s11 * s->s23;
+    s->s24 = s->s11 * s->s23;  // bar_force
     s->s27 = s->s24 * s->s22;
     *force  = s->s27;
     *torque = ChVector3d( 0, 0, 0 );
 }
 
+#pragma endregion  // Force elements
+
 }  // namespace
+
+#pragma region The model: build()
 
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.80694 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -1987,6 +2071,10 @@ void build( ChSystem &system, Model *model )
     model->rr_bWhl->SetInertia( ChMatrix33d( ChVector3d( 0.42432749747234, 0.5852793068584, 0.42432749747234 ), ChVector3d( 0, 0, 0 ) ) );
     model->rr_bWhl->SetPos( ChVector3d( -4.301998, -0.9097009999999999, 0.755269 ) );
     system.AddBody( model->rr_bWhl );
+
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
 
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
@@ -2149,6 +2237,10 @@ void build( ChSystem &system, Model *model )
     model->rr_jSpin->SetName( "rr_jSpin" );
     system.AddLink( model->rr_jSpin );
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
     // Force elements, placed in the root frame, as assembled.
 
     model->loads = chrono_types::make_shared<ChLoadContainer>();
@@ -2221,6 +2313,10 @@ void build( ChSystem &system, Model *model )
     // rr_shock: TSDA from p1 on rr_bLCA to p2 on bChassis
     model->rr_shock = chrono_types::make_shared<ShockLoad>( model->rr_bLCA, model->bChassis, ChVector3d( -4.4347638, -0.543941, 0.7431786 ), ChVector3d( -4.441571, -0.49778919999999993, 1.1046968 ), Spring_10, Shock_10 );
     model->loads->Add( model->rr_shock );
+
+    #pragma endregion  // Force elements
+
+    #pragma region Tires
 
     // lf_tire: tire, lf_bWhl -> bGround. Its belt, whose y is the spin axis; then its sidewall and tread
     model->lf_tire_belt = chrono_types::make_shared<ChBody>();
@@ -2305,7 +2401,13 @@ void build( ChSystem &system, Model *model )
     model->rr_tire_tread = chrono_types::make_shared<TreadLoad>( tire3, patch3, "rr_tire" );
     model->loads->Add( model->rr_tire_sidewall );
     model->loads->Add( model->rr_tire_tread );
+
+    #pragma endregion  // Tires
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -2612,6 +2714,10 @@ void configureSolver( ChSystem &system )
     hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // jRack.disp.pos <- may ask for a position or speed the model isn't at,
@@ -2627,6 +2733,8 @@ void placeTires( Model *model )
     static_cast<SidewallLoad &>( *model->lr_tire_sidewall ).place();
     static_cast<SidewallLoad &>( *model->rr_tire_sidewall ).place();
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace m1037_course
 
@@ -2661,6 +2769,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -2836,6 +2946,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jRack.disp", "lf_jUCA.angle", "lf_jLCA.angle", "lf_jSpin.angle", "rf_jUCA.angle", "rf_jLCA.angle", "rf_jSpin.angle", "lr_jUCA.angle", "lr_jLCA.angle", "lr_jSpin.angle", "rr_jUCA.angle", "rr_jLCA.angle", "rr_jSpin.angle" };
 
@@ -2855,6 +2969,8 @@ const OmbdDescription description =
     13, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -2863,6 +2979,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -3106,3 +3224,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

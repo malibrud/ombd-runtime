@@ -46,7 +46,7 @@ system m15_plane {
   }
 
   tires {
-    tRig = tire {
+    tRig = tire_ombd {
       pressure:        240 kPa;
       unloaded_radius: 450 mm;
       section_width:   300 mm;

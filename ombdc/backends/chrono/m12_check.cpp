@@ -877,15 +877,28 @@ static int checkSame( const Table &a, const Table &b, double room )
     return allGood ? 0 : 1;
 }
 
+// All that doesn't depend on the kind of tire: M18 runs this vehicle on another (U38).
+static int checkAny( const Table &table, double from, double to )
+{
+    checkLinkages( table );
+    checkGears( table, from, to );
+    checkMomentum( table, from, to, 2e-3 );
+    checkSprings( table, from, to, 5e-3 );
+    expectDrift( table );
+    return allGood ? 0 : 1;
+}
+
 int main( int argc, char **argv )
 {
     Table table, other;
     int   status = 2;
     bool  same   = argc == 5 && strcmp( argv[1], "--same" ) == 0;
-    if ( argc != 3 && !same )
+    bool  any    = argc == 5 && strcmp( argv[1], "--any" ) == 0;
+    if ( argc != 3 && !same && !any )
     {
         fprintf( stderr, "usage: m12_check [--corner | --drive | --rest | --launch | --brake | --turn] run.csv\n"
-                         "       m12_check --same a.csv b.csv room\n" );
+                         "       m12_check --same a.csv b.csv room\n"
+                         "       m12_check --any run.csv from to\n" );
         return 2;
     }
     if ( !tryReadTable( argv[2], &table ) ) return 2;
@@ -894,6 +907,7 @@ int main( int argc, char **argv )
         if ( !tryReadTable( argv[3], &other ) ) return 2;
         status = checkSame( table, other, atof( argv[4] ) );
     }
+    else if ( any )                                status = checkAny( table, atof( argv[3] ), atof( argv[4] ) );
     else if ( strcmp( argv[1], "--corner" ) == 0 ) status = checkCorner( table );
     else if ( strcmp( argv[1], "--drive" ) == 0 )  status = checkDrive( table );
     else if ( strcmp( argv[1], "--rest" ) == 0 )   status = checkRest( table );

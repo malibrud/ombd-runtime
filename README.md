@@ -14,7 +14,7 @@ Current contents:
 
 ## `chrono_rt_bench`
 
-U14 makes Chrono the real-time backend that drives the motion bases, with real-time performance
+U37 makes Chrono the real-time backend that drives the motion bases, with real-time performance
 as the knob that sets fidelity. This harness measures that trade-off. It runs one Chrono vehicle,
 the HMMWV (wheeled) or the M113 (tracked), over a flat SCM soil patch. A scripted driver makes
 the run deterministic: zero inputs while the vehicle settles, then a 1 s throttle ramp, then sine

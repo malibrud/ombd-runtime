@@ -1,0 +1,226 @@
+// m18_slip.ombd -- a test of the basic tire's forces (D252 to D261, Unreal.md U38), not an example.
+//
+// A flat-track rig: three roads slide back at 10 m/s under wheels whose hubs are held still, each low
+// enough to squash its tire by a given load. Each wheel's slip goes slowly through a little either way,
+// for the starting stiffness, and then all the way to full sliding:
+//   - `b_` wheels brake until they are locked, and `b_drive` spins up to twice the road's speed;
+//   - `s_` wheels roll freely and are steered to 50 deg;
+//   - `_low`, `_rated` and `_heavy` carry 0.15, 1 and 4 times the rated load, and the rest carry 1;
+//   - `_back` wheels are turned round, so they travel in reverse;
+//   - `bo_` and `so_` have a tire with numbers of its own, measured on a road with a mu of 0.85. Its
+//     sideways sliding force would pass its peak at the heavy load, so it must give way (D260).
+//
+// m18_check.cpp works out what each should do from the decisions, and not from the back end.
+
+gravity: [0, 0, 0] m/s2;
+
+system m18_slip {
+
+  units: m, kg;
+  axes: FLU;
+
+  bodies {
+    bHalf { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 0.5; } }
+    bOwn  { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 0.6; } }
+    bFull { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 1.0; } }
+    b_low_w   { mass: 10 kg;  cg: (0, 0, 0.49625);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    b_rated_w { mass: 10 kg;  cg: (0, 1, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    b_heavy_w { mass: 10 kg;  cg: (0, 2, 0.4);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    b_full_w  { mass: 10 kg;  cg: (0, 3, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    b_back_w  { mass: 10 kg;  cg: (0, 4, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    b_drive_w { mass: 10 kg;  cg: (0, 5, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    bo_low_w  { mass: 10 kg;  cg: (0, 6, 0.49625);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    bo_rated_w { mass: 10 kg;  cg: (0, 7, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    bo_heavy_w { mass: 10 kg;  cg: (0, 8, 0.4);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    s_low_k   { mass: 10 kg;  cg: (0, 9, 0.49625);  inertia: diag(1, 1, 1) kg-m2; }
+    s_low_w   { mass: 10 kg;  cg: (0, 9, 0.49625);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    s_rated_k { mass: 10 kg;  cg: (0, 10, 0.475);  inertia: diag(1, 1, 1) kg-m2; }
+    s_rated_w { mass: 10 kg;  cg: (0, 10, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    s_heavy_k { mass: 10 kg;  cg: (0, 11, 0.4);  inertia: diag(1, 1, 1) kg-m2; }
+    s_heavy_w { mass: 10 kg;  cg: (0, 11, 0.4);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    s_full_k  { mass: 10 kg;  cg: (0, 12, 0.475);  inertia: diag(1, 1, 1) kg-m2; }
+    s_full_w  { mass: 10 kg;  cg: (0, 12, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    s_back_k  { mass: 10 kg;  cg: (0, 13, 0.475);  inertia: diag(1, 1, 1) kg-m2; }
+    s_back_w  { mass: 10 kg;  cg: (0, 13, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    so_low_k  { mass: 10 kg;  cg: (0, 14, 0.49625);  inertia: diag(1, 1, 1) kg-m2; }
+    so_low_w  { mass: 10 kg;  cg: (0, 14, 0.49625);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    so_rated_k { mass: 10 kg;  cg: (0, 15, 0.475);  inertia: diag(1, 1, 1) kg-m2; }
+    so_rated_w { mass: 10 kg;  cg: (0, 15, 0.475);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+    so_heavy_k { mass: 10 kg;  cg: (0, 16, 0.4);  inertia: diag(1, 1, 1) kg-m2; }
+    so_heavy_w { mass: 10 kg;  cg: (0, 16, 0.4);  inertia: diag(0.5, 0.5, 0.5) kg-m2; }
+  }
+
+  // All of them start from rest together, in 0.2 s. The braked wheels' speeds are by their rolling radii.
+  maps {
+    road_speed  = map { in time: [0, 0.2] s; out v: [0, -10] m/s; }
+    steering    = map { in time: [0, 0.4, 1.4, 6.4] s; out angle: [-0.7, -0.7, 0.7, 50] deg; }
+    speed_low   = map { in time: [0, 0.2, 0.4, 1.4, 6.4] s; out w: [0, 20.2907, 20.2907, 19.8095, 0] rad/s; }
+    speed_rated = map { in time: [0, 0.2, 0.4, 1.4, 6.4] s; out w: [0, 20.5830, 20.5830, 20.0949, 0] rad/s; }
+    speed_heavy = map { in time: [0, 0.2, 0.4, 1.4, 6.4] s; out w: [0, 21.6857, 21.6857, 21.1714, 0] rad/s; }
+    speed_back  = map { in time: [0, 0.2, 0.4, 1.4, 6.4] s; out w: [0, -20.5830, -20.5830, -20.0949, -0] rad/s; }
+    speed_drive = map { in time: [0, 0.2, 0.4, 1.4, 6.4] s; out w: [0, 20.0949, 20.0949, 20.5830, 40.678] rad/s; }
+  }
+
+  tires {
+    tPlain = tire {
+      unloaded_radius: 0.5 m;
+      section_width:   0.3 m;
+      mass:            30 kg;
+      inertia:         diag(1, 2, 1) kg-m2;
+      rated_load:      10000 N;
+      vertical:        { stiffness: 400000 N/m;  damping: 500 N-s/m; }
+      rolling_resistance: 0;            // or a free wheel isn't at a pure side slip
+    }
+    tOwn = tire {
+      unloaded_radius: 0.5 m;
+      section_width:   0.3 m;
+      mass:            30 kg;
+      inertia:         diag(1, 2, 1) kg-m2;
+      rated_load:      10000 N;
+      vertical:        { stiffness: 400000 N/m;  damping: 500 N-s/m; }
+      longitudinal:    { stiffness: [12, 9];  peak: [0.90, 0.75];  sliding: [0.6, 0.55];  peak_slip: [0.2, 0.22];  sliding_slip: [0.8, 0.7]; }
+      lateral:         { stiffness: [9, 7.5];  peak: [0.85, 0.68];  sliding: [0.6, 0.6];  peak_slip: [0.25, 0.3];  sliding_slip: [0.9, 0.8];
+                         trail: [0.03, 0.045] m;  trail_slip: [0.35, 0.4]; }
+      test_mu:            0.85;
+      rolling_resistance: 0;
+    }
+  }
+
+  joints {
+    jHalf:     prismatic, at: (0, 0, 0), axis: [1, 0, 0];
+    jOwn:      prismatic, at: (0, 0, 0), axis: [1, 0, 0];
+    jFull:     prismatic, at: (0, 0, 0), axis: [1, 0, 0];
+    b_low_j:   revolute, at: (0, 0, 0.49625), axis: [0, 1, 0];
+    b_low:     tPlain, at: (0, 0, 0.49625);
+    b_rated_j: revolute, at: (0, 1, 0.475), axis: [0, 1, 0];
+    b_rated:   tPlain, at: (0, 1, 0.475);
+    b_heavy_j: revolute, at: (0, 2, 0.4), axis: [0, 1, 0];
+    b_heavy:   tPlain, at: (0, 2, 0.4);
+    b_full_j:  revolute, at: (0, 3, 0.475), axis: [0, 1, 0];
+    b_full:    tPlain, at: (0, 3, 0.475);
+    b_back_j:  revolute, at: (0, 4, 0.475), axis: [0, -1, 0];
+    b_back:    tPlain, at: (0, 4, 0.475);
+    b_drive_j: revolute, at: (0, 5, 0.475), axis: [0, 1, 0];
+    b_drive:   tPlain, at: (0, 5, 0.475);
+    bo_low_j:  revolute, at: (0, 6, 0.49625), axis: [0, 1, 0];
+    bo_low:    tOwn, at: (0, 6, 0.49625);
+    bo_rated_j: revolute, at: (0, 7, 0.475), axis: [0, 1, 0];
+    bo_rated:  tOwn, at: (0, 7, 0.475);
+    bo_heavy_j: revolute, at: (0, 8, 0.4), axis: [0, 1, 0];
+    bo_heavy:  tOwn, at: (0, 8, 0.4);
+    s_low_s:   revolute, at: (0, 9, 0.49625), axis: [0, 0, 1];
+    s_low_j:   revolute, at: (0, 9, 0.49625), axis: [0, 1, 0];
+    s_low:     tPlain, at: (0, 9, 0.49625);
+    s_rated_s: revolute, at: (0, 10, 0.475), axis: [0, 0, 1];
+    s_rated_j: revolute, at: (0, 10, 0.475), axis: [0, 1, 0];
+    s_rated:   tPlain, at: (0, 10, 0.475);
+    s_heavy_s: revolute, at: (0, 11, 0.4), axis: [0, 0, 1];
+    s_heavy_j: revolute, at: (0, 11, 0.4), axis: [0, 1, 0];
+    s_heavy:   tPlain, at: (0, 11, 0.4);
+    s_full_s:  revolute, at: (0, 12, 0.475), axis: [0, 0, 1];
+    s_full_j:  revolute, at: (0, 12, 0.475), axis: [0, 1, 0];
+    s_full:    tPlain, at: (0, 12, 0.475);
+    s_back_s:  revolute, at: (0, 13, 0.475), axis: [0, 0, 1];
+    s_back_j:  revolute, at: (0, 13, 0.475), axis: [0, -1, 0];
+    s_back:    tPlain, at: (0, 13, 0.475);
+    so_low_s:  revolute, at: (0, 14, 0.49625), axis: [0, 0, 1];
+    so_low_j:  revolute, at: (0, 14, 0.49625), axis: [0, 1, 0];
+    so_low:    tOwn, at: (0, 14, 0.49625);
+    so_rated_s: revolute, at: (0, 15, 0.475), axis: [0, 0, 1];
+    so_rated_j: revolute, at: (0, 15, 0.475), axis: [0, 1, 0];
+    so_rated:  tOwn, at: (0, 15, 0.475);
+    so_heavy_s: revolute, at: (0, 16, 0.4), axis: [0, 0, 1];
+    so_heavy_j: revolute, at: (0, 16, 0.4), axis: [0, 1, 0];
+    so_heavy:  tOwn, at: (0, 16, 0.4);
+  }
+
+  assembly {
+    world <jHalf> bHalf;
+    world <jOwn>  bOwn;
+    world <jFull> bFull;
+    world <b_low_j> b_low_w <b_low> bHalf;
+    world <b_rated_j> b_rated_w <b_rated> bHalf;
+    world <b_heavy_j> b_heavy_w <b_heavy> bHalf;
+    world <b_full_j> b_full_w <b_full> bFull;
+    world <b_back_j> b_back_w <b_back> bHalf;
+    world <b_drive_j> b_drive_w <b_drive> bHalf;
+    world <bo_low_j> bo_low_w <bo_low> bOwn;
+    world <bo_rated_j> bo_rated_w <bo_rated> bOwn;
+    world <bo_heavy_j> bo_heavy_w <bo_heavy> bOwn;
+    world <s_low_s> s_low_k <s_low_j> s_low_w <s_low> bHalf;
+    world <s_rated_s> s_rated_k <s_rated_j> s_rated_w <s_rated> bHalf;
+    world <s_heavy_s> s_heavy_k <s_heavy_j> s_heavy_w <s_heavy> bHalf;
+    world <s_full_s> s_full_k <s_full_j> s_full_w <s_full> bFull;
+    world <s_back_s> s_back_k <s_back_j> s_back_w <s_back> bHalf;
+    world <so_low_s> so_low_k <so_low_j> so_low_w <so_low> bOwn;
+    world <so_rated_s> so_rated_k <so_rated_j> so_rated_w <so_rated> bOwn;
+    world <so_heavy_s> so_heavy_k <so_heavy_j> so_heavy_w <so_heavy> bOwn;
+  }
+
+  signals {
+    b_low_slip = b_low.slip_ratio, default: 0;
+    b_rated_slip = b_rated.slip_ratio, default: 0;
+    b_heavy_slip = b_heavy.slip_ratio, default: 0;
+    b_full_slip = b_full.slip_ratio, default: 0;
+    b_back_slip = b_back.slip_ratio, default: 0;
+    b_drive_slip = b_drive.slip_ratio, default: 0;
+    bo_low_slip = bo_low.slip_ratio, default: 0;
+    bo_rated_slip = bo_rated.slip_ratio, default: 0;
+    bo_heavy_slip = bo_heavy.slip_ratio, default: 0;
+    s_low_slip = s_low.slip_angle, default: 0 deg;
+    s_rated_slip = s_rated.slip_angle, default: 0 deg;
+    s_heavy_slip = s_heavy.slip_angle, default: 0 deg;
+    s_full_slip = s_full.slip_angle, default: 0 deg;
+    s_back_slip = s_back.slip_angle, default: 0 deg;
+    so_low_slip = so_low.slip_angle, default: 0 deg;
+    so_rated_slip = so_rated.slip_angle, default: 0 deg;
+    so_heavy_slip = so_heavy.slip_angle, default: 0 deg;
+  }
+
+  drivers {
+    jHalf.disp.vel <- road_speed;
+    jOwn.disp.vel  <- road_speed;
+    jFull.disp.vel <- road_speed;
+    b_low_j.angle.vel <- speed_low;
+    b_rated_j.angle.vel <- speed_rated;
+    b_heavy_j.angle.vel <- speed_heavy;
+    b_full_j.angle.vel <- speed_rated;
+    b_back_j.angle.vel <- speed_back;
+    b_drive_j.angle.vel <- speed_drive;
+    bo_low_j.angle.vel <- speed_low;
+    bo_rated_j.angle.vel <- speed_rated;
+    bo_heavy_j.angle.vel <- speed_heavy;
+    s_low_s.angle.pos <- steering;
+    s_rated_s.angle.pos <- steering;
+    s_heavy_s.angle.pos <- steering;
+    s_full_s.angle.pos <- steering;
+    s_back_s.angle.pos <- steering;
+    so_low_s.angle.pos <- steering;
+    so_rated_s.angle.pos <- steering;
+    so_heavy_s.angle.pos <- steering;
+  }
+}
+
+simulation {
+  horizon: 6.8 s;
+  outputs {
+    update: 5 ms;
+    b_low_slip;  b_low.Fx;  b_low.Fy;  b_low.Fz;  b_low.Mz;  b_low.rolling_radius;
+    b_rated_slip;  b_rated.Fx;  b_rated.Fy;  b_rated.Fz;  b_rated.Mz;  b_rated.rolling_radius;
+    b_heavy_slip;  b_heavy.Fx;  b_heavy.Fy;  b_heavy.Fz;  b_heavy.Mz;  b_heavy.rolling_radius;
+    b_full_slip;  b_full.Fx;  b_full.Fy;  b_full.Fz;  b_full.Mz;  b_full.rolling_radius;
+    b_back_slip;  b_back.Fx;  b_back.Fy;  b_back.Fz;  b_back.Mz;  b_back.rolling_radius;
+    b_drive_slip;  b_drive.Fx;  b_drive.Fy;  b_drive.Fz;  b_drive.Mz;  b_drive.rolling_radius;
+    bo_low_slip;  bo_low.Fx;  bo_low.Fy;  bo_low.Fz;  bo_low.Mz;  bo_low.rolling_radius;
+    bo_rated_slip;  bo_rated.Fx;  bo_rated.Fy;  bo_rated.Fz;  bo_rated.Mz;  bo_rated.rolling_radius;
+    bo_heavy_slip;  bo_heavy.Fx;  bo_heavy.Fy;  bo_heavy.Fz;  bo_heavy.Mz;  bo_heavy.rolling_radius;
+    s_low_slip;  s_low.Fx;  s_low.Fy;  s_low.Fz;  s_low.Mz;  s_low.rolling_radius;
+    s_rated_slip;  s_rated.Fx;  s_rated.Fy;  s_rated.Fz;  s_rated.Mz;  s_rated.rolling_radius;
+    s_heavy_slip;  s_heavy.Fx;  s_heavy.Fy;  s_heavy.Fz;  s_heavy.Mz;  s_heavy.rolling_radius;
+    s_full_slip;  s_full.Fx;  s_full.Fy;  s_full.Fz;  s_full.Mz;  s_full.rolling_radius;
+    s_back_slip;  s_back.Fx;  s_back.Fy;  s_back.Fz;  s_back.Mz;  s_back.rolling_radius;
+    so_low_slip;  so_low.Fx;  so_low.Fy;  so_low.Fz;  so_low.Mz;  so_low.rolling_radius;
+    so_rated_slip;  so_rated.Fx;  so_rated.Fy;  so_rated.Fz;  so_rated.Mz;  so_rated.rolling_radius;
+    so_heavy_slip;  so_heavy.Fx;  so_heavy.Fy;  so_heavy.Fz;  so_heavy.Mz;  so_heavy.rolling_radius;
+  }
+}

@@ -1,0 +1,98 @@
+// m18_rest.ombd -- a test of the basic tire at rest and rolling freely (D249, D259, Unreal.md U38), not an example.
+//
+// Three wheels, each under about a tonne that slides on guides and can't tip over:
+//   - `parks` is locked, on a 10 deg slope down its own way;
+//   - `leans` is locked, on a 10 deg slope to its side;
+//   - `rolls` is free: pushed for 3 s on the level, let go at 3.3 s, and left to coast.
+//
+// The slopes are in the loads, as a weight of 1,000 kg turned by 10 deg, since the ground is level.
+// The first two must stay where they are. The last must slow at the rate its rolling resistance says.
+
+gravity: [0, 0, 0] m/s2;
+
+system m18_rest {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    parks_c = (0, 0, 0.5);
+    leans_c = (0, 2, 0.5);
+    rolls_c = (0, 4, 0.5);
+  }
+
+  bodies {
+    bRoad   { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 0.8; } }
+    parks_s { mass: 20 kg;    cg: parks_c;  inertia: diag(1, 1, 1) kg-m2; }
+    parks_k { mass: 900 kg;   cg: parks_c;  inertia: diag(50, 50, 50) kg-m2; }
+    parks_w { mass: 50 kg;    cg: parks_c;  inertia: diag(2, 3, 2) kg-m2; }
+    leans_s { mass: 20 kg;    cg: leans_c;  inertia: diag(1, 1, 1) kg-m2; }
+    leans_k { mass: 900 kg;   cg: leans_c;  inertia: diag(50, 50, 50) kg-m2; }
+    leans_w { mass: 50 kg;    cg: leans_c;  inertia: diag(2, 3, 2) kg-m2; }
+    rolls_s { mass: 20 kg;    cg: rolls_c;  inertia: diag(1, 1, 1) kg-m2; }
+    rolls_k { mass: 900 kg;   cg: rolls_c;  inertia: diag(50, 50, 50) kg-m2; }
+    rolls_w { mass: 50 kg;    cg: rolls_c;  inertia: diag(2, 3, 2) kg-m2; }
+  }
+
+  maps {
+    push = map { in time: [0, 0.5, 3, 3.3] s;  out force: [0, 2000, 2000, 0] N; }
+  }
+
+  tires {
+    tRig = tire {
+      unloaded_radius: 0.5 m;
+      section_width:   0.3 m;
+      mass:            30 kg;
+      inertia:         diag(1, 2, 1) kg-m2;
+      rated_load:      10000 N;
+      vertical:        { stiffness: 400000 N/m;  damping: 2000 N-s/m; }
+    }
+  }
+
+  joints {
+    parks_x: prismatic, at: parks_c, axis: [1, 0, 0];
+    parks_z: prismatic, at: parks_c, axis: [0, 0, 1];
+    parks_j: revolute,  at: parks_c, axis: [0, 1, 0];
+    parks_f: load,      at: parks_c;
+    parks:   tRig,      at: parks_c;
+    leans_y: prismatic, at: leans_c, axis: [0, 1, 0];
+    leans_z: prismatic, at: leans_c, axis: [0, 0, 1];
+    leans_j: revolute,  at: leans_c, axis: [0, 1, 0];
+    leans_f: load,      at: leans_c;
+    leans:   tRig,      at: leans_c;
+    rolls_x: prismatic, at: rolls_c, axis: [1, 0, 0];
+    rolls_z: prismatic, at: rolls_c, axis: [0, 0, 1];
+    rolls_j: revolute,  at: rolls_c, axis: [0, 1, 0];
+    rolls_f: load,      at: rolls_c;
+    rolls:   tRig,      at: rolls_c;
+  }
+
+  assembly {
+    world <lock> bRoad;
+    world <parks_x> parks_s <parks_z> parks_k <parks_j> parks_w <parks> bRoad;
+    world <parks_f> parks_k;
+    world <leans_y> leans_s <leans_z> leans_k <leans_j> leans_w <leans> bRoad;
+    world <leans_f> leans_k;
+    world <rolls_x> rolls_s <rolls_z> rolls_k <rolls_j> rolls_w <rolls> bRoad;
+    world <rolls_f> rolls_k;
+  }
+
+  drivers {
+    parks_j.angle.vel <- 0 rad/s;
+    leans_j.angle.vel <- 0 rad/s;
+    parks_f.force <- [1702.91, 0, -9657.66] N;
+    leans_f.force <- [0, 1702.91, -9657.66] N;
+    rolls_f.force <- [0, 0, -9806.65] N;
+    rolls_x.disp.force <- push;
+  }
+}
+
+simulation {
+  horizon: 15 s;
+  outputs {
+    update: 20 ms;
+    parks_x.disp.pos;  parks_z.disp.pos;  parks.Fx;  parks.Fy;  parks.Fz;
+    leans_y.disp.pos;  leans_z.disp.pos;  leans.Fx;  leans.Fy;  leans.Fz;
+    rolls_x.disp.pos;  rolls_x.disp.vel;  rolls_j.angle.vel;  rolls.Fx;  rolls.Fz;  rolls.My;  rolls.rolling_radius;  rolls.loaded_radius;
+  }
+}

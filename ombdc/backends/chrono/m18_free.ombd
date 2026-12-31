@@ -1,0 +1,86 @@
+// m18_free.ombd -- a test of the basic tire's reactions (Unreal.md U38), not an example.
+//
+// m11_free.ombd on a basic tire: a plate with ground on it, and an axle whose tire a spring pulls
+// onto the plate, float free. The axle turns its wheel one way and back, so it drives over the plate,
+// which goes the other way. The tire is askew and off to one side, so all six of the momentum's parts
+// are at stake.
+//
+// Nothing outside acts, so the whole must stay at rest. A force or moment that the tire gives the
+// wheel and not the ground would leave it adrift, or turning.
+
+gravity: [0, 0, 0] m/s2;
+
+system m18_free {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    plate_cg = (0.2, 0.1, -0.3);
+    wheel_c  = (0.3, 0.4, 0.40);
+    axle_cg  = (0.1, -0.2, 0.5);
+    pull_at  = (0.0, 0.0, 0.0);
+  }
+
+  bodies {
+    bPlate { mass: 90 kg;  cg: plate_cg;  inertia: diag(8, 10, 12) kg-m2;  points { corner = (1.2, 0.1, -0.3); }
+             surface: { z: 0.02; mu: 0.7; } }
+    bAxle  { mass: 60 kg;  cg: axle_cg;   inertia: diag(5, 4, 6) kg-m2;    points { corner = (0.1, 0.8, 0.5); } }
+    bWheel { mass: 15 kg;  cg: wheel_c;   inertia: diag(0.4, 0.7, 0.4) kg-m2; }
+  }
+
+  maps {
+    push = map { in time: [0, 0.3, 0.5, 0.9, 1.1, 1.4, 1.6, 2] s; out torque: [0, 0, 300, 300, -350, -350, 0, 0] N-m; }
+  }
+
+  tires {
+    tSmall = tire {
+      unloaded_radius: 400 mm;
+      section_width:   200 mm;
+      mass:            9 kg;
+      inertia:         diag(0.6, 1.1, 0.6) kg-m2;
+      rated_load:      4000 N;
+      vertical:        { stiffness: 200000 N/m;  damping: 900 N-s/m; }
+    }
+  }
+
+  forces {
+    puller = TSDA, rate: 2e4 N/m, damping: 500 N-s/m, free: 0.2 m;
+  }
+
+  joints {
+    jSpin: revolute, at: wheel_c, axis: [-0.1, 1, 0.08];
+    tire1: tSmall, at: wheel_c;
+    pull:  puller, p1: pull_at, p2: axle_cg;
+    mount: bushing {
+      frame:     <[ (-0.4, -0.3, 0.2), <| 20 deg, [1, 2, 3] |> ]>;
+      stiffness: [| 3000, 3000, 3000 N/m ; 2000, 2000, 2000 N-m/rad |];
+      damping:   [| 900, 900, 900 N-s/m ; 500, 500, 500 N-m-s/rad |];
+    }
+  }
+
+  assembly {
+    bPlate <pull>  bAxle;
+    bPlate <mount> bAxle;
+    bAxle  <jSpin> bWheel <tire1> bPlate;
+  }
+
+  signals {
+    spin = jSpin.angle.vel;
+  }
+
+  drivers {
+    jSpin.angle.torque <- push;
+  }
+}
+
+simulation {
+  horizon: 6 s;
+  outputs {
+    update: 10 ms;
+    bPlate.cg.vel;  bPlate.corner.vel;  bPlate.corner.pos;
+    bAxle.cg.vel;   bAxle.corner.vel;
+    bWheel.cg.vel;  spin;
+    tire1.Fx;  tire1.Fy;  tire1.Fz;  tire1.Mz;
+  }
+}

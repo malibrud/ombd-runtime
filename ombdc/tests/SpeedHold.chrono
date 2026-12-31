@@ -29,25 +29,41 @@ namespace speedHold {
 // The model's parts, by their names in SpeedHold.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bWheel;
     std::shared_ptr<chrono::ChBody> engine_case;
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> engine.case
     std::shared_ptr<chrono::ChLinkMateGeneric> jBearing;  // revolute, world -> bWheel
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Powertrain
 
     // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
     std::shared_ptr<chrono::ChShaft> engine_crank;
     std::shared_ptr<chrono::ChShaftBodyRotation> engine_crank_bWheel;  // engine_crank turns with bWheel
     std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
 
+    #pragma endregion  // Powertrain
+
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
 
+    #pragma region Controllers
+
     // Continuous pids: the integral of each is the speed of a shaft that is no part of the driveline.
     std::shared_ptr<chrono::ChShaft> governor;
+
+    #pragma endregion  // Controllers
 
     // Inputs and open ports, which the host writes before each step (D80, U22): none.
 };
@@ -90,6 +106,14 @@ void outputs( const Model *model, double t, double values[] );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; speedHold_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the shafts (ChShaft)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the engine: its torque is a map over throttle and speed (U23)
+//   the controllers (U28, U29)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "speedHold_chrono.h"
 
@@ -107,6 +131,8 @@ namespace speedHold {
 
 namespace {
 
+#pragma region Curves and controller settings
+
 // A pid's gains and limits, in SI (D79, D235).
 struct PidGains
 {
@@ -122,24 +148,48 @@ double Pid_limit( const PidGains &g, double output )
 // governor: kp, ki, kd and its limits
 const PidGains Pid_0 = { 0.09549296585513721, 0.19098593171027442, 0, 0, 1 };
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma endregion  // Curves and controller settings
+
+#pragma region Signals
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;  // engine_speed
-    double     s2;
-    double     s3;
+    double     s1;  // engine_speed: how fast engine_crank turns in engine.case, rad/s  -> governor.input, outputs()
+    double     s2;  // 157.07963267948966  -> governor.setpoint
+    double     s3;  // governor.output  -> engine.throttle, outputs()
 };
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
-    s->s1 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s1 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );  // engine_speed
     s->s2 = 157.07963267948966;
     s->s3 = Pid_limit( Pid_0, Pid_0.kp * ( s->s2 - s->s1 ) + model->governor->GetPosDt() );
 }
+
+#pragma endregion  // Signals
+
+#pragma region Powertrain and brakes
+
+#pragma region Powertrain: engine
 
 // Where x falls in a strictly increasing grid: between entries *i and *j, a
 // fraction *f of the way along, and held at its ends (clamp).
@@ -207,11 +257,17 @@ double Engine_0( const Model *model, double t, double spin )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s1 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );  // engine_speed
     s->s2 = 157.07963267948966;
     s->s3 = Pid_limit( Pid_0, Pid_0.kp * ( s->s2 - s->s1 ) + model->governor->GetPosDt() );
     return Map_lookup( rows, 2, columns, 2, values, s->s3, spin );
 }
+
+#pragma endregion  // Powertrain: engine
+
+#pragma endregion  // Powertrain and brakes
+
+#pragma region Controllers
 
 // A continuous pid's integral, solved along with the motion (D70, D235). It's the
 // speed of a shaft of unit inertia that is no part of the driveline, so this
@@ -232,6 +288,7 @@ struct PidLoad : public ChLoadCustom
     Mode   mode  = GROWS;
     int    flips = 0;                        // the mode's changes in this step
     double time  = 0;
+    double from  = NAN;                      // when this step starts
     double rate  = 0;                        // ki times the error
     double full  = 0;                        // the integral that puts the output at the limit
 
@@ -246,7 +303,9 @@ struct PidLoad : public ChLoadCustom
     double pull( double integral ) const { return ( full - integral ) / 1e-6; }
 
     // Each of HHT's iterations gives a new state. Choose the mode there, once, so
-    // that its Jacobian and its rate agree on it.
+    // that its Jacobian and its rate agree on it. HHT also takes the rate where a step
+    // starts. AT_LIMIT's pull is huge until the integral is there, so nothing turns to
+    // it at that instant: an error that has jumped would throw the integral far off (U38).
     void Update( double t, UpdateFlags flags ) override
     {
         double error    = errorNow( model, t );
@@ -259,13 +318,17 @@ struct PidLoad : public ChLoadCustom
             flips = 0;
             time  = t;
         }
+        // Chrono updates everything, what is drawn too, only once a step is done.
+        if ( isnan( from ) || ( flags & UpdateFlags::VISUAL_ASSETS ) != UpdateFlags::NONE ) from = t;
+        bool starts = fabs( t - from ) <= 1e-9;
+        if ( starts ) flips = 0;
         if ( flips < 8 )                     // enough to settle, and it can't cycle for ever
         {
             Mode   was   = mode;
             double past  = side * ( integral - full );
             double needs = side * pull( integral );
-            if      ( mode == GROWS && past > 0 )   mode = AT_LIMIT;
-            else if ( mode == PAUSED && past < 0 )  mode = AT_LIMIT;
+            if      ( mode == GROWS && past > 0 )   mode = starts ? PAUSED : AT_LIMIT;
+            else if ( mode == PAUSED && past < 0 )  mode = starts ? GROWS : AT_LIMIT;
             else if ( mode == AT_LIMIT )            mode = needs < 0 ? PAUSED : needs > side * rate ? GROWS : AT_LIMIT;
             if ( mode != was ) flips++;
         }
@@ -285,12 +348,16 @@ double Pid_0_error( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s1 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );  // engine_speed
     s->s2 = 157.07963267948966;
     return s->s2 - s->s1;
 }
 
+#pragma endregion  // Controllers
+
 }  // namespace
+
+#pragma region Outputs
 
 const char *const outputNames[outputCount] = { "engine_speed", "engine.throttle" };
 
@@ -302,9 +369,15 @@ void outputs( const Model *model, double t, double values[] )
     values[1] = s.s3;
 }
 
+#pragma endregion  // Outputs
+
+#pragma region The model: build()
+
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -329,6 +402,10 @@ void build( ChSystem &system, Model *model )
     model->engine_case->SetPos( ChVector3d( 0.5, 0, 0 ) );
     system.AddBody( model->engine_case );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
     // lock: lock, world -> engine.case
@@ -342,6 +419,10 @@ void build( ChSystem &system, Model *model )
     model->jBearing->Initialize( model->bWheel, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
     model->jBearing->SetName( "jBearing" );
     system.AddLink( model->jBearing );
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Powertrain
 
     // The driveline: shafts, the bodies that turn with them, gears and engines.
 
@@ -363,13 +444,23 @@ void build( ChSystem &system, Model *model )
     model->engine = chrono_types::make_shared<EngineLoad>( model, model->engine_crank, model->engine_case, ChVector3d( 1, 0, 0 ), Engine_0 );
     model->loads->Add( model->engine );
 
+    #pragma endregion  // Powertrain
+
+    #pragma region Controllers
+
     // governor: its integral is this shaft's speed
     model->governor = chrono_types::make_shared<ChShaft>();
     model->governor->SetName( "governor" );
     model->governor->SetInertia( 1 );
     system.AddShaft( model->governor );
     model->loads->Add( chrono_types::make_shared<PidLoad>( model, model->governor, Pid_0, Pid_0_error ) );
+
+    #pragma endregion  // Controllers
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -676,6 +767,10 @@ void configureSolver( ChSystem &system )
     hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // Chrono's acceleration-level assembly finds them by finite differences,
@@ -693,6 +788,8 @@ void start( ChSystem &system )
     system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
     system.StateScatterAcceleration( a );
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace speedHold
 
@@ -726,6 +823,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -901,6 +1000,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jBearing.angle" };
 
@@ -918,6 +1021,8 @@ const OmbdDescription description =
     1, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -926,6 +1031,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -1067,3 +1174,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

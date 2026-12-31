@@ -28,11 +28,17 @@ namespace rear_suspension {
 // The model's parts, by their names in rear_suspension.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> rr_bUCA;
     std::shared_ptr<chrono::ChBody> rr_bLCA;
     std::shared_ptr<chrono::ChBody> rr_bWhl;
+
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
 
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> rr_jUCA;  // revolute, world -> rr_bUCA
@@ -41,10 +47,16 @@ struct Model
     std::shared_ptr<chrono::ChLinkMateGeneric> rr_jLBJ;  // spherical, rr_bLCA -> rr_bWhl
     std::shared_ptr<chrono::ChLinkDistance> rr_jRod;  // distance, world -> rr_bWhl
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
     // Force elements: left body -> right.
     std::shared_ptr<chrono::ChLinkTSDA> rr_coil;  // TSDA, rr_bLCA -> world
     std::shared_ptr<chrono::ChLinkTSDA> rr_shock;  // TSDA, rr_bLCA -> world
     std::shared_ptr<chrono::ChLoadCustomMultiple> rr_push;  // load, world -> rr_bWhl
+
+    #pragma endregion  // Force elements
 
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
@@ -90,6 +102,13 @@ void start( chrono::ChSystem &system );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; rear_suspension_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the springs and dampers (ChLinkTSDA)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the applied loads, which follow signals (U32)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "rear_suspension_chrono.h"
 
@@ -108,6 +127,8 @@ using namespace chrono;
 namespace rear_suspension {
 
 namespace {
+
+#pragma region Curves and controller settings
 
 // Where x falls in a strictly increasing grid: between entries *i and *j, a
 // fraction *f of the way along, and held at its ends (clamp).
@@ -138,28 +159,45 @@ double Spring_1( double length )
     return Map_extrapolate( curve[0], curve[1], 23, length );
 }
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma endregion  // Curves and controller settings
+
+#pragma region Signals
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;  // vertical
-    double     s2;  // forward
-    double     s3;  // outward
-    double     s4;
-    double     s5;  // up
-    double     s6;
-    double     s7;
-    ChVector3d s8;
-    ChVector3d s9;
-    double     s10;
-    double     s11;  // side
-    double     s12;
-    ChVector3d s13;
-    ChVector3d s14;
-    ChVector3d s15;
-    double     s16;
-    ChVector3d s17;  // axle_nose
-    ChVector3d s18;
+    double     s1;  // vertical: the input vertical
+    double     s2;  // forward: the input forward
+    double     s3;  // outward: the input outward
+    double     s4;  // 88964.43230521
+    double     s5;  // up: #1 * #4
+    double     s6;  // -#3
+    double     s7;  // 1
+    ChVector3d s8;  // ( #2, #6, #7 )
+    ChVector3d s9;  // #5 * #8  -> rr_push.force
+    double     s10;  // -0.415417
+    double     s11;  // side: #3 * #5
+    double     s12;  // #10 * #11
+    ChVector3d s13;  // the position of a point on rr_bWhl
+    ChVector3d s14;  // the position of a point on rr_bWhl
+    ChVector3d s15;  // #13 - #14
+    double     s16;  // 0.254
+    ChVector3d s17;  // axle_nose: #15 / #16
+    ChVector3d s18;  // #12 * #17  -> rr_push.torque
 };
 
 // A signal with no `default:` must have a finite value (D73).
@@ -169,31 +207,36 @@ void Signal_require( double value, const char *name, double t )
     throw std::runtime_error( std::string( name ) + " is undefined at t = " + std::to_string( t ) + " s, and has no default (D73)" );
 }
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
-    s->s1 = model->vertical;
-    s->s2 = model->forward;
-    s->s3 = model->outward;
+    s->s1 = model->vertical;  // vertical
+    s->s2 = model->forward;  // forward
+    s->s3 = model->outward;  // outward
     s->s4 = 88964.43230521;
-    s->s5 = s->s1 * s->s4;
+    s->s5 = s->s1 * s->s4;  // up
     s->s6 = -s->s3;
     s->s7 = 1;
     s->s8 = ChVector3d( s->s2, s->s6, s->s7 );
     s->s9 = s->s5 * s->s8;
     s->s10 = -0.415417;
-    s->s11 = s->s3 * s->s5;
+    s->s11 = s->s3 * s->s5;  // side
     s->s12 = s->s10 * s->s11;
     s->s13 = model->rr_bWhl->TransformPointLocalToParent( ChVector3d( 0.2539977139999996, -0.0010949940000000158, 0 ) );
     s->s14 = model->rr_bWhl->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
     s->s15 = s->s13 - s->s14;
     s->s16 = 0.254;
-    s->s17 = s->s15 / s->s16;
+    s->s17 = s->s15 / s->s16;  // axle_nose
     Signal_require( s->s17.x() + s->s17.y() + s->s17.z(), "axle_nose", t );
     s->s18 = s->s12 * s->s17;
 }
+
+#pragma endregion  // Signals
+
+#pragma region Force elements
 
 // A TSDA whose spring follows a curve (D243): N over the length between its points, m,
 // positive pulling them together. ChLinkTSDA's own force is positive pushing them apart.
@@ -260,34 +303,40 @@ void Load_2( const Model *model, double t, ChVector3d *force, ChVector3d *torque
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = model->vertical;
-    s->s2 = model->forward;
-    s->s3 = model->outward;
+    s->s1 = model->vertical;  // vertical
+    s->s2 = model->forward;  // forward
+    s->s3 = model->outward;  // outward
     s->s4 = 88964.43230521;
-    s->s5 = s->s1 * s->s4;
+    s->s5 = s->s1 * s->s4;  // up
     s->s6 = -s->s3;
     s->s7 = 1;
     s->s8 = ChVector3d( s->s2, s->s6, s->s7 );
     s->s9 = s->s5 * s->s8;
     s->s10 = -0.415417;
-    s->s11 = s->s3 * s->s5;
+    s->s11 = s->s3 * s->s5;  // side
     s->s12 = s->s10 * s->s11;
     s->s13 = model->rr_bWhl->TransformPointLocalToParent( ChVector3d( 0.2539977139999996, -0.0010949940000000158, 0 ) );
     s->s14 = model->rr_bWhl->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
     s->s15 = s->s13 - s->s14;
     s->s16 = 0.254;
-    s->s17 = s->s15 / s->s16;
+    s->s17 = s->s15 / s->s16;  // axle_nose
     Signal_require( s->s17.x() + s->s17.y() + s->s17.z(), "axle_nose", t );
     s->s18 = s->s12 * s->s17;
     *force  = s->s9;
     *torque = s->s18;
 }
 
+#pragma endregion  // Force elements
+
 }  // namespace
+
+#pragma region The model: build()
 
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.80694 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -319,6 +368,10 @@ void build( ChSystem &system, Model *model )
     model->rr_bWhl->SetInertia( ChMatrix33d( ChVector3d( 0.11295890622367119, 0.11295890622367119, 0.11295890622367119 ), ChVector3d( 0, 0, 0 ) ) );
     model->rr_bWhl->SetPos( ChVector3d( -4.301998, -0.9859009999999999, 0.755269 ) );
     system.AddBody( model->rr_bWhl );
+
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
 
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
@@ -352,6 +405,10 @@ void build( ChSystem &system, Model *model )
     model->rr_jRod->SetName( "rr_jRod" );
     system.AddLink( model->rr_jRod );
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
     // Force elements, placed in the root frame, as assembled.
 
     model->loads = chrono_types::make_shared<ChLoadContainer>();
@@ -378,7 +435,13 @@ void build( ChSystem &system, Model *model )
     // rr_push: load, world -> rr_bWhl
     model->rr_push = chrono_types::make_shared<AppliedLoad>( model, model->world, model->rr_bWhl, ChVector3d( -4.301998, -0.9859009999999999, 0.755269 ), Load_2 );
     model->loads->Add( model->rr_push );
+
+    #pragma endregion  // Force elements
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -685,6 +748,10 @@ void configureSolver( ChSystem &system )
     hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // Chrono's acceleration-level assembly finds them by finite differences,
@@ -702,6 +769,8 @@ void start( ChSystem &system )
     system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
     system.StateScatterAcceleration( a );
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace rear_suspension
 
@@ -736,6 +805,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -911,6 +982,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "rr_jUCA.angle", "rr_jLCA.angle" };
 
@@ -930,6 +1005,8 @@ const OmbdDescription description =
     2, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -938,6 +1015,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -1083,3 +1162,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

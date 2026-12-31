@@ -522,7 +522,7 @@ static bool tryCheckTires( Assembler *a )
     {
         const Link   *link = &m->links[i];
         const Symbol *tire = &m->symbols[ link->connector ];
-        if ( tire->type != &Catalog_tire ) continue;
+        if ( tire->type != &Catalog_tire && tire->type != &Catalog_tireOmbd ) continue;
 
         const Symbol *wheel     = &m->symbols[ link->from ];
         const Symbol *ground    = &m->symbols[ link->to ];

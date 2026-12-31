@@ -4,7 +4,7 @@ Implementation repo for OMBD: the Unreal Engine plugin, the `ombdc` front end, a
 size them. The specification is in the sibling repo `../OMBD_Specification`:
 - `doc/Decisions.md` is authoritative on the language. When code and the log disagree, the log
   wins.
-- `doc/backends/Unreal.md` (U1–U36) is the design log for this backend. Record backend decisions
+- `doc/backends/Unreal.md` (U1–U38) is the design log for this backend. Record backend decisions
   there, not here.
 
 ## Build
@@ -111,7 +111,7 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   three test-only models: `m10_sampled.ombd` against an exact solution, `m10_limits.ombd` against a separate
   integration, and `m10_light.ombd`, a slipping gearbox whose input weighs nothing, likewise. It takes about a minute,
   with its slow runs in parallel. Don't replace `PidLoad`'s `AT_LIMIT` with a plain switch: an output that
-  stays at its limit would flip at every iteration.
+  stays at its limit would flip at every iteration. Don't drop its `starts` either: a `pid` that starts past its limit would throw the run off (U38).
 - **M11 (U30).** `backends\chrono\m11.bat` runs `Examples\wheeled\tire_slope.ombd`, the first tire, against a separate
   integration of the whole rig. It also runs five test-only models: `m11_press.ombd`, wheels at rest; `m11_slip.ombd`, steady
   slip; `m11_steer.ombd`, a sudden steer and a landing; `m11_free.ombd`, for zero momentum, through a host of its own,
@@ -143,6 +143,15 @@ size them. The specification is in the sibling repo `../OMBD_Specification`:
   both vehicles against Chrono's SparseQR, the tread's slopes against differences, the solver alone on small matrices, and
   `m17_redundant.ombd`, a test-only swing with redundant joints. `hmmwv` must be 8 times faster than with SparseQR; the step times are
   printed, not judged. It takes about two and a half minutes. Run it with nothing else running: it measures time.
+- **M18 (U38).** `backends\chrono\m18.bat` checks the basic tire, `tire { ... }`, which is Chrono's `ChTMeasyTire`: steady slip on 18 wheels, a slope, coasting,
+  landings, and both vehicles as `hmmwv_basic.ombd` and `m1037_basic.ombd`. It also runs `m18_free.ombd`, for zero momentum, through `m18_host.cpp`, and
+  `m18_sunk.ombd`, which must fail. It takes about a minute, with its runs in parallel. The comparison with the report and with `tire_ombd` is printed, not judged.
+  - Don't take out `SetStepsize( h )`: Chrono's tire would move its bristles by 1 ms whatever the step is. Don't take out `BasicTireLoad`'s slopes: a light
+    wheel then shakes at walking pace.
+  - A host that moves a model after `build()` calls `placeTires( model )` before `start()`.
+  - `m18_check.cpp` compares each basic vehicle with its twin, so change both files together.
+  - `m12_check.cpp --any` holds the checks that don't depend on the tire. A change there means running M12 and M18.
+- **`build_model.bat` links Chrono_vehicle** only for a model whose engine layer includes `chrono_vehicle/`.
 - **Speed (U36): what not to undo.** `OrderedLU` in every model keeps its elimination order. Don't take out its check on each solution: a pivot
   does vanish in mid-run, and nothing else notices. Don't put it back to `ChSolverSparseQR`: that is 20 times slower.
   - The tire's force law is one template, run on `double` and on `Slope`. Change the law there, never in a second copy.

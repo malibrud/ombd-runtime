@@ -474,8 +474,8 @@
           95:5 DEFINITION
             95:5 NAME 'tRig'
             95:12 TYPED_BLOCK
-              95:12 NAME 'tire'
-              95:17 BLOCK
+              95:12 NAME 'tire_ombd'
+              95:22 BLOCK
                 96:7 DECLARATION
                   96:7 NAME 'pressure'
                   96:24 ITEMS

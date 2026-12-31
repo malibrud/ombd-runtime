@@ -109,8 +109,43 @@ static const PropertyInfo catalogBrakeProperties[] =     // D60, D76, D228
     { "capacity", VALUE_EXPRESSION, true, REQ_REQUIRED, TYPE_SCALAR, DIM_TORQUE, NULL },   // positive, checked as the IR is lowered
 };
 
-// §4.9. Every property but `at:` is law, so tires share definitions (D92, D98).
+// §4.9: the basic tire (D251, D256). Every property but `at:` is law, so tires share definitions (D92, D98).
 static const PropertyInfo catalogTireProperties[] =
+{
+    { "unloaded_radius",    VALUE_EXPRESSION, true,  REQ_REQUIRED, TYPE_SCALAR, DIM_LENGTH,  NULL },
+    { "section_width",      VALUE_EXPRESSION, true,  REQ_REQUIRED, TYPE_SCALAR, DIM_LENGTH,  NULL },
+    { "mass",               VALUE_EXPRESSION, true,  REQ_REQUIRED, TYPE_SCALAR, DIM_MASS,    NULL },
+    { "inertia",            VALUE_EXPRESSION, true,  REQ_REQUIRED, TYPE_MATRIX, DIM_INERTIA, NULL },   // y along the spin axis (D154)
+    { "rated_load",         VALUE_EXPRESSION, true,  REQ_REQUIRED, TYPE_SCALAR, DIM_FORCE,   NULL },
+    { "vertical",           VALUE_BLOCK,      true,  REQ_REQUIRED, TYPE_NONE,   DIM_NONE,    NULL },
+    { "longitudinal",       VALUE_BLOCK,      true,  REQ_OPTIONAL, TYPE_NONE,   DIM_NONE,    NULL },   // absent lines are D253's, D255's and D261's
+    { "lateral",            VALUE_BLOCK,      true,  REQ_OPTIONAL, TYPE_NONE,   DIM_NONE,    NULL },
+    { "test_mu",            VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_NONE,    NULL },   // D257; absent is 1
+    { "rolling_resistance", VALUE_EXPRESSION, true,  REQ_OPTIONAL, TYPE_SCALAR, DIM_NONE,    NULL },   // D259; absent is 0.01
+    { "at",                 VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_POINT,  DIM_LENGTH,  NULL },   // D97
+};
+
+static const PropertyInfo catalogVerticalProperties[] =
+{
+    { "stiffness", VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_STIFFNESS, NULL },
+    { "damping",   VALUE_EXPRESSION, false, REQ_REQUIRED, TYPE_SCALAR, DIM_DAMPING,   NULL },
+};
+
+// D256. Each is a pair, at half the rated load and at the rated load. The first five are in both blocks.
+static const PropertyInfo catalogSlipProperties[] =
+{
+    { "stiffness",    VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_LIST, DIM_NONE,   NULL },
+    { "peak",         VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_LIST, DIM_NONE,   NULL },
+    { "sliding",      VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_LIST, DIM_NONE,   NULL },
+    { "peak_slip",    VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_LIST, DIM_NONE,   NULL },
+    { "sliding_slip", VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_LIST, DIM_NONE,   NULL },
+    { "trail",        VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_LIST, DIM_LENGTH, NULL },
+    { "trail_slip",   VALUE_EXPRESSION, false, REQ_OPTIONAL, TYPE_LIST, DIM_NONE,   NULL },
+};
+#define CATALOG_LONGITUDINAL_COUNT 5
+
+// §4.9: OMBD's detailed tire (D86, D250). The same holds of its properties.
+static const PropertyInfo catalogTireOmbdProperties[] =
 {
     { "pressure",        VALUE_EXPRESSION, true,  REQ_REQUIRED, TYPE_SCALAR, DIM_PRESSURE, NULL },   // D88
     { "unloaded_radius", VALUE_EXPRESSION, true,  REQ_REQUIRED, TYPE_SCALAR, DIM_LENGTH,   NULL },
@@ -221,7 +256,8 @@ static const PortInfo catalogClutchPorts[] =            // no case, and no axis 
     { "cmd", NULL, PORT_COMMAND,    DIM_NONE, NULL, NULL, 0 },
 };
 
-// D118, D240. Forces and moments are on the tire, in its contact frame.
+// D118, D240. Forces and moments are on the tire, in its contact frame. The last four are the detailed
+// tire's alone: the basic one has no patch (D263).
 static const PortInfo catalogTirePorts[] =
 {
     { "Fx",             NULL, PORT_READING, DIM_FORCE,  NULL, NULL, 0 },
@@ -230,17 +266,17 @@ static const PortInfo catalogTirePorts[] =
     { "Mx",             NULL, PORT_READING, DIM_TORQUE, NULL, NULL, 0 },
     { "My",             NULL, PORT_READING, DIM_TORQUE, NULL, NULL, 0 },
     { "Mz",             NULL, PORT_READING, DIM_TORQUE, NULL, NULL, 0 },
-    { "slide_fraction", NULL, PORT_READING, DIM_NONE,   NULL, NULL, 0 },
     { "slip_ratio",     NULL, PORT_READING, DIM_NONE,   NULL, NULL, 0 },
     { "slip_angle",     NULL, PORT_READING, DIM_ANGLE,  NULL, NULL, 0 },
     { "camber",         NULL, PORT_READING, DIM_ANGLE,  NULL, NULL, 0 },
     { "deflection",     NULL, PORT_READING, DIM_LENGTH, NULL, NULL, 0 },
     { "loaded_radius",  NULL, PORT_READING, DIM_LENGTH, NULL, NULL, 0 },
     { "rolling_radius", NULL, PORT_READING, DIM_LENGTH, NULL, NULL, 0 },
+    { "contact",        NULL, PORT_FRAME,   DIM_NONE,   NULL, NULL, 0 },
     { "patch_length",   NULL, PORT_READING, DIM_LENGTH, NULL, NULL, 0 },
+    { "slide_fraction", NULL, PORT_READING, DIM_NONE,   NULL, NULL, 0 },
     { "patch_width",    NULL, PORT_READING, DIM_LENGTH, NULL, NULL, 0 },
     { "patch_area",     NULL, PORT_READING, DIM_AREA,   NULL, NULL, 0 },
-    { "contact",        NULL, PORT_FRAME,   DIM_NONE,   NULL, NULL, 0 },
 };
 
 static const PortInfo catalogLoadPorts[] =               // D242
@@ -311,6 +347,7 @@ static_assert( CATALOG_COUNT( catalogTransmissionProperties ) <= CATALOG_MAX_PRO
 static_assert( CATALOG_COUNT( catalogDifferentialProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogPlanarProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogTireProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
+static_assert( CATALOG_COUNT( catalogTireOmbdProperties ) <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogLoadProperties )     <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogBrakeProperties )    <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
 static_assert( CATALOG_COUNT( catalogClutchProperties )   <= CATALOG_MAX_PROPERTIES, "raise CATALOG_MAX_PROPERTIES" );
@@ -348,7 +385,11 @@ static const ElementInfo catalogLoad      = { "load",      catalogLoadProperties
 static const ElementInfo catalogBrake     = { "brake",     catalogBrakeProperties,     CATALOG_COUNT( catalogBrakeProperties ),     CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, catalogBrakePorts, CATALOG_COUNT( catalogBrakePorts ) };   // wheel, then carrier
 
 // §4.9: from the wheel to the body that carries the ground (D17).
-extern const ElementInfo Catalog_tire     = { "tire",      catalogTireProperties,      CATALOG_COUNT( catalogTireProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, catalogTirePorts, CATALOG_COUNT( catalogTirePorts ) };
+extern const ElementInfo Catalog_tire     = { "tire",      catalogTireProperties,      CATALOG_COUNT( catalogTireProperties ),      CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, catalogTirePorts, CATALOG_COUNT( catalogTirePorts ) - 4 };
+extern const ElementInfo Catalog_tireOmbd = { "tire_ombd", catalogTireOmbdProperties,  CATALOG_COUNT( catalogTireOmbdProperties ),  CATALOG_BODY_TO_BODY, NULL, 0, 0, NULL, catalogTirePorts, CATALOG_COUNT( catalogTirePorts ) };
+static const ElementInfo catalogVertical  = { "'vertical'",     catalogVerticalProperties, CATALOG_COUNT( catalogVerticalProperties ), CATALOG_NOT_A_CONNECTOR };
+static const ElementInfo catalogLongitudinal = { "'longitudinal'", catalogSlipProperties, CATALOG_LONGITUDINAL_COUNT,             CATALOG_NOT_A_CONNECTOR };
+static const ElementInfo catalogLateral   = { "'lateral'",      catalogSlipProperties,     CATALOG_COUNT( catalogSlipProperties ),     CATALOG_NOT_A_CONNECTOR };
 static const ElementInfo catalogBelt      = { "a belt",    catalogBeltProperties,      CATALOG_COUNT( catalogBeltProperties ),      CATALOG_NOT_A_CONNECTOR };
 static const ElementInfo catalogSidewall  = { "a sidewall", catalogSidewallProperties, CATALOG_COUNT( catalogSidewallProperties ),  CATALOG_NOT_A_CONNECTOR };
 extern const ElementInfo Catalog_tread    = { "a tread",   catalogTreadProperties,     CATALOG_COUNT( catalogTreadProperties ),     CATALOG_NOT_A_CONNECTOR };
@@ -393,6 +434,7 @@ extern const ElementInfo *const Catalog_types[] =
     &catalogLoad,
     &catalogBrake,
     &Catalog_tire,
+    &Catalog_tireOmbd,
     &catalogShaft,
     &catalogFixed,
     &catalogEngine,
@@ -414,6 +456,9 @@ static const BlockInfo catalogBlocks[] =
     { "sidewall", &catalogSidewall, "{ stiffness: [| 9e5, 7e5, 9e5 N/m ; 2e4, 5e4, 2e4 N-m/rad |]; "
                                     "damping: [| 900, 700, 900 N-s/m ; 40, 40, 40 N-m-s/rad |]; }", "§4.9, D86" },
     { "tread",    &Catalog_tread,   "{ shear_stiffness: [4e8, 3e8] N/m3; }",                   "§4.9, D113" },
+    { "vertical", &catalogVertical, "{ stiffness: 2.1e5 N/m; damping: 2000 N-s/m; }",          "§4.9, D256" },
+    { "longitudinal", &catalogLongitudinal, "{ stiffness: [13, 10]; peak: [1.2, 1.0]; }",      "§4.9, D256" },
+    { "lateral",  &catalogLateral,  "{ stiffness: [8.4, 7.0]; peak: [1.05, 1.0]; }",           "§4.9, D256" },
     { "surface",  &Catalog_surface, "{ z: 0 m; mu: 0.85; }",                                   "§4.10, D91" },
 };
 

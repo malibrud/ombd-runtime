@@ -29,6 +29,8 @@ namespace bump_rig {
 // The model's parts, by their names in bump_rig.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bGround;
@@ -37,6 +39,10 @@ struct Model
     std::shared_ptr<chrono::ChBody> bArm;
     std::shared_ptr<chrono::ChBody> bWheel;
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> bGround
     std::shared_ptr<chrono::ChLinkMotorLinearSpeed> jCart;  // prismatic, world -> bCart; driven at .vel
@@ -44,14 +50,24 @@ struct Model
     std::shared_ptr<chrono::ChLinkMateGeneric> jArm;  // revolute, bBody -> bArm
     std::shared_ptr<chrono::ChLinkMateGeneric> jSpin;  // revolute, bArm -> bWheel
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
     // Force elements: left body -> right.
     std::shared_ptr<chrono::ChLinkTSDA> spring;  // TSDA, bArm -> bBody
     std::shared_ptr<chrono::ChLoadCustomMultiple> damper;  // TSDA, bArm -> bBody
+
+    #pragma endregion  // Force elements
+
+    #pragma region Tires
 
     // Tires: a hidden belt, the sidewall that hangs it on its wheel, and its tread on the ground.
     std::shared_ptr<chrono::ChBody> tire1_belt;
     std::shared_ptr<chrono::ChLoadCustomMultiple> tire1_sidewall;  // bWheel -> the belt
     std::shared_ptr<chrono::ChLoadCustomMultiple> tire1_tread;  // the belt -> bGround
+
+    #pragma endregion  // Tires
 
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
@@ -101,6 +117,14 @@ void outputs( const Model *model, double t, double values[] );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; bump_rig_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the springs and dampers (ChLinkTSDA)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the tires: Chrono::Vehicle has tires, but none with OMBD's law (U30)
+//   the shocks on measured curves: Newton's method never settles on them in a ChLinkTSDA (U34)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "bump_rig_chrono.h"
 
@@ -120,6 +144,8 @@ using namespace chrono;
 namespace bump_rig {
 
 namespace {
+
+#pragma region Kinematics: reading joints
 
 enum Level
 {
@@ -170,6 +196,17 @@ double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool
     default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
     }
 }
+
+#pragma endregion  // Kinematics: reading joints
+
+#pragma region Tire model
+
+// OMBD's own tire (D86), and not one of Chrono's: a belt hung on the wheel by its
+// sidewall, and a tread of bristles that grip the ground. Its slip curves come out of
+// those parts, and it holds a parked vehicle on a slope. To Chrono it is one body
+// and two loads for each wheel. build() makes them.
+
+#pragma region Tire model: uneven ground
 
 // Uneven ground (D91): its z over a grid of x and y, m, bilinear between the grid's
 // lines. Past the grid's edges it stays as it is at the edge (clamp).
@@ -287,6 +324,10 @@ struct Terrain
         normal->Normalize();
     }
 };
+
+#pragma endregion  // Tire model: uneven ground
+
+#pragma region Tire model: the contact patch
 
 // A number and its slopes, against the belt's place on the ground and its turn
 // there, three of each, and an insert's push. The tread's law below is written for
@@ -773,6 +814,10 @@ struct TirePatch
     }
 };
 
+#pragma endregion  // Tire model: the contact patch
+
+#pragma region Tire model: the sidewall
+
 // A tire (D86): a wheel, the hidden belt that carries its tread, and the ground.
 // The belt's y axis is its spin axis. Both loads read the tire's non-rotating
 // frame (D97): y along the spin axis, x forward along the ground, and z up from it.
@@ -864,6 +909,10 @@ struct SidewallLoad : public ChLoadCustomMultiple
         load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque ).eigen();
     }
 };
+
+#pragma endregion  // Tire model: the sidewall
+
+#pragma region Tire model: the tread
 
 // A tire's own measurements (D118, D240), in the wheel's contact frame: x is where
 // the wheel's plane meets the ground, z is out of the ground, and the origin is
@@ -1163,6 +1212,10 @@ struct TreadLoad : public ChLoadCustomMultiple
     }
 };
 
+#pragma endregion  // Tire model: the tread
+
+#pragma region Tire model: ground and tread data
+
 // bGround's surface: the map bump, its z over x and y, m
 const double Ground_0_x[] = { 0, 0.064008, 2.136648, 3.258312, 3.377184, 4.440936, 4.489704, 5.577839999999999,  5.583936, 7.446264 };
 const double Ground_0_y[] = { -2.7432, 2.7432 };
@@ -1183,6 +1236,12 @@ const Terrain Ground_0 = { Ground_0_x, Ground_0_y, Ground_0_z, 10, 2, ChVector3d
 
 // tire1's profile: the map treadShape, m, from the offset to the drop in radius
 const double Tire_0_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.12065, -0.08889999999999999, -0.0508, 0, 0.0508, 0.08889999999999999, 0.12065, 0.14604999999999999, 0.15875 }, { 0.038099999999999995, 0.037592, 0.032004, 0.02286, 0.01397, 0, 0.01397, 0.02286, 0.032004, 0.037592, 0.038099999999999995 } };
+
+#pragma endregion  // Tire model: ground and tread data
+
+#pragma endregion  // Tire model
+
+#pragma region Curves and controller settings
 
 // Where x falls in a strictly increasing grid: between entries *i and *j, a
 // fraction *f of the way along, and held at its ends (clamp).
@@ -1348,35 +1407,52 @@ const double Shock_1_forces[] =
 };
 const ShockCurve Shock_1 = { Shock_1_lengths, Shock_1_speeds, Shock_1_forces, 4, 4, false, true };
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma endregion  // Curves and controller settings
+
+#pragma region Signals and joint drivers
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;
-    double     s2;
-    double     s3;
-    double     s4;
-    double     s5;  // along
-    double     s6;  // body_up
-    double     s7;  // arm_angle
-    double     s8;  // spin
-    ChVector3d s9;
-    ChVector3d s10;
-    ChVector3d s11;
-    double     s12;
-    ChVector3d s13;  // shock_line
-    double     s14;
-    double     s15;
-    double     s16;
-    double     s17;  // shock_length
-    ChVector3d s18;
-    double     s19;
-    ChVector3d s20;
-    double     s21;
-    double     s22;
-    double     s23;
-    double     s24;
-    double     s25;
+    double     s1;  // time, s
+    double     s2;  // the map speed at #1  -> jCart.disp.vel
+    double     s3;  // jCart.disp.pos
+    double     s4;  // 3.81
+    double     s5;  // along: #3 - #4  -> outputs()
+    double     s6;  // body_up: jBody.disp.pos  -> outputs()
+    double     s7;  // arm_angle: jArm.angle.pos  -> outputs()
+    double     s8;  // spin: jSpin.angle.vel  -> outputs()
+    ChVector3d s9;  // the position of a point on bBody
+    ChVector3d s10;  // the position of a point on bArm
+    ChVector3d s11;  // #9 - #10
+    double     s12;  // 0.0254
+    ChVector3d s13;  // shock_line: #11 / #12
+    double     s14;  // #13 dot #13
+    double     s15;  // sqrt( #14 )
+    double     s16;  // 0.0254
+    double     s17;  // shock_length: #15 * #16  -> outputs()
+    ChVector3d s18;  // the position of a point on bArm
+    double     s19;  // #18's x  -> outputs()
+    ChVector3d s20;  // the position of a point on bArm
+    double     s21;  // #20's z  -> outputs()
+    double     s22;  // tire1.Fx  -> outputs()
+    double     s23;  // tire1.Fz  -> outputs()
+    double     s24;  // tire1.deflection  -> outputs()
+    double     s25;  // tire1.camber  -> outputs()
 };
 
 // A signal with no `default:` must have a finite value (D73).
@@ -1386,6 +1462,7 @@ void Signal_require( double value, const char *name, double t )
     throw std::runtime_error( std::string( name ) + " is undefined at t = " + std::to_string( t ) + " s, and has no default (D73)" );
 }
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
@@ -1395,20 +1472,20 @@ void Signals_evaluate( const Model *model, double t, Signals *s )
     s->s2 = Map_curve( Map_4[0], Map_4[1], 2, s->s1 );
     s->s3 = dof( *model->jCart, *model->world, *model->bCart, false, LEVEL_POS );
     s->s4 = 3.81;
-    s->s5 = s->s3 - s->s4;
-    s->s6 = dof( *model->jBody, *model->bCart, *model->bBody, false, LEVEL_POS );
-    s->s7 = dof( *model->jArm, *model->bBody, *model->bArm, true, LEVEL_POS );
-    s->s8 = dof( *model->jSpin, *model->bArm, *model->bWheel, true, LEVEL_VEL );
+    s->s5 = s->s3 - s->s4;  // along
+    s->s6 = dof( *model->jBody, *model->bCart, *model->bBody, false, LEVEL_POS );  // body_up
+    s->s7 = dof( *model->jArm, *model->bBody, *model->bArm, true, LEVEL_POS );  // arm_angle
+    s->s8 = dof( *model->jSpin, *model->bArm, *model->bWheel, true, LEVEL_VEL );  // spin
     s->s9 = model->bBody->TransformPointLocalToParent( ChVector3d( -0.19070320000000018, 0, -0.47975520000000005 ) );
     s->s10 = model->bArm->TransformPointLocalToParent( ChVector3d( 0.09017000000000053, 0, -0.020853399999999966 ) );
     s->s11 = s->s9 - s->s10;
     s->s12 = 0.0254;
-    s->s13 = s->s11 / s->s12;
+    s->s13 = s->s11 / s->s12;  // shock_line
     Signal_require( s->s13.x() + s->s13.y() + s->s13.z(), "shock_line", t );
     s->s14 = s->s13.Dot( s->s13 );
     s->s15 = sqrt( s->s14 );
     s->s16 = 0.0254;
-    s->s17 = s->s15 * s->s16;
+    s->s17 = s->s15 * s->s16;  // shock_length
     Signal_require( s->s17, "shock_length", t );
     s->s18 = model->bArm->TransformPointLocalToParent( ChVector3d( -0.1524000000000001, 0, -0.008762999999999965 ) );
     s->s19 = s->s18.x();
@@ -1432,17 +1509,21 @@ double Driver_0( const Model *model, double t )
     s->s10 = model->bArm->TransformPointLocalToParent( ChVector3d( 0.09017000000000053, 0, -0.020853399999999966 ) );
     s->s11 = s->s9 - s->s10;
     s->s12 = 0.0254;
-    s->s13 = s->s11 / s->s12;
+    s->s13 = s->s11 / s->s12;  // shock_line
     Signal_require( s->s13.x() + s->s13.y() + s->s13.z(), "shock_line", t );
     s->s14 = s->s13.Dot( s->s13 );
     s->s15 = sqrt( s->s14 );
     s->s16 = 0.0254;
-    s->s17 = s->s15 * s->s16;
+    s->s17 = s->s15 * s->s16;  // shock_length
     Signal_require( s->s17, "shock_length", t );
     return s->s2;
 }
 
+#pragma endregion  // Signals and joint drivers
+
 }  // namespace
+
+#pragma region Outputs
 
 const char *const outputNames[outputCount] = { "along", "body_up", "arm_angle", "spin", "shock_length", "bArm.hub.pos.x", "bArm.hub.pos.z", "tire1.Fx", "tire1.Fz", "tire1.deflection", "tire1.camber" };
 
@@ -1463,9 +1544,15 @@ void outputs( const Model *model, double t, double values[] )
     values[10] = s.s25;
 }
 
+#pragma endregion  // Outputs
+
+#pragma region The model: build()
+
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.80694 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -1514,6 +1601,10 @@ void build( ChSystem &system, Model *model )
     model->bWheel->SetPos( ChVector3d( -3.81, 0, 0.415417 ) );
     system.AddBody( model->bWheel );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
     // lock: lock, world -> bGround
@@ -1549,6 +1640,10 @@ void build( ChSystem &system, Model *model )
     model->jSpin->SetName( "jSpin" );
     system.AddLink( model->jSpin );
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
     // Force elements, placed in the root frame, as assembled.
 
     model->loads = chrono_types::make_shared<ChLoadContainer>();
@@ -1567,6 +1662,10 @@ void build( ChSystem &system, Model *model )
     // damper: TSDA from p1 on bArm to p2 on bBody
     model->damper = chrono_types::make_shared<ShockLoad>( model->bArm, model->bBody, ChVector3d( -3.5674299999999994, 0, 0.4033266 ), ChVector3d( -3.5212782000000002, 0, 0.7648447999999999 ), Spring_1, Shock_1 );
     model->loads->Add( model->damper );
+
+    #pragma endregion  // Force elements
+
+    #pragma region Tires
 
     // tire1: tire, bWheel -> bGround. Its belt, whose y is the spin axis; then its sidewall and tread
     model->tire1_belt = chrono_types::make_shared<ChBody>();
@@ -1588,7 +1687,13 @@ void build( ChSystem &system, Model *model )
     model->tire1_tread = chrono_types::make_shared<TreadLoad>( tire0, patch0, "tire1" );
     model->loads->Add( model->tire1_sidewall );
     model->loads->Add( model->tire1_tread );
+
+    #pragma endregion  // Tires
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -1895,6 +2000,10 @@ void configureSolver( ChSystem &system )
     hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // jCart.disp.vel <- may ask for a position or speed the model isn't at,
@@ -1907,6 +2016,8 @@ void placeTires( Model *model )
 {
     static_cast<SidewallLoad &>( *model->tire1_sidewall ).place();
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace bump_rig
 
@@ -1940,6 +2051,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -2115,6 +2228,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jCart.disp", "jBody.disp", "jArm.angle", "jSpin.angle" };
 
@@ -2132,6 +2249,8 @@ const OmbdDescription description =
     4, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -2140,6 +2259,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -2306,3 +2427,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

@@ -27,17 +27,25 @@ namespace sliderCrank {
 // The model's parts, by their names in SliderCrank.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bCrank;
     std::shared_ptr<chrono::ChBody> bRod;
     std::shared_ptr<chrono::ChBody> bPiston;
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMotorRotationSpeed> jMain;  // revolute, world -> bCrank; driven at .vel
     std::shared_ptr<chrono::ChLinkMateGeneric> jCrank;  // spherical, bCrank -> bRod
     std::shared_ptr<chrono::ChLinkUniversal> jWrist;  // universal, bRod -> bPiston
     std::shared_ptr<chrono::ChLinkMateGeneric> jGuide;  // prismatic, world -> bPiston
+
+    #pragma endregion  // Kinematics: joints
 
     // Inputs and open ports, which the host writes before each step (D80, U22): none.
 };
@@ -78,6 +86,11 @@ void outputs( const Model *model, double t, double values[] );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; sliderCrank_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+// The rest is generated below:
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "sliderCrank_chrono.h"
 
@@ -96,23 +109,39 @@ namespace sliderCrank {
 
 namespace {
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma region Signals and joint drivers
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;  // crank_speed
-    ChVector3d s2;
-    double     s3;  // piston_x
+    double     s1;  // crank_speed: 31.41592653589793  -> jMain.angle.vel
+    ChVector3d s2;  // the position of a point on bPiston
+    double     s3;  // piston_x: #2's x  -> outputs()
 };
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
-    s->s1 = 31.41592653589793;
+    s->s1 = 31.41592653589793;  // crank_speed
     s->s2 = model->bPiston->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
-    s->s3 = s->s2.x();
+    s->s3 = s->s2.x();  // piston_x
 }
 
 // jMain.angle.vel <- #1
@@ -121,11 +150,15 @@ double Driver_0( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = 31.41592653589793;
+    s->s1 = 31.41592653589793;  // crank_speed
     return s->s1;
 }
 
+#pragma endregion  // Signals and joint drivers
+
 }  // namespace
+
+#pragma region Outputs
 
 const char *const outputNames[outputCount] = { "piston_x" };
 
@@ -136,9 +169,15 @@ void outputs( const Model *model, double t, double values[] )
     values[0] = s.s3;
 }
 
+#pragma endregion  // Outputs
+
+#pragma region The model: build()
+
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -171,6 +210,10 @@ void build( ChSystem &system, Model *model )
     model->bPiston->SetPos( ChVector3d( 0.25, 0, 0 ) );
     system.AddBody( model->bPiston );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
     // jMain: revolute, world -> bCrank; jMain.angle.vel <- #1
@@ -199,7 +242,13 @@ void build( ChSystem &system, Model *model )
     model->jGuide->Initialize( model->bPiston, model->world, ChFramed( ChVector3d( 0.25, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
     model->jGuide->SetName( "jGuide" );
     system.AddLink( model->jGuide );
+
+    #pragma endregion  // Kinematics: joints
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -502,6 +551,10 @@ void configureSolver( ChSystem &system )
     hht->SetStepControl( false );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // jMain.angle.vel <- may ask for a position or speed the model isn't at,
@@ -509,6 +562,8 @@ void start( ChSystem &system )
     // at zero, and the run lags by half a step (Unreal.md U21, Open).
     (void)system;
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace sliderCrank
 
@@ -542,6 +597,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -717,6 +774,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jMain.angle", "jGuide.disp" };
 
@@ -734,6 +795,8 @@ const OmbdDescription description =
     2, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -742,6 +805,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -891,3 +956,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

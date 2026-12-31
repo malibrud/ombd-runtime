@@ -219,8 +219,8 @@ unit 1
 147:42 PROPERTY inertia
 147:51 FUNCTION diag -> BUILTIN_FUNCTION
 150:3 SECTION tires
-152:5 DEFINITION frontTire : tire
-152:17 TYPE tire -> BUILTIN_TYPE
+152:5 DEFINITION frontTire : tire_ombd
+152:17 TYPE tire_ombd -> BUILTIN_TYPE
 153:7 PROPERTY pressure
 154:7 PROPERTY unloaded_radius
 155:7 PROPERTY section_width
@@ -235,7 +235,7 @@ unit 1
 160:9 PROPERTY damping
 162:7 PROPERTY tread
 162:16 PROPERTY shear_stiffness
-164:5 DEFINITION rearTire : tire
+164:5 DEFINITION rearTire : tire_ombd
 164:16 TYPE frontTire -> DEFINITION 152:5
 164:27 PROPERTY pressure
 167:3 SECTION forces
@@ -432,7 +432,7 @@ unit 1
 256:5 INSTANCE lf_brake : brake
 256:15 TYPE brake -> BUILTIN_TYPE
 256:26 PROPERTY capacity
-257:5 INSTANCE lf_tire : tire
+257:5 INSTANCE lf_tire : tire_ombd
 257:15 TYPE frontTire -> DEFINITION 152:5
 257:28 PROPERTY at
 257:32 REFERENCE lf_wheel -> VALUE 60:5
@@ -482,7 +482,7 @@ unit 1
 267:5 INSTANCE rf_brake : brake
 267:15 TYPE brake -> BUILTIN_TYPE
 267:26 PROPERTY capacity
-268:5 INSTANCE rf_tire : tire
+268:5 INSTANCE rf_tire : tire_ombd
 268:15 TYPE frontTire -> DEFINITION 152:5
 268:28 PROPERTY at
 268:32 REFERENCE rf_wheel -> VALUE 75:5
@@ -532,7 +532,7 @@ unit 1
 278:5 INSTANCE lr_brake : brake
 278:15 TYPE brake -> BUILTIN_TYPE
 278:26 PROPERTY capacity
-279:5 INSTANCE lr_tire : tire
+279:5 INSTANCE lr_tire : tire_ombd
 279:15 TYPE rearTire -> DEFINITION 164:5
 279:27 PROPERTY at
 279:31 REFERENCE lr_wheel -> VALUE 90:5
@@ -582,7 +582,7 @@ unit 1
 289:5 INSTANCE rr_brake : brake
 289:15 TYPE brake -> BUILTIN_TYPE
 289:26 PROPERTY capacity
-290:5 INSTANCE rr_tire : tire
+290:5 INSTANCE rr_tire : tire_ombd
 290:15 TYPE rearTire -> DEFINITION 164:5
 290:27 PROPERTY at
 290:31 REFERENCE rr_wheel -> VALUE 105:5

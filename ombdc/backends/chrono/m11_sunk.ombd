@@ -21,7 +21,7 @@ system m11_sunk {
     jRoad:  lock;
     jDown:  prismatic, at: (0, 0, 0.3), axis: [0, 0, 1];
     jSpin:  revolute,  at: (0, 0, 0.3), axis: [0, 1, 0];
-    little: tire {
+    little: tire_ombd {
       pressure:        150 kPa;
       unloaded_radius: 300 mm;
       section_width:   160 mm;

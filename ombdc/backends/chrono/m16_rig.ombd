@@ -74,7 +74,7 @@ system m16_rig {
   }
 
   tires {
-    tRig = tire {
+    tRig = tire_ombd {
       pressure:        20 psi;
       unloaded_radius: 18.15 in;
       section_width:   12.5 in;

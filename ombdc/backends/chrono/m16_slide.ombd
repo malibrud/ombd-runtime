@@ -46,7 +46,7 @@ system m16_slide {
   }
 
   tires {
-    tSoft = tire {
+    tSoft = tire_ombd {
       pressure:        80 kPa;
       unloaded_radius: 450 mm;
       section_width:   300 mm;
@@ -55,7 +55,7 @@ system m16_slide {
       sidewall: { stiffness: [| 3e6, 3e6, 4e5 N/m ; 1e8, 1e8, 1e8 N-m/rad |];  damping: [| 5e3, 5e3, 5e3 N-s/m ; 3e4, 3e4, 3e4 N-m-s/rad |]; }
       tread:    { shear_stiffness: [6e7, 5e7] N/m3; }
     }
-    tHollow = tire {                                     // stiff, so that the belt goes where the hub does
+    tHollow = tire_ombd {                                     // stiff, so that the belt goes where the hub does
       pressure:        80 kPa;
       unloaded_radius: 450 mm;
       section_width:   300 mm;

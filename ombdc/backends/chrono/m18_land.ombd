@@ -1,0 +1,75 @@
+// m18_land.ombd -- a test of the basic tire in a hard landing (Unreal.md U38), not an example.
+//
+// Two wheels, each under about a tonne on an upright guide, are dropped 0.4 m onto a road that slides
+// back at 10 m/s. `spins` is free, so the road spins it up from rest. `skids` is locked, and slides.
+// Each carries several times its rated load on the way down, and bounces.
+//
+// m18_check.cpp compares the bounces with a spring and damper, and the run with half the step.
+
+gravity: [0, 0, 0] m/s2;
+
+system m18_land {
+
+  units: m, kg;
+  axes: FLU;
+
+  points {
+    spins_c = (0, 0, 0.9);
+    skids_c = (0, 2, 0.9);
+  }
+
+  bodies {
+    bRoad   { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 0.8; } }
+    spins_k { mass: 950 kg;   cg: spins_c;  inertia: diag(50, 50, 50) kg-m2; }
+    spins_w { mass: 20 kg;    cg: spins_c;  inertia: diag(0.5, 1, 0.5) kg-m2; }
+    skids_k { mass: 950 kg;   cg: skids_c;  inertia: diag(50, 50, 50) kg-m2; }
+    skids_w { mass: 20 kg;    cg: skids_c;  inertia: diag(0.5, 1, 0.5) kg-m2; }
+  }
+
+  tires {
+    tRig = tire {
+      unloaded_radius: 0.5 m;
+      section_width:   0.3 m;
+      mass:            30 kg;
+      inertia:         diag(1, 2, 1) kg-m2;
+      rated_load:      10000 N;
+      vertical:        { stiffness: 400000 N/m;  damping: 2000 N-s/m; }
+    }
+  }
+
+  joints {
+    jRoad:   prismatic, at: (0, 0, 0), axis: [1, 0, 0];
+    spins_z: prismatic, at: spins_c, axis: [0, 0, 1];
+    spins_j: revolute,  at: spins_c, axis: [0, 1, 0];
+    spins_f: load,      at: spins_c;
+    spins:   tRig,      at: spins_c;
+    skids_z: prismatic, at: skids_c, axis: [0, 0, 1];
+    skids_j: revolute,  at: skids_c, axis: [0, 1, 0];
+    skids_f: load,      at: skids_c;
+    skids:   tRig,      at: skids_c;
+  }
+
+  assembly {
+    world <jRoad> bRoad;
+    world <spins_z> spins_k <spins_j> spins_w <spins> bRoad;
+    world <spins_f> spins_k;
+    world <skids_z> skids_k <skids_j> skids_w <skids> bRoad;
+    world <skids_f> skids_k;
+  }
+
+  drivers {
+    skids_j.angle.vel <- 0 rad/s;
+    jRoad.disp.vel <- -10 m/s;
+    spins_f.force  <- [0, 0, -9806.65] N;
+    skids_f.force  <- [0, 0, -9806.65] N;
+  }
+}
+
+simulation {
+  horizon: 2 s;
+  outputs {
+    update: 2 ms;
+    spins_z.disp.pos;  spins_z.disp.vel;  spins_j.angle.vel;  spins.Fx;  spins.Fz;
+    skids_z.disp.pos;  skids_z.disp.vel;  skids.Fx;  skids.Fz;
+  }
+}

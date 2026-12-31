@@ -52,7 +52,7 @@ system m11_slip {
   }
 
   tires {
-    tRig = tire {
+    tRig = tire_ombd {
       pressure:        240 kPa;
       unloaded_radius: 450 mm;
       section_width:   300 mm;
@@ -60,7 +60,7 @@ system m11_slip {
       sidewall: { stiffness: [| 1e9, 1e9, 1e9 N/m ; 1e8, 1e8, 1e8 N-m/rad |];  damping: [| 3e5, 3e5, 3e5 N-s/m ; 3e4, 3e4, 3e4 N-m-s/rad |]; }
       tread:    { shear_stiffness: [6e7, 5e7] N/m3;  mu_scale: 0.8; }
     }
-    tSoft = tire {
+    tSoft = tire_ombd {
       pressure:        240 kPa;
       unloaded_radius: 450 mm;
       section_width:   300 mm;

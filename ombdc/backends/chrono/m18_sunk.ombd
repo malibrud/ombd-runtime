@@ -1,0 +1,43 @@
+// m18_sunk.ombd -- a test of a basic tire that can't carry its load (Unreal.md U38), not an example.
+//
+// m11_sunk.ombd on a basic tire. Chrono's tire has no force at all once its wheel's center is under the
+// ground, so the wheel would fall on through it. The run must stop with an error instead.
+
+gravity: [0, 0, -9.81] m/s2;
+
+system m18_sunk {
+
+  units: m, kg;
+  axes: FLU;
+
+  bodies {
+    bRoad  { mass: 1000 kg;  cg: (0, 0, -1);  inertia: diag(100, 100, 100) kg-m2;  surface: { z: 0; mu: 0.9; } }
+    bLoad  { mass: 90000 kg;  cg: (0, 0, 0.3);  inertia: diag(900, 900, 900) kg-m2; }
+    bWheel { mass: 20 kg;  cg: (0, 0, 0.3);  inertia: diag(0.5, 0.8, 0.5) kg-m2; }
+  }
+
+  joints {
+    jRoad:  lock;
+    jDown:  prismatic, at: (0, 0, 0.3), axis: [0, 0, 1];
+    jSpin:  revolute,  at: (0, 0, 0.3), axis: [0, 1, 0];
+    little: tire {
+      unloaded_radius: 300 mm;
+      section_width:   160 mm;
+      mass:            5 kg;
+      inertia:         diag(0.2, 0.4, 0.2) kg-m2;
+      rated_load:      3000 N;
+      vertical:        { stiffness: 150000 N/m;  damping: 500 N-s/m; }
+      at:              (0, 0, 0.3);
+    }
+  }
+
+  assembly {
+    world <jRoad> bRoad;
+    world <jDown> bLoad <jSpin> bWheel <little> bRoad;
+  }
+}
+
+simulation {
+  horizon: 2 s;
+  outputs { update: 10 ms; little.Fz; little.loaded_radius; }
+}

@@ -49,6 +49,8 @@ struct Differential
 // The model's parts, by their names in hmmwv.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bGround;
@@ -80,6 +82,10 @@ struct Model
     std::shared_ptr<chrono::ChBody> rf_hub_case;
     std::shared_ptr<chrono::ChBody> lr_hub_case;
     std::shared_ptr<chrono::ChBody> rr_hub_case;
+
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
 
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> bGround
@@ -118,6 +124,10 @@ struct Model
     std::shared_ptr<chrono::ChLinkMateGeneric> fixed_8;  // lock, lr_bUpr -> lr_hub.case
     std::shared_ptr<chrono::ChLinkMateGeneric> fixed_9;  // lock, rr_bUpr -> rr_hub.case
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
     // Force elements: left body -> right.
     std::shared_ptr<chrono::ChLinkTSDA> lf_coil;  // TSDA, lf_bLCA -> bChassis
     std::shared_ptr<chrono::ChLinkTSDA> lf_shock;  // TSDA, lf_bLCA -> bChassis
@@ -130,11 +140,19 @@ struct Model
     std::shared_ptr<chrono::ChLoadCustomMultiple> engineMount;  // bushing, bChassis -> engine.case
     std::shared_ptr<chrono::ChLoadCustomMultiple> transMount;  // bushing, bChassis -> transfer.case
 
+    #pragma endregion  // Force elements
+
+    #pragma region Brakes
+
     // Brakes: wheel -> carrier.
     std::shared_ptr<chrono::ChLoadCustomMultiple> lf_brake;  // lf_bWhl -> lf_bUpr
     std::shared_ptr<chrono::ChLoadCustomMultiple> rf_brake;  // rf_bWhl -> rf_bUpr
     std::shared_ptr<chrono::ChLoadCustomMultiple> lr_brake;  // lr_bWhl -> lr_bUpr
     std::shared_ptr<chrono::ChLoadCustomMultiple> rr_brake;  // rr_bWhl -> rr_bUpr
+
+    #pragma endregion  // Brakes
+
+    #pragma region Tires
 
     // Tires: a hidden belt, the sidewall that hangs it on its wheel, and its tread on the ground.
     std::shared_ptr<chrono::ChBody> lf_tire_belt;
@@ -149,6 +167,10 @@ struct Model
     std::shared_ptr<chrono::ChBody> rr_tire_belt;
     std::shared_ptr<chrono::ChLoadCustomMultiple> rr_tire_sidewall;  // rr_bWhl -> the belt
     std::shared_ptr<chrono::ChLoadCustomMultiple> rr_tire_tread;  // the belt -> bGround
+
+    #pragma endregion  // Tires
+
+    #pragma region Powertrain
 
     // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
     std::shared_ptr<chrono::ChShaft> engine_crank;
@@ -180,8 +202,12 @@ struct Model
     std::shared_ptr<chrono::ChLoadCustomMultiple> converter;  // the torque converter between engine_crank and converter_turbine
     std::shared_ptr<chrono::ChLoadCustomMultiple> converter_lockup;  // the lock-up clutch between engine_crank and converter_turbine
 
+    #pragma endregion  // Powertrain
+
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    #pragma region Controllers
 
     // Controllers: what each holds between its samples, and how many it has taken.
     int shifter = 1;  // its gear
@@ -190,6 +216,8 @@ struct Model
 
     // Continuous pids: the integral of each is the speed of a shaft that is no part of the driveline.
     std::shared_ptr<chrono::ChShaft> idleGov;
+
+    #pragma endregion  // Controllers
 
     // Inputs, which the host writes before start() and before each step (D80, U22):
     // the model's open signals, dimensionless, held through the step.
@@ -242,6 +270,22 @@ void step( chrono::ChSystem &system, Model *model, double h );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; hmmwv_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the springs and dampers (ChLinkTSDA)
+//   the shafts (ChShaft)
+//   the fixed gears (ChShaftsGearbox)
+//   the differentials' gears (ChShaftsPlanetary)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the tires: Chrono::Vehicle has tires, but none with OMBD's law (U30)
+//   the bushings: Chrono's puts a moment on the model that nothing reacts (U24)
+//   the engine: its torque is a map over throttle and speed (U23)
+//   the torque converter: Chrono's has no curve for coasting (U26)
+//   the friction in brakes, clutches and shifting: Chrono's clutch never slips under this solver (U27),
+//     and its gearbox keeps the old speeds through a change of gear (U28)
+//   the controllers (U28, U29)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "hmmwv_chrono.h"
 
@@ -261,6 +305,15 @@ using namespace chrono;
 namespace hmmwv {
 
 namespace {
+
+#pragma region Tire model
+
+// OMBD's own tire (D86), and not one of Chrono's: a belt hung on the wheel by its
+// sidewall, and a tread of bristles that grip the ground. Its slip curves come out of
+// those parts, and it holds a parked vehicle on a slope. To Chrono it is one body
+// and two loads for each wheel. build() makes them.
+
+#pragma region Tire model: the contact patch
 
 // A number and its slopes, against the belt's place on the ground and its turn
 // there, three of each, and an insert's push. The tread's law below is written for
@@ -726,6 +779,10 @@ struct TirePatch
     }
 };
 
+#pragma endregion  // Tire model: the contact patch
+
+#pragma region Tire model: the sidewall
+
 // A tire (D86): a wheel, the hidden belt that carries its tread, and the ground.
 // The belt's y axis is its spin axis. Both loads read the tire's non-rotating
 // frame (D97): y along the spin axis, x forward along the ground, and z up from it.
@@ -804,6 +861,10 @@ struct SidewallLoad : public ChLoadCustomMultiple
         load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque ).eigen();
     }
 };
+
+#pragma endregion  // Tire model: the sidewall
+
+#pragma region Tire model: the tread
 
 // A tire's own measurements (D118, D240), in the wheel's contact frame: x is where
 // the wheel's plane meets the ground, z is out of the ground, and the origin is
@@ -1098,6 +1159,10 @@ struct TreadLoad : public ChLoadCustomMultiple
     }
 };
 
+#pragma endregion  // Tire model: the tread
+
+#pragma region Tire model: ground and tread data
+
 // lf_tire's profile: the map treadShape, m, from the offset to the drop in radius
 const double Tire_0_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.12065, -0.08889999999999999, -0.0508, 0, 0.0508, 0.08889999999999999, 0.12065, 0.14604999999999999, 0.15875 }, { 0.038099999999999995, 0.037592, 0.032004, 0.02286, 0.01397, 0, 0.01397, 0.02286, 0.032004, 0.037592, 0.038099999999999995 } };
 
@@ -1109,6 +1174,12 @@ const double Tire_2_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.1206
 
 // rr_tire's profile: the map treadShape, m, from the offset to the drop in radius
 const double Tire_3_profile[2][11] = { { -0.15875, -0.14604999999999999, -0.12065, -0.08889999999999999, -0.0508, 0, 0.0508, 0.08889999999999999, 0.12065, 0.14604999999999999, 0.15875 }, { 0.038099999999999995, 0.037592, 0.032004, 0.02286, 0.01397, 0, 0.01397, 0.02286, 0.032004, 0.037592, 0.038099999999999995 } };
+
+#pragma endregion  // Tire model: ground and tread data
+
+#pragma endregion  // Tire model
+
+#pragma region Curves and controller settings
 
 // lockupCtl's outputs, by its state: locked
 const double Fsm_2_outputs[2][1] =
@@ -1132,52 +1203,70 @@ double Pid_limit( const PidGains &g, double output )
 // idleGov: kp, ki, kd and its limits
 const PidGains Pid_1 = { 0.023873241463784303, 0.009549296585513721, 0, 0, 0.3 };
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma endregion  // Curves and controller settings
+
+#pragma region Signals and joint drivers
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;  // throttle
-    double     s2;  // brake
-    double     s3;  // steer
-    double     s4;
-    double     s5;
-    double     s6;
-    double     s7;  // rack_shift
-    double     s8;
-    double     s9;  // idle_target
-    double     s10;
-    double     s11;  // throttle_cmd
-    double     s12;
-    double     s13;
-    double     s14;
-    double     s15;
-    double     s16;
-    double     s17;  // sr
-    double     s18;
+    double     s1;  // throttle: the input throttle  -> lockupCtl.throttle
+    double     s2;  // brake: the input brake  -> lf_brake.cmd, rf_brake.cmd, lr_brake.cmd, rr_brake.cmd
+    double     s3;  // steer: the input steer
+    double     s4;  // shifter.gear  -> gearbox.gear
+    double     s5;  // lockupCtl.locked  -> converter.lockup
+    double     s6;  // -0.06095999999999999
+    double     s7;  // rack_shift: #6 * #3  -> jRack.disp.pos
+    double     s8;  // how fast engine_crank turns in engine.case, rad/s  -> idleGov.input
+    double     s9;  // idle_target: 83.7758040957278  -> idleGov.setpoint
+    double     s10;  // idleGov.output
+    double     s11;  // throttle_cmd: max( #1, #10 )  -> engine.throttle
+    double     s12;  // how fast converter_turbine turns in converter.case, rad/s  -> shifter.speed
+    double     s13;  // how fast converter_turbine turns in converter.case, rad/s
+    double     s14;  // how fast engine_crank turns in converter.case, rad/s
+    double     s15;  // #13 / #14
+    double     s16;  // 0
+    double     s17;  // sr: #15, or #16 where that is undefined  -> lockupCtl.sr
+    double     s18;  // how fast converter_turbine turns in converter.case, rad/s  -> lockupCtl.turbine
 };
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
-    s->s1 = model->throttle;
-    s->s2 = model->brake;
-    s->s3 = model->steer;
+    s->s1 = model->throttle;  // throttle
+    s->s2 = model->brake;  // brake
+    s->s3 = model->steer;  // steer
     s->s4 = model->shifter;
     s->s5 = Fsm_2_outputs[model->lockupCtl][0];
     s->s6 = -0.06095999999999999;
-    s->s7 = s->s6 * s->s3;
+    s->s7 = s->s6 * s->s3;  // rack_shift
     s->s8 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
-    s->s9 = 83.7758040957278;
+    s->s9 = 83.7758040957278;  // idle_target
     s->s10 = Pid_limit( Pid_1, Pid_1.kp * ( s->s9 - s->s8 ) + model->idleGov->GetPosDt() );
-    s->s11 = fmax( s->s1, s->s10 );
+    s->s11 = fmax( s->s1, s->s10 );  // throttle_cmd
     s->s12 = model->converter_turbine->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
     s->s13 = model->converter_turbine->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
     s->s14 = model->engine_crank->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
     s->s15 = s->s13 / s->s14;
     s->s16 = 0;
-    s->s17 = isfinite( s->s15 ) ? s->s15 : s->s16;
+    s->s17 = isfinite( s->s15 ) ? s->s15 : s->s16;  // sr
     s->s18 = model->converter_turbine->GetPosDt() - model->converter_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
 }
 
@@ -1187,11 +1276,15 @@ double Driver_0( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s3 = model->steer;
+    s->s3 = model->steer;  // steer
     s->s6 = -0.06095999999999999;
-    s->s7 = s->s6 * s->s3;
+    s->s7 = s->s6 * s->s3;  // rack_shift
     return s->s7;
 }
+
+#pragma endregion  // Signals and joint drivers
+
+#pragma region Force elements
 
 // A bushing (D62, D224): a copy of the mount's frame is fixed to each body as
 // assembled, and a spring and damper per axis hold the two copies together.
@@ -1256,6 +1349,12 @@ struct BushingLoad : public ChLoadCustomMultiple
     }
 };
 
+#pragma endregion  // Force elements
+
+#pragma region Powertrain and brakes
+
+#pragma region Powertrain: differentials
+
 // One of a differential's own shafts: massless, but Chrono ignores a zero (U23).
 std::shared_ptr<ChShaft> Differential_shaft( ChSystem &system, const std::string &name )
 {
@@ -1303,6 +1402,10 @@ void Differential_build( ChSystem &system, Differential *d, const std::string &n
     d->finalDrive    = Differential_gear( system, d->carrier, d->caseOutput, d->pinion, -1, 1, 1 / ratio );
     d->split         = Differential_gear( system, d->carrier, left, right, -2, 1, 1 );
 }
+
+#pragma endregion  // Powertrain: differentials
+
+#pragma region Powertrain: engine and torque converter
 
 // Where x falls in a strictly increasing grid: between entries *i and *j, a
 // fraction *f of the way along, and held at its ends (clamp).
@@ -1370,11 +1473,11 @@ double Engine_0( const Model *model, double t, double spin )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = model->throttle;
+    s->s1 = model->throttle;  // throttle
     s->s8 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
-    s->s9 = 83.7758040957278;
+    s->s9 = 83.7758040957278;  // idle_target
     s->s10 = Pid_limit( Pid_1, Pid_1.kp * ( s->s9 - s->s8 ) + model->idleGov->GetPosDt() );
-    s->s11 = fmax( s->s1, s->s10 );
+    s->s11 = fmax( s->s1, s->s10 );  // throttle_cmd
     return Map_lookup( rows, 2, columns, 9, values, s->s11, spin );
 }
 
@@ -1461,6 +1564,10 @@ const double Converter_0_capacity[2][4] = { { 0, 0.5, 0.75, 0.9 }, { 15, 15, 16,
 
 // converter's torque_ratio: the map tcTorqueRatio, dimensionless, over the speed ratio
 const double Converter_0_torque_ratio[2][5] = { { 0, 0.25, 0.5, 0.75, 1 }, { 2, 1.8, 1.5, 1.15, 1 } };
+
+#pragma endregion  // Powertrain: engine and torque converter
+
+#pragma region Powertrain: brakes, clutches and shifting
 
 // Dry friction, sticking or slipping (D75, D76). While it sticks, a stiff spring
 // and damper hold the two sides together; while it slips, it pulls with its whole
@@ -1685,7 +1792,7 @@ double Brake_0( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s2 = model->brake;
+    s->s2 = model->brake;  // brake
     return s->s2;
 }
 
@@ -1695,7 +1802,7 @@ double Brake_1( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s2 = model->brake;
+    s->s2 = model->brake;  // brake
     return s->s2;
 }
 
@@ -1705,7 +1812,7 @@ double Brake_2( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s2 = model->brake;
+    s->s2 = model->brake;  // brake
     return s->s2;
 }
 
@@ -1715,7 +1822,7 @@ double Brake_3( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s2 = model->brake;
+    s->s2 = model->brake;  // brake
     return s->s2;
 }
 
@@ -1753,6 +1860,12 @@ std::vector<StickSlip *> Model_frictions( const Model *model )
     return all;
 }
 
+#pragma endregion  // Powertrain: brakes, clutches and shifting
+
+#pragma endregion  // Powertrain and brakes
+
+#pragma region Controllers
+
 // A continuous pid's integral, solved along with the motion (D70, D235). It's the
 // speed of a shaft of unit inertia that is no part of the driveline, so this
 // torque is the rate that it grows at: ki times the error, but not while the
@@ -1772,6 +1885,7 @@ struct PidLoad : public ChLoadCustom
     Mode   mode  = GROWS;
     int    flips = 0;                        // the mode's changes in this step
     double time  = 0;
+    double from  = NAN;                      // when this step starts
     double rate  = 0;                        // ki times the error
     double full  = 0;                        // the integral that puts the output at the limit
 
@@ -1786,7 +1900,9 @@ struct PidLoad : public ChLoadCustom
     double pull( double integral ) const { return ( full - integral ) / 1e-6; }
 
     // Each of HHT's iterations gives a new state. Choose the mode there, once, so
-    // that its Jacobian and its rate agree on it.
+    // that its Jacobian and its rate agree on it. HHT also takes the rate where a step
+    // starts. AT_LIMIT's pull is huge until the integral is there, so nothing turns to
+    // it at that instant: an error that has jumped would throw the integral far off (U38).
     void Update( double t, UpdateFlags flags ) override
     {
         double error    = errorNow( model, t );
@@ -1799,13 +1915,17 @@ struct PidLoad : public ChLoadCustom
             flips = 0;
             time  = t;
         }
+        // Chrono updates everything, what is drawn too, only once a step is done.
+        if ( isnan( from ) || ( flags & UpdateFlags::VISUAL_ASSETS ) != UpdateFlags::NONE ) from = t;
+        bool starts = fabs( t - from ) <= 1e-9;
+        if ( starts ) flips = 0;
         if ( flips < 8 )                     // enough to settle, and it can't cycle for ever
         {
             Mode   was   = mode;
             double past  = side * ( integral - full );
             double needs = side * pull( integral );
-            if      ( mode == GROWS && past > 0 )   mode = AT_LIMIT;
-            else if ( mode == PAUSED && past < 0 )  mode = AT_LIMIT;
+            if      ( mode == GROWS && past > 0 )   mode = starts ? PAUSED : AT_LIMIT;
+            else if ( mode == PAUSED && past < 0 )  mode = starts ? GROWS : AT_LIMIT;
             else if ( mode == AT_LIMIT )            mode = needs < 0 ? PAUSED : needs > side * rate ? GROWS : AT_LIMIT;
             if ( mode != was ) flips++;
         }
@@ -1826,7 +1946,7 @@ double Pid_1_error( const Model *model, double t )
     (void)model;
     (void)t;
     s->s8 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
-    s->s9 = 83.7758040957278;
+    s->s9 = 83.7758040957278;  // idle_target
     return s->s9 - s->s8;
 }
 
@@ -1940,11 +2060,17 @@ double Controllers_next( const Model *model )
     return next;
 }
 
+#pragma endregion  // Controllers
+
 }  // namespace
+
+#pragma region The model: build()
 
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.80694 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -2185,6 +2311,10 @@ void build( ChSystem &system, Model *model )
     model->rr_hub_case->SetPos( ChVector3d( -4.301998, -0.9097009999999999, 0.755269 ) );
     system.AddBody( model->rr_hub_case );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
     // lock: lock, world -> bGround
@@ -2400,6 +2530,10 @@ void build( ChSystem &system, Model *model )
     model->fixed_9->SetName( "fixed" );
     system.AddLink( model->fixed_9 );
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
     // Force elements, placed in the root frame, as assembled.
 
     model->loads = chrono_types::make_shared<ChLoadContainer>();
@@ -2500,6 +2634,10 @@ void build( ChSystem &system, Model *model )
         ChVector3d( 10507.610114788582, 10507.610114788582, 10507.610114788582 ) /* N s/m */,
         ChVector3d( 169.47724354142503, 169.47724354142503, 169.47724354142503 ) /* N m s/rad */ );
     model->loads->Add( model->transMount );
+
+    #pragma endregion  // Force elements
+
+    #pragma region Powertrain
 
     // The driveline: shafts, the bodies that turn with them, gears and engines.
 
@@ -2669,6 +2807,10 @@ void build( ChSystem &system, Model *model )
     model->gearbox = chrono_types::make_shared<GearLoad>( model, model->converter_turbine, model->gearbox_output, case0, 1500 /* N m */, Gear_0 );
     model->loads->Add( model->gearbox );
 
+    #pragma endregion  // Powertrain
+
+    #pragma region Brakes
+
     // lf_brake: brake, lf_bWhl -> lf_bUpr, about this axis of the wheel, up to its capacity
     model->lf_brake = chrono_types::make_shared<BrakeLoad>( model, model->lf_bWhl, model->lf_bUpr, ChVector3d( 0, 1, 0 ), 3999.6629475776303 /* N m */, Brake_0 );
     model->loads->Add( model->lf_brake );
@@ -2684,6 +2826,10 @@ void build( ChSystem &system, Model *model )
     // rr_brake: brake, rr_bWhl -> rr_bUpr, about this axis of the wheel, up to its capacity
     model->rr_brake = chrono_types::make_shared<BrakeLoad>( model, model->rr_bWhl, model->rr_bUpr, ChVector3d( 0, 1, 0 ), 3999.6629475776303 /* N m */, Brake_3 );
     model->loads->Add( model->rr_brake );
+
+    #pragma endregion  // Brakes
+
+    #pragma region Tires
 
     // lf_tire: tire, lf_bWhl -> bGround. Its belt, whose y is the spin axis; then its sidewall and tread
     model->lf_tire_belt = chrono_types::make_shared<ChBody>();
@@ -2769,13 +2915,23 @@ void build( ChSystem &system, Model *model )
     model->loads->Add( model->rr_tire_sidewall );
     model->loads->Add( model->rr_tire_tread );
 
+    #pragma endregion  // Tires
+
+    #pragma region Controllers
+
     // idleGov: its integral is this shaft's speed
     model->idleGov = chrono_types::make_shared<ChShaft>();
     model->idleGov->SetName( "idleGov" );
     model->idleGov->SetInertia( 1 );
     system.AddShaft( model->idleGov );
     model->loads->Add( chrono_types::make_shared<PidLoad>( model, model->idleGov, Pid_1, Pid_1_error ) );
+
+    #pragma endregion  // Controllers
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -3082,6 +3238,10 @@ void configureSolver( ChSystem &system )
     hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting and stepping
+
 void start( ChSystem &system )
 {
     // jRack.disp.pos <- may ask for a position or speed the model isn't at,
@@ -3112,6 +3272,8 @@ void step( ChSystem &system, Model *model, double h )
     }
     system.DoStepDynamics( end - t );
 }
+
+#pragma endregion  // Chrono: starting and stepping
 
 }  // namespace hmmwv
 
@@ -3146,6 +3308,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -3321,6 +3485,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jRack.disp", "lf_jUCA.angle", "lf_jLCA.angle", "lf_jSpin.angle", "rf_jUCA.angle", "rf_jLCA.angle", "rf_jSpin.angle", "lr_jUCA.angle", "lr_jLCA.angle", "lr_jSpin.angle", "rr_jUCA.angle", "rr_jLCA.angle", "rr_jSpin.angle" };
 
@@ -3340,6 +3508,8 @@ const OmbdDescription description =
     13, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -3348,6 +3518,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -3602,3 +3774,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

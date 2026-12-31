@@ -37,7 +37,7 @@ system m16_free {
   }
 
   tires {
-    tSmall = tire {
+    tSmall = tire_ombd {
       pressure:        150 kPa;
       unloaded_radius: 400 mm;
       section_width:   200 mm;

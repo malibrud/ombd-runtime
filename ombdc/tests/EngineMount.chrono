@@ -27,16 +27,28 @@ namespace engineMount {
 // The model's parts, by their names in EngineMount.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> engine_case;
 
+    #pragma endregion  // Bodies
+
+    #pragma region Force elements
+
     // Force elements: left body -> right.
     std::shared_ptr<chrono::ChLoadCustomMultiple> mount;  // bushing, world -> engine.case
+
+    #pragma endregion  // Force elements
+
+    #pragma region Powertrain
 
     // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
     std::shared_ptr<chrono::ChShaft> engine_crank;
     std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
+
+    #pragma endregion  // Powertrain
 
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
@@ -82,6 +94,14 @@ void outputs( const Model *model, double t, double values[] );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; engineMount_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies, and the time stepping (HHT)
+//   the shafts (ChShaft)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the bushings: Chrono's puts a moment on the model that nothing reacts (U24)
+//   the engine: its torque is a map over throttle and speed (U23)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "engineMount_chrono.h"
 
@@ -99,33 +119,49 @@ namespace engineMount {
 
 namespace {
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma region Signals
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;  // throttle
-    ChVector3d s2;
-    double     s3;  // height
-    ChVector3d s4;
-    double     s5;
-    double     s6;
-    ChVector3d s7;
-    double     s8;
-    ChVector3d s9;
-    double     s10;
-    double     s11;
-    double     s12;  // roll
-    double     s13;  // speed
+    double     s1;  // throttle: the input throttle  -> engine.throttle
+    ChVector3d s2;  // the position of a point on engine.case
+    double     s3;  // height: #2's z  -> outputs()
+    ChVector3d s4;  // the position of a point on engine.case
+    double     s5;  // #4's z
+    double     s6;  // #5 - #3
+    ChVector3d s7;  // the position of a point on engine.case
+    double     s8;  // #7's y
+    ChVector3d s9;  // the position of a point on engine.case
+    double     s10;  // #9's y
+    double     s11;  // #8 - #10
+    double     s12;  // roll: atan2( #6, #11 )  -> outputs()
+    double     s13;  // speed: how fast engine_crank turns in engine.case, rad/s  -> outputs()
 };
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
-    s->s1 = model->throttle;
+    s->s1 = model->throttle;  // throttle
     s->s2 = model->engine_case->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
-    s->s3 = s->s2.z();
+    s->s3 = s->s2.z();  // height
     s->s4 = model->engine_case->TransformPointLocalToParent( ChVector3d( 0, 1, 0 ) );
     s->s5 = s->s4.z();
     s->s6 = s->s5 - s->s3;
@@ -134,9 +170,13 @@ void Signals_evaluate( const Model *model, double t, Signals *s )
     s->s9 = model->engine_case->TransformPointLocalToParent( ChVector3d( 0, 0, 0 ) );
     s->s10 = s->s9.y();
     s->s11 = s->s8 - s->s10;
-    s->s12 = atan2( s->s6, s->s11 );
-    s->s13 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s12 = atan2( s->s6, s->s11 );  // roll
+    s->s13 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );  // speed
 }
+
+#pragma endregion  // Signals
+
+#pragma region Force elements
 
 // A bushing (D62, D224): a copy of the mount's frame is fixed to each body as
 // assembled, and a spring and damper per axis hold the two copies together.
@@ -200,6 +240,12 @@ struct BushingLoad : public ChLoadCustomMultiple
         load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque + rightArm.Cross( force ) ).eigen();
     }
 };
+
+#pragma endregion  // Force elements
+
+#pragma region Powertrain and brakes
+
+#pragma region Powertrain: engine
 
 // Where x falls in a strictly increasing grid: between entries *i and *j, a
 // fraction *f of the way along, and held at its ends (clamp).
@@ -267,11 +313,17 @@ double Engine_0( const Model *model, double t, double spin )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = model->throttle;
+    s->s1 = model->throttle;  // throttle
     return Map_lookup( rows, 2, columns, 2, values, s->s1, spin );
 }
 
+#pragma endregion  // Powertrain: engine
+
+#pragma endregion  // Powertrain and brakes
+
 }  // namespace
+
+#pragma region Outputs
 
 const char *const outputNames[outputCount] = { "height", "roll", "speed" };
 
@@ -284,9 +336,15 @@ void outputs( const Model *model, double t, double values[] )
     values[2] = s.s13;
 }
 
+#pragma endregion  // Outputs
+
+#pragma region The model: build()
+
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -303,6 +361,10 @@ void build( ChSystem &system, Model *model )
     model->engine_case->SetPos( ChVector3d( 0, 0, 0 ) );
     system.AddBody( model->engine_case );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Force elements
+
     // Force elements, placed in the root frame, as assembled.
 
     model->loads = chrono_types::make_shared<ChLoadContainer>();
@@ -316,6 +378,10 @@ void build( ChSystem &system, Model *model )
         ChVector3d( 30, 40, 40 ) /* N m s/rad */ );
     model->loads->Add( model->mount );
 
+    #pragma endregion  // Force elements
+
+    #pragma region Powertrain
+
     // The driveline: shafts, the bodies that turn with them, gears and engines.
 
     // engine.crank
@@ -327,7 +393,13 @@ void build( ChSystem &system, Model *model )
     // engine: its torque on engine_crank, and the reaction on engine.case
     model->engine = chrono_types::make_shared<EngineLoad>( model, model->engine_crank, model->engine_case, ChVector3d( 1, 0, 0 ), Engine_0 );
     model->loads->Add( model->engine );
+
+    #pragma endregion  // Powertrain
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -630,6 +702,10 @@ void configureSolver( ChSystem &system )
     hht->SetStepControl( false );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // Chrono's acceleration-level assembly finds them by finite differences,
@@ -647,6 +723,8 @@ void start( ChSystem &system )
     system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
     system.StateScatterAcceleration( a );
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace engineMount
 
@@ -681,6 +759,8 @@ struct OmbdInstance
 
 namespace {
 
+#pragma region What the model has
+
 const char *const inputNames[] = { "throttle" };
 
 const OmbdDescription description =
@@ -697,6 +777,8 @@ const OmbdDescription description =
     0, nullptr,  // one-DOF joints: none
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -705,6 +787,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -833,3 +917,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

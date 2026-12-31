@@ -343,6 +343,20 @@ static IrCase irCases[] =
       "tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) pressure 240000 radius 0.45 width 0.3 belt mass 18 spin 3 turn 1.5 shear 6 5 mu scale 1.5 "
       "stiffness (1 2 3) ; (4 5 6) damping (0 1 2) ; (3 4 5) profile round" },
 
+    // a basic tire (D251): its defaults (D253, D255, D261), and its mass in its wheel's (D263)
+    { TEST_BASIC_RIG( "", "x = t.camber;" ) "\nsimulation { outputs { x; } }",
+      "body 2 w system 0 mass 8 cg (0 0.30000000000000004 0.45) inertia (2.24 0 0) (0 3 0) (0 0 2.24)\n"
+      "basic tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) radius 0.5 width 0.3 mass 2 spin 2 turn 1 rated load 10000 stiffness 200000 damping 1000 rolling resistance 0.01\n"
+      "  forward stiffness 13 10 peak 1.2 1 sliding 0.84 0.7 peak slip 0.23076923076923078 0.25 sliding slip 1 1\n"
+      "  side stiffness 8.4 7 peak 1.05 1 sliding 0.9450000000000001 0.9 peak slip 0.3125 0.35714285714285715 sliding slip 1 1 trail 0.0425 0.06 trail slip 0.375 0.42857142857142855\n"
+      "signal 1 x = t.camber : scalar A" },
+    // numbers of its own, measured where mu was 0.5 (D257): peaks, slidings and slips are kept for a mu of 1, and stiffness and trail as given
+    { TEST_BASIC_RIG( "test_mu: 0.5; rolling_resistance: 0; longitudinal: { stiffness: [8, 4]; peak: [0.5, 0.4]; peak_slip: [0.25, 0.5]; } "
+                      "lateral: { sliding: [0.25, 0.25]; sliding_slip: [0.5, 1]; trail: [10, 20] mm; trail_slip: [0.25, 0.5]; } ", "" ),
+      "basic tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) radius 0.5 width 0.3 mass 2 spin 2 turn 1 rated load 10000 stiffness 200000 damping 1000 rolling resistance 0\n"
+      "  forward stiffness 8 4 peak 1 0.8 sliding 0.7 0.5599999999999999 peak slip 0.5 1 sliding slip 1 1\n"
+      "  side stiffness 8.4 7 peak 1.05 1 sliding 0.5 0.5 peak slip 0.3125 0.35714285714285715 sliding slip 1 2 trail 0.01 0.02 trail slip 0.5 1" },
+
     // a run-flat insert (D247): straight past the end of its curve, or held there
     { TEST_TIRE_RIG( "q = map { in deflection: [0, 100, 120] mm; out force: [0, 0, 5] kN; edges: extrapolate; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ),
       "tire 0 t w -> surface 0 center (0 0 0.45) axis (0 1 0) pressure 240000 radius 0.45 width 0.3 belt mass 18 spin 3 turn 1.5 shear 6 5 mu scale 1 "
@@ -594,42 +608,53 @@ static IrErrorCase irErrorCases[] =
     { "system s {\nunits: m, kg, s;\naxes: FLU;\nu: open;\n}\nsimulation {\nu <- c.output;\nc: pid { kp: 1; ki: 2; kd: 0; update: continuous; }\nc.input <- u;\nc.setpoint <- 1;\n}", 9, 12, "'u' depends on itself at the same instant; a loop needs a state in it, as a sampled controller or a body's speed is (§3.9, D84)" },
 
     // tires, the ground and planar joints (D96, D237-D239)
-    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.5)", TEST_TIRE, "" ), 4, 15,
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.5)", TEST_TIRE, "" ), 4, 20,
       "the 'at:' of the tire 't' is 0.05 m off its wheel's spin axis, and must be on it (§4.9, D97)" },
     { TEST_TIRE_RIG( "", "surface: { z: 0; mu: -1; }", "(0, 0, 0.45)", TEST_TIRE, "" ), 2, 92,
       "a surface's 'mu' must not be negative (§4.10)" },
-    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", "pressure: 0 kPa; unloaded_radius: 450 mm; section_width: 300 mm; " TEST_TIRE_BELT TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 39,
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", "pressure: 0 kPa; unloaded_radius: 450 mm; section_width: 300 mm; " TEST_TIRE_BELT TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 44,
       "a tire's 'pressure' must be positive (§4.9)" },
     { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", "pressure: 240 kPa; unloaded_radius: 100 mm; section_width: 300 mm; " TEST_TIRE_BELT TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 1,
       "the tire 't' has no 'profile:', so its tread is a half-circle as wide as the tire, and its radius is less than half its width (§4.9, D237)" },
-    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE "belt: { mass: 18 kg; inertia: diag(1.5, 3, 1.6) kg-m2; } " TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 126,
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE "belt: { mass: 18 kg; inertia: diag(1.5, 3, 1.6) kg-m2; } " TEST_TIRE_WALL TEST_TIRE_TREAD, "" ), 4, 131,
       "a tire's belt spins about its own y, so its inertia is diag(a, b, a), with a and b positive (§4.9, D154)" },
-    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT "sidewall: { stiffness: [| 1 0 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } " TEST_TIRE_TREAD, "" ), 4, 176,
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT "sidewall: { stiffness: [| 1 0 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } " TEST_TIRE_TREAD, "" ), 4, 181,
       "all six of a sidewall's stiffnesses must be positive: nothing else holds the belt to its wheel (§4.9, D86)" },
-    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT "sidewall: { stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 -1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } " TEST_TIRE_TREAD, "" ), 4, 218,
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT "sidewall: { stiffness: [| 1 2 3 N/m ; 4 5 6 N-m/rad |]; damping: [| 0 -1 2 N-s/m ; 3 4 5 N-m-s/rad |]; } " TEST_TIRE_TREAD, "" ), 4, 223,
       "a sidewall's damping must not be negative (§4.9)" },
-    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5, 4] N/m3; } ", "" ), 4, 283,
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5, 4] N/m3; } ", "" ), 4, 288,
       "'shear_stiffness' takes two, [along, across] the tread (§4.9, D113)" },
-    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 0] N/m3; } ", "" ), 4, 283,
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 0] N/m3; } ", "" ), 4, 288,
       "both of a tread's shear stiffnesses must be positive (§4.9, D113)" },
-    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5] N/m3; mu_scale: 0; } ", "" ), 4, 306,
+    { TEST_TIRE_RIG( "", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE_SIZE TEST_TIRE_BELT TEST_TIRE_WALL "tread: { shear_stiffness: [6, 5] N/m3; mu_scale: 0; } ", "" ), 4, 311,
       "a tire's 'mu_scale' must be positive (§4.9)" },
-    { TEST_TIRE_RIG( "q = map { in y: [-100, 150] mm; out drop: [0, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
+    { TEST_TIRE_RIG( "q = map { in y: [-100, 150] mm; out drop: [0, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 312,
       "the 'y' of a tire's profile runs over exactly its 'section_width', from minus half of it to plus half, and that of 'q' doesn't (§4.9, D111)" },
-    { TEST_TIRE_RIG( "q = map { in y: [-150, 150] mm; out drop: [0, -1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
+    { TEST_TIRE_RIG( "q = map { in y: [-150, 150] mm; out drop: [0, -1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 312,
       "the 'drop' of a tire's profile is from 0 to less than its 'unloaded_radius', and entry 2 of 'q' isn't (§4.9, D111)" },
-    { TEST_TIRE_RIG( "q = map { in y: [-150, 150] mm; out drop: [2, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 307,
+    { TEST_TIRE_RIG( "q = map { in y: [-150, 150] mm; out drop: [2, 1] mm; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "profile: q; ", "" ), 5, 312,
       "the 'drop' of a tire's profile reaches 0 somewhere, at its 'unloaded_radius', and that of 'q' doesn't (§4.9, D111)" },
-    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; out force: [1, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; out force: [1, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 311,
       "a tire's insert pushes with nothing until the tire is squashed, and that of 'q' has a 'force' at 0 'deflection' (§4.9, D247)" },
-    { TEST_TIRE_RIG( "q = map { in deflection: [-10, 10] mm; out force: [0, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+    { TEST_TIRE_RIG( "q = map { in deflection: [-10, 10] mm; out force: [0, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 311,
       "a tire's insert pushes with nothing until the tire is squashed, and that of 'q' has a 'force' at 0 'deflection' (§4.9, D247)" },
-    { TEST_TIRE_RIG( "q = map { in deflection: [50, 100] mm; out force: [2, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+    { TEST_TIRE_RIG( "q = map { in deflection: [50, 100] mm; out force: [2, 5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 311,
       "a tire's insert pushes with nothing until the tire is squashed, and that of 'q' has a 'force' at 0 'deflection' (§4.9, D247)" },
-    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; out force: [0, -5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 100] mm; out force: [0, -5] N; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 311,
       "a tire's insert only pushes back, so its 'force' is never negative, and that of 'q' is somewhere (§4.9, D247)" },
-    { TEST_TIRE_RIG( "q = map { in deflection: [0, 50, 100] mm; out force: [0, 5, 4] N; edges: extrapolate; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 306,
+    { TEST_TIRE_RIG( "q = map { in deflection: [0, 50, 100] mm; out force: [0, 5, 4] N; edges: extrapolate; }\n", TEST_GROUND, "(0, 0, 0.45)", TEST_TIRE "insert: q; ", "" ), 5, 311,
       "a tire's insert only pushes back, so its 'force' is never negative, and that of 'q' is somewhere (§4.9, D247)" },
+    // the basic tire (D256, D257, D259, D260)
+    { TEST_BASIC_RIG( "lateral: { peak: [1, 0.8, 0.7]; } ", "" ), 4, 46, "'peak' takes two, [at half the rated load, at the rated load] (§4.9, D256)" },
+    { TEST_BASIC_RIG( "lateral: { peak: [1, 0]; } ", "" ), 4, 46, "both of a tire's 'peak' must be positive (§4.9, D256)" },
+    { TEST_BASIC_RIG( "test_mu: 0; ", "" ), 4, 38, "a tire's 'test_mu' must be positive (§4.9)" },
+    { TEST_BASIC_RIG( "rolling_resistance: -1; ", "" ), 4, 49, "a tire's 'rolling_resistance' must not be negative (§4.9, D259)" },
+    { TEST_BASIC_RIG( "lateral: { sliding: [0.5, 1.5]; } ", "" ), 4, 49,
+      "the numbers of the tire 't' conflict at its rated load: its sideways 'sliding' is above its 'peak', 1.5 and 1 (§4.9, D260)" },
+    { TEST_BASIC_RIG( "longitudinal: { peak_slip: [0.1, 0.5]; } ", "" ), 4, 56,
+      "the numbers of the tire 't' conflict at half its rated load: its forward 'peak_slip' is 0.1, and must be at least 2 * peak / stiffness, 0.1846, or the curve would have to start stiffer than its 'stiffness' (§4.9, D260)" },
+    { TEST_BASIC_RIG( "longitudinal: { sliding_slip: [0.1, 0.5]; } ", "" ), 4, 59,
+      "the numbers of the tire 't' conflict at half its rated load: its forward 'sliding_slip' is below its 'peak_slip', 0.1 and 0.2308 (§4.9, D260)" },
     { "system s { units: m, kg, s; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\np: planar, at: (0, 0, 0), normal: [0, 0, 1], axis: [1, 0, 1];\nassembly { world <p> a; }\n}", 3, 52,
       "a planar joint's 'axis' lies in its plane, perpendicular to 'normal' (§4.3, D96)" },
     { "system s { units: m, kg, s; axes: FLU;\nbodies { a { mass: 1 kg; cg: (0, 0, 0) m; inertia: diag(1, 1, 1) kg-m2; } }\np: planar, at: (0, 0, 0), normal: [0, 0, 0], axis: [1, 0, 1];\nassembly { world <p> a; }\n}", 3, 35,

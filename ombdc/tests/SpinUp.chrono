@@ -30,16 +30,26 @@ namespace spinUp {
 // The model's parts, by their names in SpinUp.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bWheel;
     std::shared_ptr<chrono::ChBody> engine_case;
     std::shared_ptr<chrono::ChBody> gearbox_case;
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> engine.case
     std::shared_ptr<chrono::ChLinkMateGeneric> fixed;  // lock, engine.case -> gearbox.case
     std::shared_ptr<chrono::ChLinkMateGeneric> jBearing;  // revolute, world -> bWheel
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Powertrain
 
     // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
     std::shared_ptr<chrono::ChShaft> engine_crank;
@@ -47,6 +57,8 @@ struct Model
     std::shared_ptr<chrono::ChShaftBodyRotation> gearbox_output_bWheel;  // gearbox_output turns with bWheel
     std::shared_ptr<chrono::ChShaftsGearbox> gearbox;  // in 2: engine_crank -> gearbox_output
     std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
+
+    #pragma endregion  // Powertrain
 
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
@@ -92,6 +104,14 @@ void outputs( const Model *model, double t, double values[] );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; spinUp_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the shafts (ChShaft)
+//   the fixed gears (ChShaftsGearbox)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the engine: its torque is a map over throttle and speed (U23)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "spinUp_chrono.h"
 
@@ -108,6 +128,8 @@ using namespace chrono;
 namespace spinUp {
 
 namespace {
+
+#pragma region Kinematics: reading joints
 
 enum Level
 {
@@ -159,24 +181,48 @@ double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool
     }
 }
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma endregion  // Kinematics: reading joints
+
+#pragma region Signals
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;  // throttle
-    double     s2;  // engine_speed
-    double     s3;  // wheel_speed
+    double     s1;  // throttle: the input throttle  -> engine.throttle
+    double     s2;  // engine_speed: how fast engine_crank turns in engine.case, rad/s  -> outputs()
+    double     s3;  // wheel_speed: jBearing.angle.vel  -> outputs()
 };
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
-    s->s1 = model->throttle;
-    s->s2 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
-    s->s3 = dof( *model->jBearing, *model->world, *model->bWheel, true, LEVEL_VEL );
+    s->s1 = model->throttle;  // throttle
+    s->s2 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );  // engine_speed
+    s->s3 = dof( *model->jBearing, *model->world, *model->bWheel, true, LEVEL_VEL );  // wheel_speed
 }
+
+#pragma endregion  // Signals
+
+#pragma region Powertrain and brakes
+
+#pragma region Powertrain: engine
 
 // Where x falls in a strictly increasing grid: between entries *i and *j, a
 // fraction *f of the way along, and held at its ends (clamp).
@@ -244,11 +290,17 @@ double Engine_0( const Model *model, double t, double spin )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = model->throttle;
+    s->s1 = model->throttle;  // throttle
     return Map_lookup( rows, 2, columns, 2, values, s->s1, spin );
 }
 
+#pragma endregion  // Powertrain: engine
+
+#pragma endregion  // Powertrain and brakes
+
 }  // namespace
+
+#pragma region Outputs
 
 const char *const outputNames[outputCount] = { "engine_speed", "wheel_speed" };
 
@@ -260,9 +312,15 @@ void outputs( const Model *model, double t, double values[] )
     values[1] = s.s3;
 }
 
+#pragma endregion  // Outputs
+
+#pragma region The model: build()
+
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -295,6 +353,10 @@ void build( ChSystem &system, Model *model )
     model->gearbox_case->SetPos( ChVector3d( 0.5, 0, 0 ) );
     system.AddBody( model->gearbox_case );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
     // lock: lock, world -> engine.case
@@ -314,6 +376,10 @@ void build( ChSystem &system, Model *model )
     model->jBearing->Initialize( model->bWheel, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
     model->jBearing->SetName( "jBearing" );
     system.AddLink( model->jBearing );
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Powertrain
 
     // The driveline: shafts, the bodies that turn with them, gears and engines.
 
@@ -347,7 +413,13 @@ void build( ChSystem &system, Model *model )
     // engine: its torque on engine_crank, and the reaction on engine.case
     model->engine = chrono_types::make_shared<EngineLoad>( model, model->engine_crank, model->engine_case, ChVector3d( 1, 0, 0 ), Engine_0 );
     model->loads->Add( model->engine );
+
+    #pragma endregion  // Powertrain
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -650,6 +722,10 @@ void configureSolver( ChSystem &system )
     hht->SetStepControl( false );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // Chrono's acceleration-level assembly finds them by finite differences,
@@ -667,6 +743,8 @@ void start( ChSystem &system )
     system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
     system.StateScatterAcceleration( a );
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace spinUp
 
@@ -700,6 +778,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -875,6 +955,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jBearing.angle" };
 
@@ -894,6 +978,8 @@ const OmbdDescription description =
     1, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -902,6 +988,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -1043,3 +1131,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

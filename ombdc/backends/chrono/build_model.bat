@@ -22,6 +22,8 @@ rem  for chrono_rt_bench; keep the two in step. /arch:AVX2 is the one that
 rem  matters: it changes Eigen's alignment, and Eigen types cross the DLL
 rem  boundary.
 rem
+rem  A model with one of Chrono::Vehicle's tires (U38) links Chrono_vehicle too.
+rem
 rem  CHRONO_ROOT  the Chrono install (default C:\dev\chrono); Release libraries only
 rem  EIGEN3_DIR   the Eigen it was built with (default C:\dev\eigen-5.0.0)
 rem
@@ -89,15 +91,24 @@ if /i "%~2"=="static" (
 )
 if not exist "%OBJDIR%" mkdir "%OBJDIR%"
 
+rem  Chrono_core.dll and what it loads from Chrono's bin (checked with dumpbin /dependents), and
+rem  for a model that includes Chrono::Vehicle, Chrono_vehicle.dll and what that loads.
+set LIBS="%CHRONO_ROOT%\lib\Chrono_core.lib"
+set DLLS=Chrono_core.dll yaml-cpp.dll
+findstr /c:"chrono_vehicle/" "%BASE%_chrono.h" >nul
+if not errorlevel 1 (
+    set LIBS=%LIBS% "%CHRONO_ROOT%\lib\Chrono_vehicle.lib"
+    set DLLS=%DLLS% Chrono_vehicle.dll Chrono_fsi.dll Chrono_fsisph.dll
+)
+
 echo === %NAME% %~2 ===
-cl %FLAGS% %MODE% /Fo"%OBJDIR%\\" %SOURCES% /link "%CHRONO_ROOT%\lib\Chrono_core.lib"
+cl %FLAGS% %MODE% /Fo"%OBJDIR%\\" %SOURCES% /link %LIBS%
 if errorlevel 1 (
     echo build_model: %NAME% FAILED
     exit /b 1
 )
 
-rem  Chrono_core.dll and what it loads from Chrono's bin (checked with dumpbin /dependents).
-for %%d in (Chrono_core.dll yaml-cpp.dll) do (
+for %%d in (%DLLS%) do (
     copy /y "%CHRONO_ROOT%\bin\%%d" "%OUTDIR%" >nul
     if errorlevel 1 (
         echo build_model: can't copy %%d

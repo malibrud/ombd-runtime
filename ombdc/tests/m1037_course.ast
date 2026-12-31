@@ -1142,8 +1142,8 @@
           147:5 DEFINITION
             147:5 NAME 'allTires'
             147:16 TYPED_BLOCK
-              147:16 NAME 'tire'
-              147:21 BLOCK
+              147:16 NAME 'tire_ombd'
+              147:26 BLOCK
                 148:7 DECLARATION
                   148:7 NAME 'pressure'
                   148:24 ITEMS

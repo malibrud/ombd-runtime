@@ -30,17 +30,31 @@ namespace clutchBrake {
 // The model's parts, by their names in ClutchBrake.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bDrive;
     std::shared_ptr<chrono::ChBody> bDriven;
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMotorRotationTorque> jDrive;  // revolute, world -> bDrive; driven at .torque
     std::shared_ptr<chrono::ChLinkMateGeneric> jDriven;  // revolute, world -> bDriven
 
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Brakes
+
     // Brakes: wheel -> carrier.
     std::shared_ptr<chrono::ChLoadCustomMultiple> disc;  // bDriven -> world
+
+    #pragma endregion  // Brakes
+
+    #pragma region Powertrain
 
     // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
     std::shared_ptr<chrono::ChShaft> plate_a;
@@ -48,6 +62,8 @@ struct Model
     std::shared_ptr<chrono::ChShaftBodyRotation> plate_a_bDrive;  // plate_a turns with bDrive
     std::shared_ptr<chrono::ChShaftBodyRotation> plate_b_bDriven;  // plate_b turns with bDriven
     std::shared_ptr<chrono::ChLoadCustomMultiple> plate;  // the clutch between plate_a and plate_b
+
+    #pragma endregion  // Powertrain
 
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
@@ -97,6 +113,13 @@ void outputs( const Model *model, double t, double values[] );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; clutchBrake_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the shafts (ChShaft)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the friction in brakes, clutches and shifting: Chrono's clutch never slips under this solver (U27)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "clutchBrake_chrono.h"
 
@@ -114,6 +137,8 @@ using namespace chrono;
 namespace clutchBrake {
 
 namespace {
+
+#pragma region Kinematics: reading joints
 
 enum Level
 {
@@ -165,35 +190,53 @@ double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool
     }
 }
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma endregion  // Kinematics: reading joints
+
+#pragma region Signals and joint drivers
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;  // pull
-    double     s2;  // grip
-    double     s3;  // pedal
-    double     s4;
-    double     s5;
-    double     s6;  // drive_speed
-    double     s7;  // driven_speed
-    double     s8;  // drive_angle
-    double     s9;  // driven_angle
+    double     s1;  // pull: the input pull
+    double     s2;  // grip: the input grip  -> plate.cmd
+    double     s3;  // pedal: the input pedal  -> disc.cmd
+    double     s4;  // 50
+    double     s5;  // #4 * #1  -> jDrive.angle.torque
+    double     s6;  // drive_speed: jDrive.angle.vel  -> outputs()
+    double     s7;  // driven_speed: jDriven.angle.vel  -> outputs()
+    double     s8;  // drive_angle: jDrive.angle.pos  -> outputs()
+    double     s9;  // driven_angle: jDriven.angle.pos  -> outputs()
 };
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
     (void)t;
     s->s0 = 0;
-    s->s1 = model->pull;
-    s->s2 = model->grip;
-    s->s3 = model->pedal;
+    s->s1 = model->pull;  // pull
+    s->s2 = model->grip;  // grip
+    s->s3 = model->pedal;  // pedal
     s->s4 = 50;
     s->s5 = s->s4 * s->s1;
-    s->s6 = dof( *model->jDrive, *model->world, *model->bDrive, true, LEVEL_VEL );
-    s->s7 = dof( *model->jDriven, *model->world, *model->bDriven, true, LEVEL_VEL );
-    s->s8 = dof( *model->jDrive, *model->world, *model->bDrive, true, LEVEL_POS );
-    s->s9 = dof( *model->jDriven, *model->world, *model->bDriven, true, LEVEL_POS );
+    s->s6 = dof( *model->jDrive, *model->world, *model->bDrive, true, LEVEL_VEL );  // drive_speed
+    s->s7 = dof( *model->jDriven, *model->world, *model->bDriven, true, LEVEL_VEL );  // driven_speed
+    s->s8 = dof( *model->jDrive, *model->world, *model->bDrive, true, LEVEL_POS );  // drive_angle
+    s->s9 = dof( *model->jDriven, *model->world, *model->bDriven, true, LEVEL_POS );  // driven_angle
 }
 
 // jDrive.angle.torque <- #5
@@ -202,11 +245,17 @@ double Driver_0( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s1 = model->pull;
+    s->s1 = model->pull;  // pull
     s->s4 = 50;
     s->s5 = s->s4 * s->s1;
     return s->s5;
 }
+
+#pragma endregion  // Signals and joint drivers
+
+#pragma region Powertrain and brakes
+
+#pragma region Powertrain: brakes, clutches and shifting
 
 // Dry friction, sticking or slipping (D75, D76). While it sticks, a stiff spring
 // and damper hold the two sides together; while it slips, it pulls with its whole
@@ -370,7 +419,7 @@ double Brake_0( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s3 = model->pedal;
+    s->s3 = model->pedal;  // pedal
     return s->s3;
 }
 
@@ -380,11 +429,17 @@ double Clutch_0( const Model *model, double t )
     Signals all, *s = &all;
     (void)model;
     (void)t;
-    s->s2 = model->grip;
+    s->s2 = model->grip;  // grip
     return s->s2;
 }
 
+#pragma endregion  // Powertrain: brakes, clutches and shifting
+
+#pragma endregion  // Powertrain and brakes
+
 }  // namespace
+
+#pragma region Outputs
 
 const char *const outputNames[outputCount] = { "drive_speed", "driven_speed", "drive_angle", "driven_angle" };
 
@@ -398,9 +453,15 @@ void outputs( const Model *model, double t, double values[] )
     values[3] = s.s9;
 }
 
+#pragma endregion  // Outputs
+
+#pragma region The model: build()
+
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -425,6 +486,10 @@ void build( ChSystem &system, Model *model )
     model->bDriven->SetPos( ChVector3d( 0, 0, 0 ) );
     system.AddBody( model->bDriven );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
     // jDrive: revolute, world -> bDrive; jDrive.angle.torque <- #5
@@ -441,6 +506,10 @@ void build( ChSystem &system, Model *model )
     model->jDriven->Initialize( model->bDriven, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
     model->jDriven->SetName( "jDriven" );
     system.AddLink( model->jDriven );
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Powertrain
 
     // The driveline: shafts, the bodies that turn with them, gears and engines.
 
@@ -473,10 +542,20 @@ void build( ChSystem &system, Model *model )
     model->plate = chrono_types::make_shared<ClutchLoad>( model, model->plate_a, model->plate_b, 100 /* N m */, Clutch_0 );
     model->loads->Add( model->plate );
 
+    #pragma endregion  // Powertrain
+
+    #pragma region Brakes
+
     // disc: brake, bDriven -> world, about this axis of the wheel, up to its capacity
     model->disc = chrono_types::make_shared<BrakeLoad>( model, model->bDriven, model->world, ChVector3d( 1, 0, 0 ), 80 /* N m */, Brake_0 );
     model->loads->Add( model->disc );
+
+    #pragma endregion  // Brakes
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -783,6 +862,10 @@ void configureSolver( ChSystem &system )
     hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting
+
 void start( ChSystem &system )
 {
     // Chrono's acceleration-level assembly finds them by finite differences,
@@ -800,6 +883,8 @@ void start( ChSystem &system )
     system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
     system.StateScatterAcceleration( a );
 }
+
+#pragma endregion  // Chrono: starting
 
 }  // namespace clutchBrake
 
@@ -833,6 +918,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -1008,6 +1095,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jDrive.angle", "jDriven.angle" };
 
@@ -1027,6 +1118,8 @@ const OmbdDescription description =
     2, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -1035,6 +1128,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -1183,3 +1278,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

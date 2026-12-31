@@ -1,0 +1,75 @@
+// m18_sim.ombd -- m12_sim.ombd for hmmwv_basic.ombd (Unreal.md U38): a test, not an example.
+//
+// Only the outputs differ: a basic tire has no slide_fraction (D263).
+//
+// One build does every drive, chosen by ombd_run's --input:
+//   brake         the model's own, left open: 0 to 1
+//   pedal         the throttle, by foot: 0 to 1
+//   cruise_on     1 lets a pid hold 5 m/s instead
+//   steer_to      where the steering goes from 2.5 to 3 s, and stays: -1 to 1
+
+simulation {
+  units: in, lb;
+  horizon: 3 s;
+
+  controls {
+    cruise: pid {
+      input: m/s;
+      kp: 0.5;  ki: 0.3;  kd: 0;
+      limits: 0.0 .. 0.8;
+      update: 100 Hz;
+    }
+  }
+
+  signals {
+    pedal:     open;
+    cruise_on: open;
+    steer_to:  open;
+    wanted = 5 m/s;
+    foot   = max(pedal, cruise_on * cruise.output);
+    hands  = steer_to * max(0, min(1, (time - 2.5 s) / 0.5 s));
+  }
+
+  drivers {
+    cruise.setpoint <- wanted;
+    cruise.input    <- speed;
+    throttle        <- foot;
+    steer           <- hands;
+  }
+
+  outputs {
+    update: 10 ms;
+    throttle;  brake;  steer;  throttle_cmd;  sr;
+    engine.crank.speed;  converter.turbine.speed;  gearbox.output.speed;  gearbox.gear;  lockupCtl.locked;
+    transfer.left.speed;  transfer.right.speed;
+    diffFront.input.speed;  diffFront.left.speed;  diffFront.right.speed;
+    diffRear.input.speed;   diffRear.left.speed;   diffRear.right.speed;
+    speed;  yaw;
+    bChassis.cg.pos.x;    bChassis.cg.pos.y;    bChassis.cg.pos.z;
+    bChassis.cg.vel.x;    bChassis.cg.vel.y;    bChassis.cg.vel.z;
+    bChassis.nose.pos.x;  bChassis.nose.pos.y;  bChassis.nose.pos.z;
+    bChassis.tail.pos.x;  bChassis.tail.pos.y;  bChassis.tail.pos.z;
+    bChassis.side.pos.x;  bChassis.side.pos.y;  bChassis.side.pos.z;
+    jRack.disp.pos;
+
+    lf_bUpr.hub.pos.x;  lf_bUpr.hub.pos.y;  lf_bUpr.hub.pos.z;  lf_bUpr.hub.vel.x;  lf_bUpr.hub.vel.y;  lf_bUpr.hub.vel.z;
+    lf_bUpr.tip.pos.x;  lf_bUpr.tip.pos.y;  lf_bUpr.tip.pos.z;  lf_jLCA.angle.pos;  lf_jLCA.angle.vel;
+    lf_hub.input.speed; lf_hub.output.speed;
+    lf_tire.Fx;  lf_tire.Fy;  lf_tire.Fz;  lf_tire.Mx;  lf_tire.My;  lf_tire.Mz;  lf_tire.camber;  lf_tire.loaded_radius;
+
+    rf_bUpr.hub.pos.x;  rf_bUpr.hub.pos.y;  rf_bUpr.hub.pos.z;  rf_bUpr.hub.vel.x;  rf_bUpr.hub.vel.y;  rf_bUpr.hub.vel.z;
+    rf_bUpr.tip.pos.x;  rf_bUpr.tip.pos.y;  rf_bUpr.tip.pos.z;  rf_jLCA.angle.pos;  rf_jLCA.angle.vel;
+    rf_hub.input.speed; rf_hub.output.speed;
+    rf_tire.Fx;  rf_tire.Fy;  rf_tire.Fz;  rf_tire.Mx;  rf_tire.My;  rf_tire.Mz;  rf_tire.camber;  rf_tire.loaded_radius;
+
+    lr_bUpr.hub.pos.x;  lr_bUpr.hub.pos.y;  lr_bUpr.hub.pos.z;  lr_bUpr.hub.vel.x;  lr_bUpr.hub.vel.y;  lr_bUpr.hub.vel.z;
+    lr_bUpr.tip.pos.x;  lr_bUpr.tip.pos.y;  lr_bUpr.tip.pos.z;  lr_jLCA.angle.pos;  lr_jLCA.angle.vel;
+    lr_hub.input.speed; lr_hub.output.speed;
+    lr_tire.Fx;  lr_tire.Fy;  lr_tire.Fz;  lr_tire.Mx;  lr_tire.My;  lr_tire.Mz;  lr_tire.camber;  lr_tire.loaded_radius;
+
+    rr_bUpr.hub.pos.x;  rr_bUpr.hub.pos.y;  rr_bUpr.hub.pos.z;  rr_bUpr.hub.vel.x;  rr_bUpr.hub.vel.y;  rr_bUpr.hub.vel.z;
+    rr_bUpr.tip.pos.x;  rr_bUpr.tip.pos.y;  rr_bUpr.tip.pos.z;  rr_jLCA.angle.pos;  rr_jLCA.angle.vel;
+    rr_hub.input.speed; rr_hub.output.speed;
+    rr_tire.Fx;  rr_tire.Fy;  rr_tire.Fz;  rr_tire.Mx;  rr_tire.My;  rr_tire.Mz;  rr_tire.camber;  rr_tire.loaded_radius;
+  }
+}

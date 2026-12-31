@@ -3,7 +3,7 @@
 // The grammar is vocabulary-free, so the words `revolute` and `mass` first
 // mean something here. The tables are flat, and they grow as models need
 // them: today they hold what Pendulum and SliderCrank use, the joints of
-// §4.3, TSDA, bushing, brake and load, `tire` and a body's `surface:` (§4.9, §4.10), maps, and the driveline's `engine`, `torque_converter`,
+// §4.3, TSDA, bushing, brake and load, `tire`, `tire_ombd` and a body's `surface:` (§4.9, §4.10), maps, and the driveline's `engine`, `torque_converter`,
 // `transmission`, `differential`, `clutch`, `shaft` and `fixed` (§4.5), and the controllers `fsm` and
 // `shift_logic` (§4.7). Only §4.1's built-in names are complete, because the no-shadowing rule needs
 // all of them.
@@ -189,7 +189,8 @@ extern const ElementInfo Catalog_map;          // §4.6: its axis lines are chec
 extern const ElementInfo Catalog_clutch;       // §4.5: a `lockup:` block has its properties (D74)
 extern const ElementInfo Catalog_surface;      // §4.10: a body's `surface:` block
 extern const ElementInfo Catalog_tread;        // §4.9
-extern const ElementInfo Catalog_tire;
+extern const ElementInfo Catalog_tire;         // the basic one (D251)
+extern const ElementInfo Catalog_tireOmbd;     // the detailed one (D250)
 extern const ElementInfo Catalog_fsm;          // §4.7: without its ports; its `inputs`, `outputs` and `states` are blocks, not properties
 extern const ElementInfo Catalog_shiftLogic;   // §4.7: without its ports, too
 extern const ElementInfo Catalog_pid;          // the same

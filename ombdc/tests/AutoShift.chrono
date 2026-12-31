@@ -29,16 +29,26 @@ namespace autoShift {
 // The model's parts, by their names in AutoShift.ombd. build() fills it.
 struct Model
 {
+    #pragma region Bodies
+
     // Bodies. world is fixed.
     std::shared_ptr<chrono::ChBody> world;
     std::shared_ptr<chrono::ChBody> bWheel;
     std::shared_ptr<chrono::ChBody> engine_case;
     std::shared_ptr<chrono::ChBody> gearbox_case;
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower.
     std::shared_ptr<chrono::ChLinkMateGeneric> lock;  // lock, world -> engine.case
     std::shared_ptr<chrono::ChLinkMateGeneric> fixed;  // lock, engine.case -> gearbox.case
     std::shared_ptr<chrono::ChLinkMateGeneric> jBearing;  // revolute, world -> bWheel
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Powertrain
 
     // The driveline: shafts, whose speeds are absolute, and what ties them to bodies.
     std::shared_ptr<chrono::ChShaft> engine_crank;
@@ -47,14 +57,20 @@ struct Model
     std::shared_ptr<chrono::ChLoadCustomMultiple> gearbox;  // the transmission between engine_crank and gearbox_output, which can slip
     std::shared_ptr<chrono::ChLoadCustomMultiple> engine;  // the engine's torque on engine_crank
 
+    #pragma endregion  // Powertrain
+
     // What holds the generated loads.
     std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    #pragma region Controllers
 
     // Controllers: what each holds between its samples, and how many it has taken.
     int shifter = 1;  // its gear
     int governor = 0;  // its state: 0 free, 1 cut
     int foot = 0;  // its state: 0 down, 1 lifted
     long long samples[3] = {};
+
+    #pragma endregion  // Controllers
 
     // Inputs and open ports, which the host writes before each step (D80, U22): none.
 };
@@ -103,6 +119,16 @@ void step( chrono::ChSystem &system, Model *model, double h );
 // (Unreal.md U22). Don't edit it.
 //
 // It depends on Chrono alone; autoShift_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the shafts (ChShaft)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the engine: its torque is a map over throttle and speed (U23)
+//   the friction in brakes, clutches and shifting: Chrono's clutch never slips under this solver (U27),
+//     and its gearbox keeps the old speeds through a change of gear (U28)
+//   the controllers (U28, U29)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
 
 #include "autoShift_chrono.h"
 
@@ -121,6 +147,8 @@ using namespace chrono;
 namespace autoShift {
 
 namespace {
+
+#pragma region Kinematics: reading joints
 
 enum Level
 {
@@ -172,6 +200,10 @@ double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool
     }
 }
 
+#pragma endregion  // Kinematics: reading joints
+
+#pragma region Curves and controller settings
+
 // governor's outputs, by its state: fuel, cutting
 const double Fsm_1_outputs[2][2] =
 {
@@ -186,21 +218,39 @@ const double Fsm_2_outputs[2][1] =
     { 0 },  // lifted
 };
 
-// The signal graph (U17): one member per node, evaluated in index order.
+#pragma endregion  // Curves and controller settings
+
+#pragma region Signals
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
 struct Signals
 {
     double     s0;  // no signal
-    double     s1;
-    double     s2;
-    double     s3;
-    double     s4;
-    double     s5;
-    double     s6;  // wheel_speed
-    double     s7;
-    double     s8;
-    double     s9;  // engine_speed
+    double     s1;  // shifter.gear  -> gearbox.gear, outputs()
+    double     s2;  // governor.fuel
+    double     s3;  // governor.cutting  -> outputs()
+    double     s4;  // foot.pedal  -> outputs()
+    double     s5;  // time, s  -> foot.t
+    double     s6;  // wheel_speed: jBearing.angle.vel  -> governor.speed, outputs()
+    double     s7;  // how fast gearbox_output turns in gearbox.case, rad/s  -> shifter.speed
+    double     s8;  // #4 * #2  -> engine.throttle
+    double     s9;  // engine_speed: how fast engine_crank turns in engine.case, rad/s  -> outputs()
 };
 
+// Work out every signal at time t, from the system's current state.
 void Signals_evaluate( const Model *model, double t, Signals *s )
 {
     (void)model;
@@ -211,11 +261,17 @@ void Signals_evaluate( const Model *model, double t, Signals *s )
     s->s3 = Fsm_1_outputs[model->governor][1];
     s->s4 = Fsm_2_outputs[model->foot][0];
     s->s5 = t;
-    s->s6 = dof( *model->jBearing, *model->world, *model->bWheel, true, LEVEL_VEL );
+    s->s6 = dof( *model->jBearing, *model->world, *model->bWheel, true, LEVEL_VEL );  // wheel_speed
     s->s7 = model->gearbox_output->GetPosDt() - model->gearbox_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
     s->s8 = s->s4 * s->s2;
-    s->s9 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );
+    s->s9 = model->engine_crank->GetPosDt() - model->engine_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );  // engine_speed
 }
+
+#pragma endregion  // Signals
+
+#pragma region Powertrain and brakes
+
+#pragma region Powertrain: engine
 
 // Where x falls in a strictly increasing grid: between entries *i and *j, a
 // fraction *f of the way along, and held at its ends (clamp).
@@ -288,6 +344,10 @@ double Engine_0( const Model *model, double t, double spin )
     s->s8 = s->s4 * s->s2;
     return Map_lookup( rows, 2, columns, 2, values, s->s8, spin );
 }
+
+#pragma endregion  // Powertrain: engine
+
+#pragma region Powertrain: brakes, clutches and shifting
 
 // Dry friction, sticking or slipping (D75, D76). While it sticks, a stiff spring
 // and damper hold the two sides together; while it slips, it pulls with its whole
@@ -431,6 +491,12 @@ std::vector<StickSlip *> Model_frictions( const Model *model )
     return all;
 }
 
+#pragma endregion  // Powertrain: brakes, clutches and shifting
+
+#pragma endregion  // Powertrain and brakes
+
+#pragma region Controllers
+
 // One sample of an fsm in one of its states: take the transition whose guard is
 // true, if one is. Two at once are an error (D157).
 int Fsm_take( const char *fsm, const char *stateName, int state, const bool guards[], const char *const texts[], const int targets[], int count, double t )
@@ -569,7 +635,11 @@ double Controllers_next( const Model *model )
     return next;
 }
 
+#pragma endregion  // Controllers
+
 }  // namespace
+
+#pragma region Outputs
 
 const char *const outputNames[outputCount] = { "engine_speed", "wheel_speed", "shifter.gear", "governor.cutting", "foot.pedal" };
 
@@ -584,9 +654,15 @@ void outputs( const Model *model, double t, double values[] )
     values[4] = s.s4;
 }
 
+#pragma endregion  // Outputs
+
+#pragma region The model: build()
+
 void build( ChSystem &system, Model *model )
 {
     system.SetGravitationalAcceleration( ChVector3d( 0, 0, -9.81 ) );
+
+    #pragma region Bodies
 
     // Bodies: mass, the inertia about the cg in root axes (diagonal, then
     // xy xz yz), and the cg.
@@ -619,6 +695,10 @@ void build( ChSystem &system, Model *model )
     model->gearbox_case->SetPos( ChVector3d( 0.5, 0, 0 ) );
     system.AddBody( model->gearbox_case );
 
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
     // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
 
     // lock: lock, world -> engine.case
@@ -638,6 +718,10 @@ void build( ChSystem &system, Model *model )
     model->jBearing->Initialize( model->bWheel, model->world, ChFramed( ChVector3d( 0, 0, 0 ), ChMatrix33d( ChVector3d( 0, 1, 0 ), ChVector3d( 0, 0, 1 ), ChVector3d( 1, 0, 0 ) ) ) );
     model->jBearing->SetName( "jBearing" );
     system.AddLink( model->jBearing );
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Powertrain
 
     // The driveline: shafts, the bodies that turn with them, gears and engines.
 
@@ -676,7 +760,13 @@ void build( ChSystem &system, Model *model )
     system.Add( case0Tie );
     model->gearbox = chrono_types::make_shared<GearLoad>( model, model->engine_crank, model->gearbox_output, case0, 150 /* N m */, Gear_0 );
     model->loads->Add( model->gearbox );
+
+    #pragma endregion  // Powertrain
 }
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
 
 namespace {
 
@@ -983,6 +1073,10 @@ void configureSolver( ChSystem &system )
     hht->SetJacobianUpdateMethod( ChTimestepperImplicit::JacobianUpdate::EVERY_ITERATION );
 }
 
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting and stepping
+
 void start( ChSystem &system )
 {
     // Chrono's acceleration-level assembly finds them by finite differences,
@@ -1287,6 +1381,8 @@ void step( ChSystem &system, Model *model, double h )
     system.DoStepDynamics( end - t );
 }
 
+#pragma endregion  // Chrono: starting and stepping
+
 }  // namespace autoShift
 
 //// autoShift_ombd.cpp
@@ -1319,6 +1415,8 @@ struct OmbdInstance
 };
 
 namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
 
 enum Level
 {
@@ -1494,6 +1592,10 @@ void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool re
     system.DoAssembly( AssemblyAnalysis::Level::POSITION );
 }
 
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
 // The revolute and prismatic joints' DOFs, in IR order.
 const char *const jointNames[] = { "jBearing.angle" };
 
@@ -1511,6 +1613,8 @@ const OmbdDescription description =
     1, jointNames,
 };
 
+#pragma endregion  // What the model has
+
 // Say what went wrong: the interface returns only that something did.
 int fail( const std::exception &error )
 {
@@ -1519,6 +1623,8 @@ int fail( const std::exception &error )
 }
 
 }  // namespace
+
+#pragma region Adapter functions
 
 int OMBD_NAME( ombd_version )( void )
 {
@@ -1661,3 +1767,5 @@ int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *s
     *steps       = stepper ? stepper->GetNumTerminated() : 0;
     return OMBD_OK;
 }
+
+#pragma endregion  // Adapter functions

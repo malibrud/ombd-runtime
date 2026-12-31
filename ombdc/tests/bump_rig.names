@@ -72,8 +72,8 @@ unit 1
 90:5 DEFINITION speed : map
 90:13 TYPE map -> BUILTIN_TYPE
 93:3 SECTION tires
-95:5 DEFINITION tRig : tire
-95:12 TYPE tire -> BUILTIN_TYPE
+95:5 DEFINITION tRig : tire_ombd
+95:12 TYPE tire_ombd -> BUILTIN_TYPE
 96:7 PROPERTY pressure
 97:7 PROPERTY unloaded_radius
 98:7 PROPERTY section_width
@@ -130,7 +130,7 @@ unit 1
 120:24 REFERENCE shock_lo -> VALUE 39:5
 120:34 PROPERTY p2
 120:38 REFERENCE shock_up -> VALUE 40:5
-121:5 INSTANCE tire1 : tire
+121:5 INSTANCE tire1 : tire_ombd
 121:13 TYPE tRig -> DEFINITION 95:5
 121:20 PROPERTY at
 121:24 REFERENCE wheel -> VALUE 35:5

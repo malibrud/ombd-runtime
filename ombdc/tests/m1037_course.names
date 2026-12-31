@@ -256,8 +256,8 @@ unit 1
 142:42 PROPERTY inertia
 142:51 FUNCTION diag -> BUILTIN_FUNCTION
 145:3 SECTION tires
-147:5 DEFINITION allTires : tire
-147:16 TYPE tire -> BUILTIN_TYPE
+147:5 DEFINITION allTires : tire_ombd
+147:16 TYPE tire_ombd -> BUILTIN_TYPE
 148:7 PROPERTY pressure
 149:7 PROPERTY unloaded_radius
 150:7 PROPERTY section_width
@@ -364,7 +364,7 @@ unit 1
 236:31 REFERENCE lf_shock_lo -> VALUE 53:5
 236:44 PROPERTY p2
 236:48 REFERENCE lf_shock_up -> VALUE 54:5
-237:5 INSTANCE lf_tire : tire
+237:5 INSTANCE lf_tire : tire_ombd
 237:15 TYPE allTires -> DEFINITION 147:5
 237:26 PROPERTY at
 237:30 REFERENCE lf_wheel -> VALUE 55:5
@@ -414,7 +414,7 @@ unit 1
 247:31 REFERENCE rf_shock_lo -> VALUE 68:5
 247:44 PROPERTY p2
 247:48 REFERENCE rf_shock_up -> VALUE 69:5
-248:5 INSTANCE rf_tire : tire
+248:5 INSTANCE rf_tire : tire_ombd
 248:15 TYPE allTires -> DEFINITION 147:5
 248:26 PROPERTY at
 248:30 REFERENCE rf_wheel -> VALUE 70:5
@@ -464,7 +464,7 @@ unit 1
 258:30 REFERENCE lr_shock_lo -> VALUE 83:5
 258:43 PROPERTY p2
 258:47 REFERENCE lr_shock_up -> VALUE 84:5
-259:5 INSTANCE lr_tire : tire
+259:5 INSTANCE lr_tire : tire_ombd
 259:15 TYPE allTires -> DEFINITION 147:5
 259:26 PROPERTY at
 259:30 REFERENCE lr_wheel -> VALUE 85:5
@@ -511,7 +511,7 @@ unit 1
 268:30 REFERENCE rr_shock_lo -> VALUE 98:5
 268:43 PROPERTY p2
 268:47 REFERENCE rr_shock_up -> VALUE 99:5
-269:5 INSTANCE rr_tire : tire
+269:5 INSTANCE rr_tire : tire_ombd
 269:15 TYPE allTires -> DEFINITION 147:5
 269:26 PROPERTY at
 269:30 REFERENCE rr_wheel -> VALUE 100:5

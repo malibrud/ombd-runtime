@@ -34,4 +34,11 @@ int ut_reportTotals( void );
 #define TEST_TIRE_RIG( before, ground, at, tire, rest )                                                                   \
     "system s { units: m, kg, s; axes: FLU;\n" before "bodies { r { mass: 1 kg; inertia: diag(1, 1, 1) kg-m2; cg: (0, 0, 0); " ground " } "  \
     "w { mass: 1 kg; inertia: diag(1, 1, 1) kg-m2; cg: (0, 0, 0.45); } }\nj: revolute, at: (0, 0, 0.45), axis: [0, 1, 0];\n"                  \
-    "t: tire { at: " at "; " tire "}\nassembly { world <j> w <t> r; }\n" rest "\n}"
+    "t: tire_ombd { at: " at "; " tire "}\nassembly { world <j> w <t> r; }\n" rest "\n}"
+
+// The same with a basic tire (D251), whose slip numbers `more` may give.
+#define TEST_BASIC       "unloaded_radius: 500 mm; section_width: 300 mm; mass: 2 kg; inertia: diag(1, 2, 1) kg-m2; rated_load: 10 kN; vertical: { stiffness: 2e5 N/m; damping: 1000 N-s/m; } "
+#define TEST_BASIC_RIG( more, rest )                                                                                      \
+    "system s { units: m, kg, s; axes: FLU;\nbodies { r { mass: 1 kg; inertia: diag(1, 1, 1) kg-m2; cg: (0, 0, 0); " TEST_GROUND " } "  \
+    "w { mass: 6 kg; inertia: diag(1, 1, 1) kg-m2; cg: (0, 0.4, 0.45); } }\nj: revolute, at: (0, 0, 0.45), axis: [0, 1, 0];\n"        \
+    "t: tire { at: (0, 0, 0.45); " more TEST_BASIC "}\nassembly { world <j> w <t> r; }\n" rest "\n}"

@@ -1623,35 +1623,258 @@ static bool tryLowerTire( Lowerer *l, const Link *link, const Symbol *c, IrTire 
                            "radius is less than half its width (§4.9, D237)", (int)c->length, c->name );
 }
 
+//////////////////////////////////////////////////////////////////////////////
+// The basic tire (§4.9, D251, D256)
+//////////////////////////////////////////////////////////////////////////////
+
+double IrPair_at( const double pair[2], double load )
+{
+    return pair[1] * pow( pair[1] / pair[0], log2( fmax( load, IR_LIGHTEST_LOAD ) ) );
+}
+
+// One pair or number that an author may leave out. The order is that of the bits in IrBasicTire's `defaults`.
+struct IrTireNumber
+{
+    const char *block;           // or NULL for one of the tire's own
+    const char *name;
+};
+
+static const IrTireNumber IrBasicTire_numbers[] =
+{
+    { "longitudinal", "stiffness" }, { "longitudinal", "peak" }, { "longitudinal", "sliding" }, { "longitudinal", "peak_slip" }, { "longitudinal", "sliding_slip" },
+    { "lateral",      "stiffness" }, { "lateral",      "peak" }, { "lateral",      "sliding" }, { "lateral",      "peak_slip" }, { "lateral",      "sliding_slip" },
+    { "lateral",      "trail" },     { "lateral",      "trail_slip" }, { NULL, "rolling_resistance" },
+};
+#define IR_TIRE_SIDE       5     // the first of `lateral`'s
+#define IR_TIRE_TRAIL      10
+#define IR_TIRE_TRAIL_SLIP 11
+#define IR_TIRE_ROLLING    12
+
+static bool IrBasicTire_gives( const IrBasicTire *t, uint32_t number ) { return ( t->defaults >> number & 1 ) == 0; }
+
+// The number `number` as the author gave it, divided by `scale`, into `pair`; or set its bit in `defaults`.
+// `nodes` keeps where it was, for a later complaint.
+static bool tryLowerPair( Lowerer *l, const Symbol *c, uint32_t number, double scale, double pair[2], IrBasicTire *out, uint32_t *nodes, uint32_t *units )
+{
+    const IrTireNumber *what  = &IrBasicTire_numbers[ number ];
+    uint32_t            block = Lowerer_lawBlock( l, c, what->block, &units[ number ] );
+    uint32_t            unit  = units[ number ];
+    uint32_t            node  = block != 0 ? Lowerer_blockProperty( l, unit, block, what->name ) : 0;
+    nodes[ number ] = node;
+    if ( node == 0 )
+    {
+        out->defaults |= 1u << number;
+        return true;
+    }
+    if ( Lowerer_value( l, unit, node )->rows != 2 )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "'%s' takes two, [at half the rated load, at the rated load] (§4.9, D256)", what->name );
+    }
+    if ( !Lowerer_list( l, unit, node, 1.0, pair, 2 ) ) return Lowerer_failStatic( l, unit, node, what->name );
+    for ( uint32_t i = 0 ; i < 2 ; i++ )
+    {
+        if ( !isfinite( pair[i] ) || pair[i] <= 0 )
+        {
+            return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "both of a tire's '%s' must be positive (§4.9, D256)", what->name );
+        }
+        pair[i] /= scale;
+    }
+    return true;
+}
+
+// One direction's five pairs: the author's, then the defaults for those left out (D253, D255, D261), and
+// then that they agree at the two given loads (D260).
+static bool tryLowerSlipCurve( Lowerer *l, const Symbol *c, bool side, double testMu, IrBasicTire *out, IrSlipCurve *curve, uint32_t *nodes, uint32_t *units )
+{
+    static const double stiffness[2][2] = { { 13, 10 }, { 8.4, 7 } };
+    static const double peak[2][2]      = { { 1.2, 1 }, { 1.05, 1 } };
+    static const double sliding[2]      = { 0.7, 0.9 };          // of the peak
+
+    uint32_t      first    = side ? IR_TIRE_SIDE : 0;
+    double *const pairs[5] = { curve->stiffness, curve->peak, curve->sliding, curve->peakSlip, curve->slidingSlip };
+    for ( uint32_t i = 0 ; i < 5 ; i++ )
+    {
+        if ( !tryLowerPair( l, c, first + i, i == 0 ? 1.0 : testMu, pairs[i], out, nodes, units ) ) return false;
+    }
+    for ( uint32_t i = 0 ; i < 2 ; i++ )
+    {
+        if ( !IrBasicTire_gives( out, first ) )     curve->stiffness[i]   = stiffness[ side ][i];
+        if ( !IrBasicTire_gives( out, first + 1 ) ) curve->peak[i]        = peak[ side ][i];
+        if ( !IrBasicTire_gives( out, first + 2 ) ) curve->sliding[i]     = sliding[ side ] * curve->peak[i];
+        if ( !IrBasicTire_gives( out, first + 3 ) ) curve->peakSlip[i]    = 2.5 * curve->peak[i] / curve->stiffness[i];
+        if ( !IrBasicTire_gives( out, first + 4 ) ) curve->slidingSlip[i] = fmax( 1.0, curve->peakSlip[i] );
+    }
+
+    const char *way = side ? "sideways" : "forward";
+    for ( uint32_t i = 0 ; i < 2 ; i++ )
+    {
+        const char *load   = i == 0 ? "half its rated load" : "its rated load";
+        double      least  = IR_PEAK_SLIP_LEAST * curve->peak[i] / curve->stiffness[i];
+        uint32_t    number = 0;
+        char        why[200];
+        if ( curve->sliding[i] > curve->peak[i] * ( 1 + 1e-9 ) )
+        {
+            number = first + 2;
+            snprintf( why, sizeof( why ), "its %s 'sliding' is above its 'peak', %.4g and %.4g", way, curve->sliding[i] * testMu, curve->peak[i] * testMu );
+        }
+        else if ( curve->peakSlip[i] < least * ( 1 - 1e-9 ) )
+        {
+            number = first + 3;
+            snprintf( why, sizeof( why ), "its %s 'peak_slip' is %.4g, and must be at least 2 * peak / stiffness, %.4g, or the curve would have to "
+                                          "start stiffer than its 'stiffness'", way, curve->peakSlip[i] * testMu, least * testMu );
+        }
+        else if ( curve->slidingSlip[i] < curve->peakSlip[i] * ( 1 - 1e-9 ) )
+        {
+            number = first + 4;
+            snprintf( why, sizeof( why ), "its %s 'sliding_slip' is below its 'peak_slip', %.4g and %.4g", way, curve->slidingSlip[i] * testMu,
+                      curve->peakSlip[i] * testMu );
+        }
+        else continue;
+
+        // Point at the number that is out of line, or else at one that puts it there.
+        for ( uint32_t k = 0 ; k < 5 && nodes[ number ] == 0 ; k++ )
+        {
+            if ( nodes[ first + k ] != 0 ) number = first + k;
+        }
+        uint32_t unit = nodes[ number ] != 0 ? units[ number ] : c->unit;
+        uint32_t at   = nodes[ number ] != 0 ? Lowerer_at( l, unit, nodes[ number ] ) : c->token;
+        return Lowerer_failAt( l, unit, at, "the numbers of the tire '%.*s' conflict at %s: %s (§4.9, D260)", (int)c->length, c->name, load, why );
+    }
+    return true;
+}
+
+static bool tryLowerBasicTire( Lowerer *l, const Link *link, const Symbol *c, IrBasicTire *out )
+{
+    out->name   = c->name;
+    out->length = c->length;
+    out->wheel  = Lowerer_endpoint( l, link->from );
+    if ( !tryLowerSurface( l, link->to, &out->surface ) ) return false;
+
+    // What gives its numbers: a definition, unless it has a block of its own.
+    const Symbol *law  = c;
+    uint32_t      body = Lowerer_next( l, c->unit, Lowerer_child( l, c->unit, c->node ) );
+    if ( Lowerer_kind( l, c->unit, body ) != NODE_TYPED_BLOCK )
+    {
+        uint32_t definition = Lowerer_info( l, c->unit, Lowerer_child( l, c->unit, body ) )->symbol;
+        if ( definition != 0 && l->model->symbols[ definition ].kind == SYM_DEFINITION ) law = &l->model->symbols[ definition ];
+    }
+    out->law       = law->name;
+    out->lawLength = law->length;
+
+    uint32_t at = Lowerer_elementProperty( l, c->unit, c->node, "at" );
+    if ( !Lowerer_triple( l, c->unit, at, out->center ) ) return Lowerer_failStatic( l, c->unit, at, "point" );
+
+    double                   testMu     = 1;
+    static const char *const names[6]   = { "unloaded_radius", "section_width", "mass", "rated_load", "test_mu", "rolling_resistance" };
+    double *const            values[6]  = { &out->radius, &out->width, &out->mass, &out->ratedLoad, &testMu, &out->rollingResistance };
+    out->rollingResistance = 0.01;
+    for ( uint32_t i = 0 ; i < 6 ; i++ )
+    {
+        uint32_t unit = 0;
+        uint32_t node = Lowerer_lawProperty( l, c, names[i], &unit );
+        if ( i == 5 && node == 0 ) out->defaults |= 1u << IR_TIRE_ROLLING;
+        if ( node == 0 ) continue;                               // optional
+        if ( i == 5 )                                            // which may be 0
+        {
+            if ( !Lowerer_scalar( l, unit, node, values[i] ) ) return Lowerer_failStatic( l, unit, node, names[i] );
+            if ( isfinite( *values[i] ) && *values[i] >= 0 ) continue;
+            return Lowerer_failAt( l, unit, Lowerer_at( l, unit, node ), "a tire's 'rolling_resistance' must not be negative (§4.9, D259)" );
+        }
+        if ( !tryLowerPositive( l, unit, node, names[i], values[i] ) ) return false;
+    }
+
+    uint32_t unit    = 0;
+    uint32_t inertia = Lowerer_lawProperty( l, c, "inertia", &unit );
+    double   m[9];
+    if ( !Lowerer_matrix( l, unit, inertia, m ) ) return Lowerer_failStatic( l, unit, inertia, "inertia" );
+    out->spin = m[4];
+    out->turn = m[0];
+    double most = fmax( m[0], m[4] );
+    bool   ok   = m[0] > 0 && m[4] > 0 && fabs( m[8] - m[0] ) <= 1e-9 * most;
+    for ( uint32_t i = 0 ; i < 9 ; i++ ) ok = ok && ( i % 4 == 0 || fabs( m[i] ) <= 1e-9 * most );
+    if ( !ok )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, inertia ), "a tire spins about its own y, so its inertia is diag(a, b, a), with a and b "
+                               "positive (§4.9, D154)" );
+    }
+
+    uint32_t vertical = Lowerer_lawBlock( l, c, "vertical", &unit );
+    uint32_t damping  = Lowerer_blockProperty( l, unit, vertical, "damping" );
+    if ( !tryLowerPositive( l, unit, Lowerer_blockProperty( l, unit, vertical, "stiffness" ), "stiffness", &out->stiffness ) ) return false;
+    if ( !Lowerer_scalar( l, unit, damping, &out->damping ) ) return Lowerer_failStatic( l, unit, damping, "damping" );
+    if ( !isfinite( out->damping ) || out->damping < 0 )
+    {
+        return Lowerer_failAt( l, unit, Lowerer_at( l, unit, damping ), "a tire's damping must not be negative (§4.9)" );
+    }
+
+    uint32_t nodes[ sizeof( IrBasicTire_numbers ) / sizeof( IrBasicTire_numbers[0] ) ] = {};
+    uint32_t units[ sizeof( IrBasicTire_numbers ) / sizeof( IrBasicTire_numbers[0] ) ] = {};
+    if ( !tryLowerSlipCurve( l, c, false, testMu, out, &out->forward, nodes, units ) ) return false;
+    if ( !tryLowerSlipCurve( l, c, true, testMu, out, &out->side, nodes, units ) )     return false;
+    if ( !tryLowerPair( l, c, IR_TIRE_TRAIL, 1.0, out->trail, out, nodes, units ) )               return false;
+    if ( !tryLowerPair( l, c, IR_TIRE_TRAIL_SLIP, testMu, out->trailSlip, out, nodes, units ) )   return false;
+    for ( uint32_t i = 0 ; i < 2 ; i++ )                         // D255
+    {
+        if ( !IrBasicTire_gives( out, IR_TIRE_TRAIL ) )      out->trail[i]     = ( i == 0 ? 0.085 : 0.12 ) * out->radius;
+        if ( !IrBasicTire_gives( out, IR_TIRE_TRAIL_SLIP ) ) out->trailSlip[i] = 3 * out->side.peak[i] / out->side.stiffness[i];
+    }
+    return true;
+}
+
+// A basic tire's mass and inertia are its wheel's (D263). This waits until the signals
+// have read where each body's own cg is.
+static void Lowerer_addTireMasses( Lowerer *l )
+{
+    for ( uint32_t i = 0 ; i < l->ir->basicTireCount ; i++ )
+    {
+        const IrBasicTire *t     = &l->ir->basicTires[i];
+        IrBody            *wheel = &l->ir->bodies[ t->wheel ];
+        double             whole = wheel->mass + t->mass;
+        double             apart[3];
+        for ( uint32_t k = 0 ; k < 3 ; k++ ) apart[k] = t->center[k] - wheel->cg[k];
+        double pull   = wheel->mass * t->mass / whole;           // of the two about their common cg
+        double square = Vector_dot( apart, apart );
+        for ( uint32_t r = 0 ; r < 3 ; r++ )
+        {
+            for ( uint32_t k = 0 ; k < 3 ; k++ )
+            {                                                    // multiplied in this order, it stays symmetric to the last bit
+                wheel->inertia[ 3 * r + k ] += ( r == k ? t->turn + pull * square : 0 ) + ( t->spin - t->turn ) * ( t->axis[r] * t->axis[k] ) - pull * ( apart[r] * apart[k] );
+            }
+        }
+        for ( uint32_t k = 0 ; k < 3 ; k++ ) wheel->cg[k] += t->mass / whole * apart[k];
+        wheel->mass = whole;
+    }
+}
+
 // A tire's axis waits for every joint. Its center lies on it (D97).
-static bool tryPlaceTire( Lowerer *l, IrTire *tire )
+static bool tryPlaceTire( Lowerer *l, const char *name, uint32_t length, uint32_t wheel, uint32_t surfaceIndex, double radius, const double center[3], double axis[3] )
 {
     double offset[3];
     double cross[3];
     for ( uint32_t j = 0 ; j < l->ir->jointCount ; j++ )
     {
         const IrJoint *joint = &l->ir->joints[j];
-        if ( joint->kind != IR_JOINT_REVOLUTE || ( joint->base != tire->wheel && joint->follower != tire->wheel ) ) continue;
-        memcpy( tire->axis, joint->frame.axis[2], sizeof( tire->axis ) );
-        for ( uint32_t k = 0 ; k < 3 ; k++ ) offset[k] = tire->center[k] - joint->frame.origin[k];
+        if ( joint->kind != IR_JOINT_REVOLUTE || ( joint->base != wheel && joint->follower != wheel ) ) continue;
+        memcpy( axis, joint->frame.axis[2], 3 * sizeof( double ) );
+        for ( uint32_t k = 0 ; k < 3 ; k++ ) offset[k] = center[k] - joint->frame.origin[k];
     }
-    Vector_cross( offset, tire->axis, cross );
+    Vector_cross( offset, axis, cross );
     double off = sqrt( Vector_dot( cross, cross ) );
-    if ( off > IR_AXIS_TOLERANCE * tire->radius )
+    if ( off > IR_AXIS_TOLERANCE * radius )
     {
         const Symbol *c = l->model->symbols;
-        while ( c->name != tire->name ) c++;                     // names are views, so one tire's is its own
+        while ( c->name != name ) c++;                           // names are views, so one tire's is its own
         return Lowerer_failAt( l, c->unit, Lowerer_at( l, c->unit, Lowerer_elementProperty( l, c->unit, c->node, "at" ) ), "the 'at:' of the tire "
-                               "'%.*s' is %.4g m off its wheel's spin axis, and must be on it (§4.9, D97)", (int)tire->length, tire->name, off );
+                               "'%.*s' is %.4g m off its wheel's spin axis, and must be on it (§4.9, D97)", (int)length, name, off );
     }
 
-    const IrSurface *surface = &l->ir->surfaces[ tire->surface ];
-    double           lean    = fabs( Vector_dot( tire->axis, surface->normal ) );
+    const IrSurface *surface = &l->ir->surfaces[ surfaceIndex ];
+    double           lean    = fabs( Vector_dot( axis, surface->normal ) );
     if ( lean < 0.9 ) return true;
     const Symbol *c = l->model->symbols;
-    while ( c->name != tire->name ) c++;
+    while ( c->name != name ) c++;
     return Lowerer_failAt( l, c->unit, c->token, "the tire '%.*s' lies on its side: its spin axis is nearly along the ground's normal (§4.9)",
-                           (int)tire->length, tire->name );
+                           (int)length, name );
 }
 
 static bool tryLowerLinks( Lowerer *l )
@@ -1662,6 +1885,7 @@ static bool tryLowerLinks( Lowerer *l )
     ir->forces = (IrForce *)Lowerer_allocate( m->linkCount, sizeof( IrForce ) );
     ir->brakes = (IrBrake *)Lowerer_allocate( m->linkCount, sizeof( IrBrake ) );
     ir->tires    = (IrTire *)Lowerer_allocate( m->linkCount, sizeof( IrTire ) );
+    ir->basicTires = (IrBasicTire *)Lowerer_allocate( m->linkCount, sizeof( IrBasicTire ) );
     ir->surfaces = (IrSurface *)Lowerer_allocate( m->linkCount, sizeof( IrSurface ) );
 
     for ( uint32_t i = 0 ; i < m->linkCount ; i++ )
@@ -1698,6 +1922,12 @@ static bool tryLowerLinks( Lowerer *l )
         if ( c->type == &Catalog_tire )
         {
             // In a slot it has no center (D97), so the assembly stage has refused it.
+            if ( !tryLowerBasicTire( l, link, c, &ir->basicTires[ ir->basicTireCount ] ) ) return false;
+            ir->basicTireCount++;
+            continue;
+        }
+        if ( c->type == &Catalog_tireOmbd )
+        {
             if ( !tryLowerTire( l, link, c, &ir->tires[ ir->tireCount ] ) ) return false;
             ir->tireCount++;
             continue;
@@ -1728,7 +1958,13 @@ static bool tryLowerLinks( Lowerer *l )
     for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ ) Lowerer_bodyAxis( l, ir->brakes[i].wheel, ir->brakes[i].axis );
     for ( uint32_t i = 0 ; i < ir->tireCount ; i++ )
     {
-        if ( !tryPlaceTire( l, &ir->tires[i] ) ) return false;
+        IrTire *t = &ir->tires[i];
+        if ( !tryPlaceTire( l, t->name, t->length, t->wheel, t->surface, t->radius, t->center, t->axis ) ) return false;
+    }
+    for ( uint32_t i = 0 ; i < ir->basicTireCount ; i++ )
+    {
+        IrBasicTire *t = &ir->basicTires[i];
+        if ( !tryPlaceTire( l, t->name, t->length, t->wheel, t->surface, t->radius, t->center, t->axis ) ) return false;
     }
     return true;
 }
@@ -2513,14 +2749,15 @@ static bool tryLowerPath( Lowerer *l, uint32_t unit, uint32_t node, uint32_t *si
         return true;
     }
 
-    if ( s != NULL && s->type == &Catalog_tire && count > 0 )     // a measurement of its own, as the types stage has checked
+    if ( s != NULL && ( s->type == &Catalog_tire || s->type == &Catalog_tireOmbd ) && count > 0 )     // a measurement of its own, as the types stage has checked
     {
         uint32_t        length;
         const char     *text = Lowerer_text( l, unit, Lowerer_node( l, unit, names[0] )->token, &length );
         const PortInfo *port = ElementInfo_findPort( s->type, text, length );
-        read = Lowerer_addSignal( l, IR_SIGNAL_TIRE, TYPE_SCALAR, Lowerer_value( l, unit, node )->dimension );
+        bool            basic = s->type == &Catalog_tire;
+        read = Lowerer_addSignal( l, basic ? IR_SIGNAL_BASIC_TIRE : IR_SIGNAL_TIRE, TYPE_SCALAR, Lowerer_value( l, unit, node )->dimension );
         IrSignal *out = &l->ir->signals[ read ];
-        while ( l->ir->tires[ out->tire ].name != s->name ) out->tire++;
+        while ( ( basic ? l->ir->basicTires[ out->tire ].name : l->ir->tires[ out->tire ].name ) != s->name ) out->tire++;
         out->port = port;
         // Slip has no meaning off the ground, or at a standstill (D240).
         out->partial = strcmp( port->name, "slip_ratio" ) == 0 || strcmp( port->name, "slip_angle" ) == 0;
@@ -3592,6 +3829,7 @@ bool tryLowerModel( const Model *model, IrModel *ir, LoadError *error )
     free( l.controllerOf );
     free( l.lowering );
     free( l.flanges );
+    if ( ok ) Lowerer_addTireMasses( &l );
     if ( !ok ) IrModel_free( ir );
     return ok;
 }
@@ -3604,6 +3842,7 @@ void IrModel_free( IrModel *ir )
     free( ir->forces );
     free( ir->brakes );
     free( ir->tires );
+    free( ir->basicTires );
     free( ir->surfaces );
     free( ir->clutches );
     for ( uint32_t i = 0 ; i < ir->mapCount ; i++ )
@@ -3821,6 +4060,10 @@ static void Ir_appendSignal( const IrModel *ir, uint32_t index, char *buffer, ui
 
     case IR_SIGNAL_TIRE:
         Ir_append( buffer, size, used, "%.*s.%s", (int)ir->tires[ s->tire ].length, ir->tires[ s->tire ].name, s->port->name );
+        break;
+
+    case IR_SIGNAL_BASIC_TIRE:
+        Ir_append( buffer, size, used, "%.*s.%s", (int)ir->basicTires[ s->tire ].length, ir->basicTires[ s->tire ].name, s->port->name );
         break;
 
     case IR_SIGNAL_JOINT_LOAD:
@@ -4226,6 +4469,38 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
         if ( t->hasInsert )  Ir_append( buffer, size, &used, " insert map %u", t->insert );
         Ir_append( buffer, size, &used, "\n" );
     }
+    for ( uint32_t i = 0 ; i < ir->basicTireCount ; i++ )
+    {
+        const IrBasicTire *t     = &ir->basicTires[i];
+        const IrBody      *wheel = &ir->bodies[ t->wheel ];
+        Ir_append( buffer, size, &used, "basic tire %u %.*s %.*s -> surface %u center ", i, (int)t->length, t->name, (int)wheel->length, wheel->name, t->surface );
+        Ir_appendTriple( buffer, size, &used, t->center );
+        Ir_append( buffer, size, &used, " axis " );
+        Ir_appendTriple( buffer, size, &used, t->axis );
+        const char *const names[9]  = { "radius", "width", "mass", "spin", "turn", "rated load", "stiffness", "damping", "rolling resistance" };
+        const double      values[9] = { t->radius, t->width, t->mass, t->spin, t->turn, t->ratedLoad, t->stiffness, t->damping, t->rollingResistance };
+        for ( uint32_t k = 0 ; k < 9 ; k++ )
+        {
+            Ir_append( buffer, size, &used, " %s ", names[k] );
+            Ir_appendNumber( buffer, size, &used, values[k] );
+        }
+        Ir_append( buffer, size, &used, "\n" );
+        for ( uint32_t way = 0 ; way < 2 ; way++ )
+        {
+            const IrSlipCurve  *s       = way == 0 ? &t->forward : &t->side;
+            static const char *const words[7] = { "stiffness", "peak", "sliding", "peak slip", "sliding slip", "trail", "trail slip" };
+            const double *const pairs[7] = { s->stiffness, s->peak, s->sliding, s->peakSlip, s->slidingSlip, t->trail, t->trailSlip };
+            Ir_append( buffer, size, &used, way == 0 ? "  forward" : "  side" );
+            for ( uint32_t k = 0 ; k < ( way == 0 ? 5u : 7u ) ; k++ )
+            {
+                Ir_append( buffer, size, &used, " %s ", words[k] );
+                Ir_appendNumber( buffer, size, &used, pairs[k][0] );
+                Ir_append( buffer, size, &used, " " );
+                Ir_appendNumber( buffer, size, &used, pairs[k][1] );
+            }
+            Ir_append( buffer, size, &used, "\n" );
+        }
+    }
     for ( uint32_t i = 0 ; i < ir->brakeCount ; i++ )
     {
         const IrBrake *b       = &ir->brakes[i];
@@ -4262,5 +4537,75 @@ uint32_t IrModel_format( const IrModel *ir, char *buffer, uint32_t size )
     Ir_append( buffer, size, &used, "\noutput period " );
     Ir_appendNumber( buffer, size, &used, ir->outputPeriod );
     Ir_append( buffer, size, &used, "\n" );
+    return used;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Notes on the basic tires (D252, D260)
+//////////////////////////////////////////////////////////////////////////////
+
+// Where one of a direction's three rules (IrBasicTire) starts to change a number, as a load over the rated
+// one: `ratio` is how far inside the rule the pairs are, 1 at its edge, at half the rated load and at it.
+static void Ir_appendGivesWay( char *buffer, uint32_t size, uint32_t *used, const IrBasicTire *t, const char *what, const double ratio[2] )
+{
+    double lightest = IrPair_at( ratio, IR_LIGHTEST_LOAD );
+    bool   heavy    = ratio[1] < ratio[0];                       // it goes out of line as the load grows
+    if ( heavy ? ratio[1] < 1 : lightest >= 1 ) return;
+    if ( ratio[0] == ratio[1] ) return;
+    double load = exp2( log( 1 / ratio[1] ) / log( ratio[1] / ratio[0] ) );
+    if ( heavy && load > 10 ) return;                            // no tire carries that
+    Ir_append( buffer, size, used, "note: the tire '%.*s': %s at loads %s %.3g times its rated load (§4.9, D260)\n", (int)t->lawLength, t->law, what,
+               heavy ? "above" : "below", load );
+}
+
+uint32_t IrModel_formatNotes( const IrModel *ir, char *buffer, uint32_t size )
+{
+    uint32_t used = 0;
+    if ( size > 0 ) buffer[0] = '\0';
+    for ( uint32_t i = 0 ; i < ir->basicTireCount ; i++ )
+    {
+        const IrBasicTire *t    = &ir->basicTires[i];
+        bool               told = false;                         // tires that share a definition share its notes
+        for ( uint32_t k = 0 ; k < i ; k++ ) told = told || ir->basicTires[k].law == t->law;
+        if ( told ) continue;
+
+        if ( t->defaults != 0 )
+        {
+            const double *const pairs[ sizeof( IrBasicTire_numbers ) / sizeof( IrBasicTire_numbers[0] ) ] =
+            {
+                t->forward.stiffness, t->forward.peak, t->forward.sliding, t->forward.peakSlip, t->forward.slidingSlip,
+                t->side.stiffness,    t->side.peak,    t->side.sliding,    t->side.peakSlip,    t->side.slidingSlip, t->trail, t->trailSlip, NULL,
+            };
+            Ir_append( buffer, size, &used, "note: the tire '%.*s' leaves out these numbers, so they are those of a typical truck tire, for a mu of 1 "
+                                            "(§4.9, D252):\n", (int)t->lawLength, t->law );
+            for ( uint32_t k = 0 ; k <= IR_TIRE_ROLLING ; k++ )
+            {
+                const IrTireNumber *n = &IrBasicTire_numbers[k];
+                if ( IrBasicTire_gives( t, k ) ) continue;
+                if ( pairs[k] == NULL )
+                {
+                    Ir_append( buffer, size, &used, "        %s: %.4g\n", n->name, t->rollingResistance );
+                    continue;
+                }
+                Ir_append( buffer, size, &used, "        %s.%s: [%.4g, %.4g]%s\n", n->block, n->name, pairs[k][0], pairs[k][1], k == IR_TIRE_TRAIL ? " m" : "" );
+            }
+        }
+        for ( uint32_t way = 0 ; way < 2 ; way++ )
+        {
+            const IrSlipCurve *s = way == 0 ? &t->forward : &t->side;
+            double             ratio[3][2];
+            for ( uint32_t k = 0 ; k < 2 ; k++ )
+            {
+                ratio[0][k] = s->peak[k] / s->sliding[k];
+                ratio[1][k] = s->peakSlip[k] * s->stiffness[k] / ( IR_PEAK_SLIP_LEAST * s->peak[k] );
+                ratio[2][k] = s->slidingSlip[k] / s->peakSlip[k];
+            }
+            Ir_appendGivesWay( buffer, size, &used, t, way == 0 ? "forward 'sliding' is lowered to 'peak'" : "sideways 'sliding' is lowered to 'peak'", ratio[0] );
+            Ir_appendGivesWay( buffer, size, &used, t, way == 0 ? "forward 'peak_slip' is raised to 2 * peak / stiffness"
+                                                                : "sideways 'peak_slip' is raised to 2 * peak / stiffness", ratio[1] );
+            Ir_appendGivesWay( buffer, size, &used, t, way == 0 ? "forward 'sliding_slip' is raised to 'peak_slip'"
+                                                                : "sideways 'sliding_slip' is raised to 'peak_slip'", ratio[2] );
+        }
+    }
     return used;
 }

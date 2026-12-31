@@ -1094,8 +1094,8 @@
           152:5 DEFINITION
             152:5 NAME 'frontTire'
             152:17 TYPED_BLOCK
-              152:17 NAME 'tire'
-              152:22 BLOCK
+              152:17 NAME 'tire_ombd'
+              152:27 BLOCK
                 153:7 DECLARATION
                   153:7 NAME 'pressure'
                   153:24 ITEMS

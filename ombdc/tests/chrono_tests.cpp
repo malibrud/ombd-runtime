@@ -60,8 +60,8 @@ static ChronoCase chronoCases[] =
       "// w.force <- #5\n"
       "    s->s4 = ChVector3d( s->s2, s->s3, s->s1 );\n"
       "    s->s5 = s->s1 * s->s4;\n"
-      "    s->s8 = s->s6.Dot( s->s7 );\n"
-      "    s->s11 = s->s9.Cross( s->s10 );\n"
+      "    s->s8 = s->s6.Dot( s->s7 );  // x\n"
+      "    s->s11 = s->s9.Cross( s->s10 );  // y\n"
       "    *torque = ChVector3d( 0, 0, 0 );\n"
       "    model->w = chrono_types::make_shared<AppliedLoad>( model, model->a, model->b, ChVector3d( 0, 1, 2 ), Load_0 );\n"
       "    model->loads->Add( model->w );" },
@@ -127,9 +127,13 @@ static ChronoCase chronoCases[] =
     // a driven joint becomes a motor, fed by a compiled signal; a motion driver leaves start() empty
     { "system s { units: m, s; axes: FLU;\nbodies { a " TEST_IR_BODY " }\nj: revolute, at: (0, 0, 0), axis: [0, 1, 0];\nassembly { world <j> a; }\n"
       "w = 2 rad/s;\nj.angle.pos <- 0.1 rad * sin(w * time);\n}",
-      "    double     s2;  // w\n"
+      "    double     s2;  // w: 2\n"
+      "    double     s3;  // time, s\n"
+      "    double     s4;  // #2 * #3\n"
+      "    double     s5;  // sin( #4 )\n"
+      "    double     s6;  // #1 * #5  -> j.angle.pos\n"
       "    s->s1 = 0.1;\n"
-      "    s->s2 = 2;\n"
+      "    s->s2 = 2;  // w\n"
       "    s->s3 = t;\n"
       "    s->s4 = s->s2 * s->s3;\n"
       "    s->s5 = sin( s->s4 );\n"
@@ -190,8 +194,8 @@ static ChronoCase chronoCases[] =
       "    std::shared_ptr<chrono::ChShaftsGearbox> g;  // in R: e_crank -> g_output\n"
       "    std::shared_ptr<chrono::ChLoadCustomMultiple> e;  // the engine's torque on e_crank\n"
       "    double u = 0;\n"
-      "    s->s1 = model->u;\n"
-      "    s->s2 = model->e_crank->GetPosDt() - model->e_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );\n"
+      "    s->s1 = model->u;  // u\n"
+      "    s->s2 = model->e_crank->GetPosDt() - model->e_case->GetAngVelLocal().Dot( ChVector3d( 1, 0, 0 ) );  // w\n"
       "// e.torque: the map q, N m, over throttle and spin (rad/s); e.throttle <- #1\n"
       "    static const double columns[] = { 0, 100 };\n"
       "    static const double values[]  = { 0, -1,  10, 0 };\n"
@@ -275,8 +279,8 @@ static ChronoCase chronoCases[] =
       "w = j.angle.vel;\nx = w / w, default: 0;\nz = max(w / w, 1);\n}\nsimulation { outputs { x; z; } }",
       "#include <stdexcept>\n"
       "void Signal_require( double value, const char *name, double t )\n"
-      "    s->s4 = isfinite( s->s2 ) ? s->s2 : s->s3;\n"
-      "    s->s7 = s->s5 > s->s6 || isnan( s->s5 ) ? s->s5 : s->s6;\n"
+      "    s->s4 = isfinite( s->s2 ) ? s->s2 : s->s3;  // x\n"
+      "    s->s7 = s->s5 > s->s6 || isnan( s->s5 ) ? s->s5 : s->s6;  // z\n"
       "    Signal_require( s->s7, \"z\", t );\n"
       "    catch ( const std::exception &error )\n"
       "        return fail( error );" },
@@ -456,6 +460,7 @@ static bool test_chronoEngineOnly( const char *all, bool report )
                 while ( size > 0 && what[size - 1] == ' ' ) size--;
                 included = what[0] == '<'
                         || ( size >= 8 && memcmp( what, "\"chrono/", 8 ) == 0 )
+                        || ( size >= 16 && memcmp( what, "\"chrono_vehicle/", 16 ) == 0 )     // Chrono's too (U38)
                         || ( size >= 11 && memcmp( what + size - 10, "_chrono.h\"", 10 ) == 0 );
             }
             if ( named || !included )
@@ -468,6 +473,52 @@ static bool test_chronoEngineOnly( const char *all, bool report )
         if ( *line == '\n' ) line++;
     }
     return pass;
+}
+
+// Each file's regions, one inside another, are all closed, by name, and hold something. A
+// title has no quotes, which a compiler could take for the start of a literal.
+static bool test_chronoRegions( const char *all, bool report )
+{
+    const char *titles[8];
+    size_t      sizes[8];
+    uint32_t    depth = 0;
+    bool        empty = false;   // is the innermost one, so far?
+    bool        pass  = true;
+    for ( const char *line = all ; *line != '\0' ; )
+    {
+        const char *end    = strchr( line, '\n' );
+        size_t      length = end != NULL ? (size_t)( end - line ) : strlen( line );
+        const char *text   = line;
+        while ( *text == ' ' ) text++;
+        size_t size = length - (size_t)( text - line );
+        bool   good = true;
+        if ( size > 15 && memcmp( text, "#pragma region ", 15 ) == 0 )
+        {
+            good = depth < 8 && memchr( text, '\'', size ) == NULL && memchr( text, '"', size ) == NULL;
+            if ( depth < 8 )
+            {
+                titles[ depth ]  = text + 15;
+                sizes[ depth++ ] = size - 15;
+            }
+            empty = true;
+        }
+        else if ( size > 21 && memcmp( text, "#pragma endregion  // ", 22 ) == 0 )
+        {
+            good  = depth > 0 && !empty && sizes[ depth - 1 ] == size - 22 && memcmp( titles[ depth - 1 ], text + 22, size - 22 ) == 0;
+            depth = depth > 0 ? depth - 1 : 0;
+            empty = false;
+        }
+        else if ( size >= 5 && memcmp( text, "//// ", 5 ) == 0 ) good = depth == 0;
+        else if ( size > 0 && !( size >= 2 && memcmp( text, "//", 2 ) == 0 ) ) empty = false;
+        if ( !good )
+        {
+            if ( report ) printf( "        a region is wrong: %.*s\n", (int)length, line );
+            pass = false;
+        }
+        line += length;
+        if ( *line == '\n' ) line++;
+    }
+    return pass && depth == 0;
 }
 
 static void test_chronoCases( void )
@@ -514,7 +565,7 @@ static void test_chronoCases( void )
                 line += length;
                 if ( *line == '\n' ) line++;
             }
-            if ( !test_chronoEngineOnly( file, true ) ) pass = false;
+            if ( !test_chronoEngineOnly( file, true ) || !test_chronoRegions( file, true ) ) pass = false;
         }
 
         ut_reportTestResult( pass, "%s", shown );
@@ -553,7 +604,7 @@ static void test_chronoReads( void )
         if ( end != NULL )
         {
             *end    = '\0';
-            used    = strstr( law, " = 2;\n" ) != NULL;
+            used    = strstr( law, " = 2;  // w\n" ) != NULL;
             checked = strstr( law, "Signal_require( " ) != NULL;
             rest    = strstr( law, " = 7;\n" ) != NULL;
         }
@@ -697,7 +748,7 @@ static void test_goldenChrono( const char *examplesDir, const char *goldenDir, c
                 snprintf( sources, sizeof( sources ), "%s.ombd", test_fileName( name ) );
                 file = test_chronoFile( &ir, sources );
                 pass = strlen( file ) == golden.size && memcmp( file, golden.text, golden.size ) == 0;
-                if ( !test_chronoEngineOnly( file, true ) ) pass = false;
+                if ( !test_chronoEngineOnly( file, true ) || !test_chronoRegions( file, true ) ) pass = false;
             }
             if ( lowered ) IrModel_free( &ir );
             if ( loaded )  Model_free( &model );
@@ -728,6 +779,15 @@ static void test_chronoEngineOnlyCases( void )
     ut_reportTestResult( !test_chronoEngineOnly( "//// a_chrono.cpp\n    Ombd_addBody( model ); // a body\n", false ), "an OMBD call in the engine layer fails" );
     ut_reportTestResult( !test_chronoEngineOnly( "//// a_chrono.h\n#include \"runner.h\"\n", false ), "an include from outside Chrono fails" );
     ut_endModule();
+
+    ut_beginModule( "Regions" );
+    ut_reportTestResult( test_chronoRegions( "//// a\n#pragma region A\n// a\n    #pragma region B\nint b;\n    #pragma endregion  // B\n#pragma endregion  // A\n//// b\n", false ),
+                         "one inside another pass" );
+    ut_reportTestResult( !test_chronoRegions( "#pragma region A\nint a;\n//// b\n#pragma endregion  // A\n", false ), "one left open at the end of its file fails" );
+    ut_reportTestResult( !test_chronoRegions( "#pragma region A\nint a;\n#pragma endregion  // B\n", false ), "one closed under another name fails" );
+    ut_reportTestResult( !test_chronoRegions( "#pragma region A\n\n// a\n#pragma endregion  // A\n", false ), "an empty one fails" );
+    ut_reportTestResult( !test_chronoRegions( "#pragma region A's\nint a;\n#pragma endregion  // A's\n", false ), "a quote in a title fails" );
+    ut_endModule();
 }
 
 void chrono_ut( const char *examplesDir, const char *goldenDir )
@@ -753,5 +813,11 @@ void chrono_ut( const char *examplesDir, const char *goldenDir )
     test_goldenChrono( examplesDir, goldenDir, "wheeled/rear_suspension" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/bump_rig" );
     test_goldenChrono( examplesDir, goldenDir, "wheeled/m1037_course" );
+
+    // The basic tire's two are small models of its milestone's: on flat ground, and on a height map.
+    char testModels[1024];
+    snprintf( testModels, sizeof( testModels ), "%s/../backends/chrono", goldenDir );
+    test_goldenChrono( testModels, goldenDir, "m18_free" );
+    test_goldenChrono( testModels, goldenDir, "m18_plane" );
     ut_endModule();
 }

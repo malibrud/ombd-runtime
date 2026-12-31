@@ -165,8 +165,8 @@
           115:5 DEFINITION
             115:5 NAME 'tSlope'
             115:14 TYPED_BLOCK
-              115:14 NAME 'tire'
-              115:19 BLOCK
+              115:14 NAME 'tire_ombd'
+              115:24 BLOCK
                 116:7 DECLARATION
                   116:7 NAME 'pressure'
                   116:24 ITEMS

@@ -4,6 +4,6 @@ unit 1
 126:19 jBody prismatic bCart -> bBody
 126:33 jArm revolute bBody -> bArm
 126:46 jSpin revolute bArm -> bWheel
-126:59 tire1 tire bWheel -> bGround
+126:59 tire1 tire_ombd bWheel -> bGround
 127:5 spring TSDA bArm -> bBody
 128:5 damper TSDA bArm -> bBody

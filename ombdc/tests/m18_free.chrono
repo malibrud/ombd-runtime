@@ -1,0 +1,1595 @@
+//// m18_free_chrono.h
+// m18_free_chrono.h -- m18_free.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone. Every number is SI, in the root system's frame
+// (U19), which is Chrono's absolute frame here: each body starts with its
+// reference frame at its cg and its axes along the root's.
+//
+//     m18_free::Model model;                 // must outlive the system's use of it
+//     m18_free::build( system, &model );     // adds the model to a ChSystem you own
+//     m18_free::configureSolver( system );   // optional: the reference settings (U14)
+//     m18_free::start( system );             // the starting state, before the first step
+//     step( system, &model, h );       // not DoStepDynamics: the tires work out their forces after each
+//     m18_free::outputs( &model, system.GetChTime(), values );
+
+#pragma once
+#include <memory>
+
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkMotorRotationTorque.h"
+#include "chrono/physics/ChLinkTSDA.h"
+#include "chrono/physics/ChLoad.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/physics/ChSystem.h"
+#include "chrono_vehicle/wheeled_vehicle/tire/ChTMeasyTire.h"
+
+namespace m18_free {
+
+// The model's parts, by their names in m18_free.ombd. build() fills it.
+struct Model
+{
+    #pragma region Bodies
+
+    // Bodies. world is fixed.
+    std::shared_ptr<chrono::ChBody> world;
+    std::shared_ptr<chrono::ChBody> bPlate;
+    std::shared_ptr<chrono::ChBody> bAxle;
+    std::shared_ptr<chrono::ChBody> bWheel;
+
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
+    // Joints: kind, base -> follower.
+    std::shared_ptr<chrono::ChLinkMotorRotationTorque> jSpin;  // revolute, bAxle -> bWheel; driven at .torque
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
+    // Force elements: left body -> right.
+    std::shared_ptr<chrono::ChLinkTSDA> pull;  // TSDA, bPlate -> bAxle
+    std::shared_ptr<chrono::ChLoadCustomMultiple> mount;  // bushing, bPlate -> bAxle
+
+    #pragma endregion  // Force elements
+
+    #pragma region Tires
+
+    // Tires: Chrono's TMeasy tire, and the load that it puts on its wheel and the ground.
+    std::shared_ptr<chrono::vehicle::ChTMeasyTire> tire1;
+    std::shared_ptr<chrono::ChLoadCustomMultiple> tire1_load;  // bWheel -> bPlate
+
+    #pragma endregion  // Tires
+
+    // What holds the generated loads.
+    std::shared_ptr<chrono::ChLoadContainer> loads;
+
+    // Inputs and open ports, which the host writes before each step (D80, U22): none.
+};
+
+// The `outputs` dataset (D82), as columns: a point or vector is three.
+const int outputCount = 23;
+extern const char *const outputNames[outputCount];
+
+// Add the model to `system`, as authored and at rest (D32): gravity, then the
+// bodies, joints and force elements, then the tires. Its drivers read `model` as the system runs.
+void build( chrono::ChSystem &system, Model *model );
+
+// The reference solver settings (U14, U23): HHT with light numerical damping,
+// and a direct sparse solver. Optional, and numerics only (D35, D102).
+void configureSolver( chrono::ChSystem &system );
+
+// How often that solver has looked for an order to eliminate the matrix in, once if
+// all goes well, and how often it has had to fall back on SparseQR, which is slow
+// but copes with redundant joints (U36). Zeros if the system has another solver.
+struct SolverCounts
+{
+    long long orders = 0, fallbacks = 0;
+};
+SolverCounts solverCounts( chrono::ChSystem &system );
+
+// The starting state's accelerations. Call it once, after build() and any
+// change to the starting position, before the first step: HHT reads them,
+// and left at zero the whole run lags by half a step (U21).
+void start( chrono::ChSystem &system );
+
+// Work out the tires' forces where the wheels stand. Call it after any change to the
+// starting position or speeds, and before start().
+void placeTires( Model *model );
+
+// The outputs at time t, for the system's current state: outputCount values.
+void outputs( const Model *model, double t, double values[] );
+
+// Advance the system by h, instead of DoStepDynamics, and work out the tires' forces
+// where it ends. The next step holds them (U38).
+void step( chrono::ChSystem &system, Model *model, double h );
+
+}  // namespace m18_free
+
+//// m18_free_chrono.cpp
+// m18_free_chrono.cpp -- m18_free.ombd on Chrono: the engine layer, written by `ombdc --backend chrono`
+// (Unreal.md U22). Don't edit it.
+//
+// It depends on Chrono alone; m18_free_chrono.h says how to use it.
+//
+// Chrono's own parts do this much of the model:
+//   the bodies and joints, and the time stepping (HHT)
+//   the springs and dampers (ChLinkTSDA)
+//   the tires (ChTMeasyTire), given their numbers and their wheels' places here (U38)
+// The rest is generated below. Chrono sees the forces among it as loads (ChLoad):
+//   the bushings: Chrono's puts a moment on the model that nothing reacts (U24)
+//   the solver: Chrono's SparseQR gives the same answers, far more slowly (U36)
+
+#include "m18_free_chrono.h"
+
+#include <algorithm>
+#include <limits.h>
+#include <math.h>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "chrono/functions/ChFunctionLambda.h"
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperHHT.h"
+#include "chrono_vehicle/terrain/FlatTerrain.h"
+#include "chrono_vehicle/wheeled_vehicle/ChWheel.h"
+
+using namespace chrono;
+
+namespace m18_free {
+
+namespace {
+
+#pragma region Kinematics: reading joints
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+#pragma endregion  // Kinematics: reading joints
+
+#pragma region Tires
+
+// The tire is Chrono::Vehicle's own, TMeasy. What is here gives it the .ombd's
+// numbers, tells it where its wheel is, and puts its force on the bodies.
+
+// A basic tire's numbers (D256), SI. Each pair is at half its rated load and at it, for
+// ground with a mu of 1. Forces are multiples of the load on the tire.
+struct TireNumbers
+{
+    double radius, width;                    // m, unloaded
+    double mass, turn, spin;                 // kg, kg m2: already part of the wheel's body
+    double ratedLoad, stiffness, damping;    // N, N/m, N s/m
+    double rolling;                          // the drag on a free wheel
+    double forward[5][2], side[5][2];        // stiffness, peak force, sliding force, and the slips where the last two come
+    double trail[2], trailSlip[2];           // how far behind the middle the side force acts, m, and the slip where that is gone
+};
+
+// Chrono's tires ask a wheel where it is. This one only answers.
+struct StandInWheel : public vehicle::ChWheel
+{
+    StandInWheel() : ChWheel( "stand-in" ) {}
+    double GetWheelMass() const override { return 0; }
+    const ChVector3d &GetWheelInertia() const override { return VNULL; }
+};
+
+// Chrono's TMeasy tire, given its numbers afresh for each load and ground: alone, it
+// follows a straight line between two loads, and adds no grip far above them.
+struct BasicTire : public vehicle::ChTMeasyTire
+{
+    TireNumbers numbers;
+    std::shared_ptr<vehicle::ChSpindle> spindle = chrono_types::make_shared<vehicle::ChSpindle>();   // in no system: BasicTireLoad moves it
+
+    BasicTire( const char *name, const TireNumbers &n ) : ChTMeasyTire( name ), numbers( n )
+    {
+        auto wheel = chrono_types::make_shared<StandInWheel>();
+        wheel->Initialize( nullptr, spindle, vehicle::VehicleSide::LEFT );
+        Initialize( wheel );
+    }
+    double     GetTireMass() const override { return numbers.mass; }
+    ChVector3d GetTireInertia() const override { return ChVector3d( numbers.turn, numbers.spin, numbers.turn ); }
+    double     rollingRadius() const { return m_states.R_eff; }
+
+    void SetTMeasyParams() override
+    {
+        m_unloaded_radius = numbers.radius;
+        m_width           = numbers.width;
+        m_rim_radius = m_bottom_radius = m_bottom_stiffness = 0;
+        SetVerticalStiffness( numbers.stiffness );
+        m_par.dz = numbers.damping;
+        carry( numbers.ratedLoad, 1 );
+    }
+
+    // Its numbers for this load, N, on ground with this mu (D257, D258, D260).
+    void carry( double load, double mu )
+    {
+        double held = log2( fmax( load / numbers.ratedLoad, 0.25 ) );
+        auto   at   = [&]( const double pair[2] ) { return pair[1] * pow( pair[1] / pair[0], held ); };
+
+        // Chrono scales the peak and sliding forces and the slips by the ground's mu over
+        // mu_0, and below 1 m/s it takes that ratio alone for the friction. So make it the
+        // lower of the two peaks, and give the rest as multiples of it.
+        double grip = fmin( at( numbers.forward[1] ), at( numbers.side[1] ) );
+        m_par.mu_0  = 1 / grip;
+
+        // It goes between two loads: let them be half of this one, and this one.
+        m_par.pn     = 0.5 * load;
+        m_par.pn_max = 10 * load;
+        auto force = [&]( double *half, double *whole, double multiple ) { *half = 0.5 * load * multiple; *whole = load * multiple; };
+        auto slip  = [&]( double *half, double *whole, double value ) { *half = *whole = value / ( grip * mu ); };
+
+        // Chrono's slips are against the wheel's rolling speed, and ours against the speed it
+        // travels at (D240), so in braking and driving they differ, both by the same factor.
+        double by = fmax( 1 - m_states.sx, 1e-3 );
+
+        // A peak nearer than twice its force over the stiffness would start Chrono's curve stiffer.
+        double k = at( numbers.forward[0] ), peak = at( numbers.forward[1] );
+        double top = by * fmax( at( numbers.forward[3] ), 2 * peak / k ) * mu;
+        force( &m_par.dfx0_pn, &m_par.dfx0_p2n, k / by );
+        force( &m_par.fxm_pn, &m_par.fxm_p2n, peak / grip );
+        force( &m_par.fxs_pn, &m_par.fxs_p2n, fmin( at( numbers.forward[2] ), peak ) / grip );
+        slip( &m_par.sxm_pn, &m_par.sxm_p2n, top );
+        slip( &m_par.sxs_pn, &m_par.sxs_p2n, fmax( by * at( numbers.forward[4] ) * mu, 1.001 * top ) );
+
+        k    = at( numbers.side[0] );
+        peak = at( numbers.side[1] );
+        top  = by * fmax( at( numbers.side[3] ), 2 * peak / k ) * mu;
+        force( &m_par.dfy0_pn, &m_par.dfy0_p2n, k / by );
+        force( &m_par.fym_pn, &m_par.fym_p2n, peak / grip );
+        force( &m_par.fys_pn, &m_par.fys_p2n, fmin( at( numbers.side[2] ), peak ) / grip );
+        slip( &m_par.sym_pn, &m_par.sym_p2n, top );
+        slip( &m_par.sys_pn, &m_par.sys_p2n, fmax( by * at( numbers.side[4] ) * mu, 1.001 * top ) );
+
+        // The aligning moment's lever. Chrono gives it by the patch's length, and doesn't
+        // bring its slip down with the ground's mu, or the steering would stay heavy on ice.
+        double depth = m_data.depth, length = m_states.P_len;
+        m_par.nL0_pn = m_par.nL0_p2n = length > 0 ? at( numbers.trail ) / length : 0;
+        m_par.sq0_pn = m_par.sq0_p2n = by * at( numbers.trailSlip ) * mu;
+        m_par.sqe_pn = m_par.sqe_p2n = 1.001 * m_par.sq0_pn;
+
+        // Chrono's drag is a moment of the load times the unloaded radius, and acts at the loaded one.
+        m_rolling_resistance = numbers.rolling * ( length > 0 ? 1 - depth / numbers.radius : 1 );
+    }
+
+    // Its force on the wheel at the wheel's center, where the spindle is now, after a step h
+    // that ends there. The ground is at z = 0. `slopes` gets how fast its forward and side
+    // forces fall as its slip speeds grow, N s/m.
+    vehicle::TerrainForce work( double t, double h, double mu, double slopes[2] )
+    {
+        vehicle::FlatTerrain ground( 0, (float)mu );
+        const TireStates     before = m_states;
+        slopes[0] = slopes[1] = 0;
+        SetStepsize( h );                                         // Advance alone would move the bristles by 1 ms, whatever h is
+        Synchronize( t, ground );                                 // for the load
+        if ( m_data.in_contact && m_data.normal_force > 0 )
+        {
+            carry( m_data.normal_force, mu );
+            Synchronize( t, ground );
+        }
+        Advance( h );
+        vehicle::TerrainForce found = GetTireForce();
+        if ( !m_data.in_contact ) return found;
+
+        // Spin the wheel a little faster, and then move it a little sideways.
+        const double     small  = 1e-3;                           // m/s
+        const TireStates states = m_states;
+        const auto       data   = m_data;
+        const auto       force  = m_tireforce;
+        const ChVector3d speed = spindle->GetPosDt(), turning = spindle->GetAngVelParent();
+        for ( int i = 0 ; i < 2 ; i++ )
+        {
+            if ( i == 0 ) spindle->SetAngVelParent( turning + spindle->GetRotMat().GetAxisY() * ( small / states.R_eff ) );
+            else          spindle->SetPosDt( speed + ChVector3d( 0, small, 0 ) );
+            m_states.brx = before.brx;
+            m_states.bry = before.bry;
+            Synchronize( t, ground );                             // for the slip
+            carry( m_data.normal_force, mu );
+            Synchronize( t, ground );
+            Advance( h );
+            slopes[i] = fmax( i == 0 ? m_tireforce.force.x() - force.force.x() : force.force.y() - m_tireforce.force.y(), 0 ) / small;
+            spindle->SetPosDt( speed );
+            spindle->SetAngVelParent( turning );
+        }
+        m_states    = states;
+        m_data      = data;
+        m_tireforce = force;
+        return found;
+    }
+
+    // The bristles that hold it at rest are in the frame of its travel, which has turned about.
+    void turnAbout()
+    {
+        m_states.brx = -m_states.brx;
+        m_states.bry = -m_states.bry;
+    }
+    void rest() { m_states.brx = m_states.bry = 0; }
+};
+
+// A basic tire's own measurements (D118, D240), in the wheel's contact frame: x is where
+// the wheel's plane meets the ground, z is out of the ground, and the origin is under the
+// wheel's center. The forces and moments are on the tire.
+struct BasicTireReadings
+{
+    double Fx, Fy, Fz, Mx, My, Mz;           // N, N m
+    double slip_ratio, slip_angle;           // NaN off the ground, or below 1 mm/s
+    double camber;                           // rad, about x
+    double deflection, loaded_radius, rolling_radius;
+};
+
+// What the ground does to a wheel through its basic tire, and the opposite on the ground.
+// Chrono's tires work out their force between steps, and hold it through the next one. A
+// light wheel would then shake: at walking pace a tire's force changes so fast with the
+// wheel's spin that one step overshoots. So the step also gets the force's slopes, and the
+// force follows them as the wheel moves within it (U38).
+struct BasicTireLoad : public ChLoadCustomMultiple
+{
+    std::shared_ptr<BasicTire> tire;
+    std::shared_ptr<ChBody>    wheel, ground;
+    ChVector3d                 center, axis;     // the tire's, in the wheel's frame
+    ChVector3d                 point, normal;    // of the ground plane, in the ground body's frame
+    double                     mu;
+    ChVector3d                 force, moment;    // on the wheel, at the tire's center, in the ground body's frame
+    double                     way = 1;          // -1 while the wheel travels backwards
+
+    // The force's slopes along the contact frame's x, y and z, and what they are measured from.
+    bool       touching = false;                 // or it may still touch down within the step
+    ChVector3d along[3], down;                   // that frame, and from the tire's center to the ground, in the ground body's frame
+    double     slopes[3], stiffness;             // N s/m, and N/m along z
+    double     speeds[3], height;                // m/s, of the wheel's lowest point against the ground, and m
+
+    BasicTireLoad( std::shared_ptr<BasicTire> t, std::shared_ptr<ChBody> w, std::shared_ptr<ChBody> g, const ChVector3d &c, const ChVector3d &a,
+                   const ChVector3d &p, const ChVector3d &n, double friction )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( w ), std::static_pointer_cast<ChLoadable>( g ) ), tire( t ), wheel( w ), ground( g ),
+          center( c ), axis( a ), point( p ), normal( n ), mu( friction )
+    {
+    }
+    BasicTireLoad *Clone() const override { return new BasicTireLoad( *this ); }
+    bool IsStiff() override { return true; }     // its slopes reach HHT's Newton steps
+
+    // The wheel on its ground, seen from the ground body.
+    struct Place
+    {
+        ChVector3d middle, axis;                 // the tire's center and spin axis
+        ChVector3d x, y, z;                      // the contact frame
+        double     height, cosine;               // from the ground to the center in the wheel's plane, m, and that plane's lean
+        ChVector3d speed, turning;               // against the ground, m/s and rad/s
+
+        ChVector3d down() const { return ( axis * axis.Dot( z ) - z ) * ( height / cosine ); }   // from the center to the ground
+    };
+    Place place() const
+    {
+        Place         p;
+        ChQuaterniond back = ground->GetRot().GetConjugate();
+        p.middle  = ground->TransformPointParentToLocal( wheel->TransformPointLocalToParent( center ) );
+        p.axis    = back.Rotate( wheel->GetRot().Rotate( axis ) );
+        p.speed   = back.Rotate( wheel->PointSpeedLocalToParent( center ) - ground->PointSpeedLocalToParent( p.middle ) );
+        p.turning = back.Rotate( wheel->GetAngVelParent() - ground->GetAngVelParent() );
+        ChVector3d under = point;
+        p.z = normal;
+        double sine = p.axis.Dot( p.z );
+        p.cosine = sqrt( fmax( 1 - sine * sine, 1e-12 ) );
+        p.x      = p.axis.Cross( p.z ) / p.cosine;
+        p.y      = p.z.Cross( p.x );
+        p.height = ( p.middle - under ).Dot( p.z ) / p.cosine;
+        return p;
+    }
+
+    // The force where the wheel is now, after a step of h, for the next one to hold.
+    void find( double h )
+    {
+        double t = wheel->GetSystem()->GetChTime();
+        Place  p = place();
+        if ( p.height < tire->numbers.radius && ( p.height <= 0 || p.cosine < 0.4 ) )
+        {
+            throw std::runtime_error( "the tire " + tire->GetName() + ( p.height <= 0 ? " is squashed to its center" : " lies on its side" ) + " at t = " + std::to_string( t ) + " s, which its model doesn't cover" );
+        }
+
+        // Chrono sees the wheel from the ground under it, always travelling forwards: in
+        // reverse, its tire has no slip curves.
+        double now = p.speed.Dot( p.x ) < 0 ? -1 : 1;
+        if ( now != way ) tire->turnAbout();
+        way = now;
+        ChVector3d x = p.x * way, y = p.y * way;
+        auto into   = [&]( const ChVector3d &v ) { return ChVector3d( v.Dot( x ), v.Dot( y ), v.Dot( p.z ) ); };
+        auto out    = [&]( const ChVector3d &v ) { return x * v.x() + y * v.y() + p.z * v.z(); };
+        ChVector3d spin = into( p.axis * way );
+        ChMatrix33d turn;
+        turn.SetFromDirectionAxes( ChVector3d( 1, 0, 0 ), spin, ChVector3d( 1, 0, 0 ).Cross( spin ) );
+        tire->spindle->SetPos( ChVector3d( 0, 0, p.height * p.cosine ) );
+        tire->spindle->SetRot( turn );
+        tire->spindle->SetPosDt( into( p.speed ) );
+        tire->spindle->SetAngVelParent( into( p.turning ) );
+        vehicle::TerrainForce f = tire->work( t, h, mu, slopes );
+        force  = out( f.force );
+        moment = out( f.moment );
+
+        touching  = p.height < tire->numbers.radius;
+        along[0]  = x;
+        along[1]  = y;
+        along[2]  = p.z;
+        down      = p.down();
+        slopes[2] = tire->numbers.damping;
+        stiffness = tire->numbers.stiffness;
+        height    = p.middle.Dot( p.z );
+        Rows rows;
+        ChVectorDynamic<> v = motion( &rows );
+        for ( int i = 0 ; i < 3 ; i++ ) speeds[i] = rows.row( i ).dot( v );
+        if ( touching ) return;
+        height   += ( tire->numbers.radius - p.height ) * p.cosine;       // where it will touch, with no force yet
+        speeds[2] = 0;
+    }
+
+    // Both bodies' speeds, as the solver has them, and what gives the speeds of the wheel's
+    // lowest point against the ground from them, along each of the contact frame's axes.
+    typedef Eigen::Matrix<double, 3, 12> Rows;
+    ChVectorDynamic<> motion( Rows *rows ) const
+    {
+        ChVector3d at = wheel->TransformPointLocalToParent( center ) + ground->GetRot().Rotate( down );
+        for ( int i = 0 ; i < 3 ; i++ )
+        {
+            ChVector3d e = ground->GetRot().Rotate( along[i] );
+            rows->block<1, 3>( i, 0 ) = e.eigen().transpose();
+            rows->block<1, 3>( i, 3 ) = wheel->GetRot().RotateBack( ( at - wheel->GetPos() ).Cross( e ) ).eigen().transpose();
+            rows->block<1, 3>( i, 6 ) = -e.eigen().transpose();
+            rows->block<1, 3>( i, 9 ) = -ground->GetRot().RotateBack( ( at - ground->GetPos() ).Cross( e ) ).eigen().transpose();
+        }
+        ChVectorDynamic<> v( 12 );
+        v << wheel->GetPosDt().eigen(), wheel->GetAngVelLocal().eigen(), ground->GetPosDt().eigen(), ground->GetAngVelLocal().eigen();
+        return v;
+    }
+
+    // The force at the start, from rest.
+    void start()
+    {
+        tire->rest();
+        way = 1;
+        find( 0 );
+    }
+
+    BasicTireReadings read() const
+    {
+        const double none   = 1e-3;                               // m/s: slower than this has no slip
+        const double radius = tire->numbers.radius;
+        Place        p      = place();
+        bool         on     = p.height < radius;
+        double       vx = p.speed.Dot( p.x ), vy = p.speed.Dot( p.y );
+        ChVector3d   m  = moment - p.down().Cross( force );
+
+        BasicTireReadings r;
+        r.Fx = force.Dot( p.x );
+        r.Fy = force.Dot( p.y );
+        r.Fz = force.Dot( p.z );
+        r.Mx = m.Dot( p.x );
+        r.My = m.Dot( p.y );
+        r.Mz = m.Dot( p.z );
+        r.rolling_radius = on ? tire->rollingRadius() : radius;
+        r.slip_ratio     = on && fabs( vx ) >= none ? ( p.turning.Dot( p.axis ) * r.rolling_radius - vx ) / fabs( vx ) : NAN;
+        r.slip_angle     = on && sqrt( vx * vx + vy * vy ) >= none ? atan2( vy, fabs( vx ) ) : NAN;
+        r.camber         = asin( fmin( fmax( p.axis.Dot( p.z ), -1 ), 1 ) );
+        r.loaded_radius  = on ? p.height : radius;
+        r.deflection     = radius - r.loaded_radius;
+        return r;
+    }
+
+    // About the tire's center, wherever the wheel has got to, so the two are always opposite.
+    void ComputeQ( ChState *, ChStateDelta * ) override
+    {
+        ChVector3d middle = wheel->TransformPointLocalToParent( center );
+        ChVector3d push   = ground->GetRot().Rotate( force );
+        ChVector3d twist  = ground->GetRot().Rotate( moment );
+        load_Q.segment( 0, 3 ) = push.eigen();
+        load_Q.segment( 3, 3 ) = wheel->GetRot().RotateBack( twist + ( middle - wheel->GetPos() ).Cross( push ) ).eigen();
+        load_Q.segment( 6, 3 ) = ( -push ).eigen();
+        load_Q.segment( 9, 3 ) = ground->GetRot().RotateBack( -twist - ( middle - ground->GetPos() ).Cross( push ) ).eigen();
+        double sunk = height - ground->TransformPointParentToLocal( middle ).Dot( along[2] );
+        if ( !touching && sunk <= 0 ) return;
+
+        // What has changed since, by the slopes. The ground never pulls.
+        Rows              rows;
+        ChVectorDynamic<> v = motion( &rows );
+        for ( int i = 0 ; i < 3 ; i++ )
+        {
+            double more = -slopes[i] * ( rows.row( i ).dot( v ) - speeds[i] );
+            if ( i == 2 ) more = fmax( more + stiffness * sunk, -force.Dot( along[2] ) );
+            load_Q += rows.row( i ).transpose() * more;
+        }
+    }
+    void ComputeJacobian( ChState *, ChStateDelta * ) override
+    {
+        m_jacobians->K.setZero();
+        m_jacobians->R.setZero();
+        m_jacobians->M.setZero();
+        if ( !touching && height <= ground->TransformPointParentToLocal( wheel->TransformPointLocalToParent( center ) ).Dot( along[2] ) ) return;
+        Rows rows;
+        motion( &rows );
+        for ( int i = 0 ; i < 3 ; i++ ) m_jacobians->R += rows.row( i ).transpose() * rows.row( i ) * slopes[i];
+        m_jacobians->K = rows.row( 2 ).transpose() * rows.row( 2 ) * stiffness;
+    }
+};
+
+#pragma endregion  // Tires
+
+#pragma region Curves and controller settings
+
+// Where x falls in a strictly increasing grid: between entries *i and *j, a
+// fraction *f of the way along, and held at its ends (clamp).
+void Map_locate( const double *grid, int count, double x, int *i, int *j, double *f )
+{
+    *i = 0;
+    *f = 0;
+    while ( *i < count - 1 && x >= grid[*i + 1] ) ( *i )++;
+    *j = *i < count - 1 ? *i + 1 : *i;
+    if ( *j > *i && x > grid[*i] ) *f = ( x - grid[*i] ) / ( grid[*j] - grid[*i] );
+}
+
+// A map over one axis, linear between its entries.
+double Map_curve( const double *grid, const double *values, int count, double x )
+{
+    int    i, j;
+    double f;
+    Map_locate( grid, count, x, &i, &j, &f );
+    return ( 1 - f ) * values[i] + f * values[j];
+}
+
+// The map push, over time, s
+const double Map_0[2][8] = { { 0, 0.3, 0.5, 0.9, 1.1, 1.4, 1.6, 2 }, { 0, 0, 300, 300, -350, -350, 0, 0 } };
+
+#pragma endregion  // Curves and controller settings
+
+#pragma region Signals and joint drivers
+
+// Every value that the .ombd's formulas work with (U17), at one instant.
+//
+// The .ombd says what drives a joint, a throttle or an output with a formula. ombdc
+// breaks each formula into single operations, and each of those is one signal: a
+// constant, the time, something measured on the model, or one operation on signals
+// above it. So one pass from top to bottom works them all out. The comments call
+// s5 `#5`. Each says what its signal is, by the .ombd's name if it has one, and
+// after `->` which parts of the model read it.
+//
+// This is scratch paper: filled from `model` and the time whenever it's needed, and
+// then forgotten. What a model must remember between steps is in Model.
+// Signals_evaluate fills all of it, for outputs() and the controllers. A law that
+// runs many times a step, as a driver or an engine does, works out only the signals
+// that it needs, so the same lines come up again there (U36). All values are SI.
+struct Signals
+{
+    double     s0;  // no signal
+    double     s1;  // time, s
+    double     s2;  // the map push at #1  -> jSpin.angle.torque
+    ChVector3d s3;  // the velocity of a point on bPlate  -> outputs()
+    ChVector3d s4;  // the velocity of a point on bPlate  -> outputs()
+    ChVector3d s5;  // the position of a point on bPlate  -> outputs()
+    ChVector3d s6;  // the velocity of a point on bAxle  -> outputs()
+    ChVector3d s7;  // the velocity of a point on bAxle  -> outputs()
+    ChVector3d s8;  // the velocity of a point on bWheel  -> outputs()
+    double     s9;  // spin: jSpin.angle.vel  -> outputs()
+    double     s10;  // tire1.Fx  -> outputs()
+    double     s11;  // tire1.Fy  -> outputs()
+    double     s12;  // tire1.Fz  -> outputs()
+    double     s13;  // tire1.Mz  -> outputs()
+};
+
+// Work out every signal at time t, from the system's current state.
+void Signals_evaluate( const Model *model, double t, Signals *s )
+{
+    (void)model;
+    (void)t;
+    s->s0 = 0;
+    s->s1 = t;
+    s->s2 = Map_curve( Map_0[0], Map_0[1], 8, s->s1 );
+    s->s3 = model->bPlate->PointSpeedLocalToParent( ChVector3d( 0, 0, 0 ) );
+    s->s4 = model->bPlate->PointSpeedLocalToParent( ChVector3d( 1, 0, 0 ) );
+    s->s5 = model->bPlate->TransformPointLocalToParent( ChVector3d( 1, 0, 0 ) );
+    s->s6 = model->bAxle->PointSpeedLocalToParent( ChVector3d( 0, 0, 0 ) );
+    s->s7 = model->bAxle->PointSpeedLocalToParent( ChVector3d( 0, 1, 0 ) );
+    s->s8 = model->bWheel->PointSpeedLocalToParent( ChVector3d( 0, 0, 0 ) );
+    s->s9 = dof( *model->jSpin, *model->bAxle, *model->bWheel, true, LEVEL_VEL );  // spin
+    s->s10 = static_cast<const BasicTireLoad &>( *model->tire1_load ).read().Fx;
+    s->s11 = static_cast<const BasicTireLoad &>( *model->tire1_load ).read().Fy;
+    s->s12 = static_cast<const BasicTireLoad &>( *model->tire1_load ).read().Fz;
+    s->s13 = static_cast<const BasicTireLoad &>( *model->tire1_load ).read().Mz;
+}
+
+// jSpin.angle.torque <- #2
+double Driver_0( const Model *model, double t )
+{
+    Signals all, *s = &all;
+    (void)model;
+    (void)t;
+    s->s1 = t;
+    s->s2 = Map_curve( Map_0[0], Map_0[1], 8, s->s1 );
+    return s->s2;
+}
+
+#pragma endregion  // Signals and joint drivers
+
+#pragma region Force elements
+
+// A bushing (D62, D224): a copy of the mount's frame is fixed to each body as
+// assembled, and a spring and damper per axis hold the two copies together.
+// The axes are the left copy's. Both forces act at the right copy's origin, so
+// the loads on the two bodies balance.
+struct BushingLoad : public ChLoadCustomMultiple
+{
+    ChFramed   leftMount, rightMount;        // the copies, in the bodies' frames
+    ChVector3d stiffness, rotaryStiffness;   // N/m, N m/rad
+    ChVector3d damping, rotaryDamping;       // N s/m, N m s/rad
+
+    // `mount` is in the root frame, and the bodies are where they are assembled.
+    BushingLoad( std::shared_ptr<ChBody> left, std::shared_ptr<ChBody> right, const ChFramed &mount, const ChVector3d &k,
+                 const ChVector3d &kRotary, const ChVector3d &c, const ChVector3d &cRotary )
+        : ChLoadCustomMultiple( std::static_pointer_cast<ChLoadable>( left ), std::static_pointer_cast<ChLoadable>( right ) ),
+          stiffness( k ), rotaryStiffness( kRotary ), damping( c ), rotaryDamping( cRotary )
+    {
+        leftMount  = ChFramed( left->GetPos(), left->GetRot() ).TransformParentToLocal( mount );
+        rightMount = ChFramed( right->GetPos(), right->GetRot() ).TransformParentToLocal( mount );
+    }
+    BushingLoad *Clone() const override { return new BushingLoad( *this ); }
+    bool IsStiff() override { return true; }     // the stiffness and damping reach HHT's Newton steps
+
+    // A body's state is its position and rotation, then its linear velocity and
+    // its angular one, which is in its own frame. Q is laid out as the velocities.
+    void ComputeQ( ChState *x, ChStateDelta *w ) override
+    {
+        ChVector3d    position[2], velocity[2], spin[2];
+        ChQuaterniond rotation[2];
+        for ( int i = 0 ; i < 2 ; i++ )
+        {
+            auto body   = std::dynamic_pointer_cast<ChBody>( loadables[i] );
+            position[i] = x != nullptr ? ChVector3d( x->segment( 7 * i, 3 ) ) : body->GetPos();
+            rotation[i] = x != nullptr ? ChQuaterniond( x->segment( 7 * i + 3, 4 ) ) : body->GetRot();
+            velocity[i] = w != nullptr ? ChVector3d( w->segment( 6 * i, 3 ) ) : body->GetPosDt();
+            spin[i]     = rotation[i].Rotate( w != nullptr ? ChVector3d( w->segment( 6 * i + 3, 3 ) ) : body->GetAngVelLocal() );
+        }
+
+        // From each body's origin to the right copy's, and the left copy's axes.
+        ChVector3d    rightArm = rotation[1].Rotate( rightMount.GetPos() );
+        ChVector3d    leftArm  = position[1] + rightArm - position[0];
+        ChQuaterniond axes     = rotation[0] * leftMount.GetRot();
+
+        // The right copy's turn from the left one. q and -q are the same turn, and
+        // GetRotVec() takes the shorter way round, 180 degrees at most, from e0 >= 0.
+        ChQuaterniond turn = axes.GetConjugate() * rotation[1] * rightMount.GetRot();
+        if ( turn.e0() < 0 ) turn = -turn;
+
+        // How far the right copy has moved and turned, and how fast, as the left body sees it.
+        ChVector3d moved   = axes.RotateBack( leftArm - rotation[0].Rotate( leftMount.GetPos() ) );
+        ChVector3d turned  = turn.GetRotVec();
+        ChVector3d moving  = axes.RotateBack( velocity[1] + spin[1].Cross( rightArm ) - velocity[0] - spin[0].Cross( leftArm ) );
+        ChVector3d turning = axes.RotateBack( spin[1] - spin[0] );
+
+        // On the right body; the left gets the opposite at the same point.
+        ChVector3d force  = axes.Rotate( -( stiffness * moved + damping * moving ) );
+        ChVector3d torque = axes.Rotate( -( rotaryStiffness * turned + rotaryDamping * turning ) );
+        load_Q.segment( 0, 3 ) = ( -force ).eigen();
+        load_Q.segment( 3, 3 ) = rotation[0].RotateBack( -torque - leftArm.Cross( force ) ).eigen();
+        load_Q.segment( 6, 3 ) = force.eigen();
+        load_Q.segment( 9, 3 ) = rotation[1].RotateBack( torque + rightArm.Cross( force ) ).eigen();
+    }
+};
+
+#pragma endregion  // Force elements
+
+}  // namespace
+
+#pragma region Outputs
+
+const char *const outputNames[outputCount] = { "bPlate.cg.vel.x", "bPlate.cg.vel.y", "bPlate.cg.vel.z", "bPlate.corner.vel.x", "bPlate.corner.vel.y", "bPlate.corner.vel.z", "bPlate.corner.pos.x", "bPlate.corner.pos.y", "bPlate.corner.pos.z", "bAxle.cg.vel.x", "bAxle.cg.vel.y", "bAxle.cg.vel.z", "bAxle.corner.vel.x", "bAxle.corner.vel.y", "bAxle.corner.vel.z", "bWheel.cg.vel.x", "bWheel.cg.vel.y", "bWheel.cg.vel.z", "spin", "tire1.Fx", "tire1.Fy", "tire1.Fz", "tire1.Mz" };
+
+void outputs( const Model *model, double t, double values[] )
+{
+    Signals s;
+    Signals_evaluate( model, t, &s );
+    values[0] = s.s3.x();
+    values[1] = s.s3.y();
+    values[2] = s.s3.z();
+    values[3] = s.s4.x();
+    values[4] = s.s4.y();
+    values[5] = s.s4.z();
+    values[6] = s.s5.x();
+    values[7] = s.s5.y();
+    values[8] = s.s5.z();
+    values[9] = s.s6.x();
+    values[10] = s.s6.y();
+    values[11] = s.s6.z();
+    values[12] = s.s7.x();
+    values[13] = s.s7.y();
+    values[14] = s.s7.z();
+    values[15] = s.s8.x();
+    values[16] = s.s8.y();
+    values[17] = s.s8.z();
+    values[18] = s.s9;
+    values[19] = s.s10;
+    values[20] = s.s11;
+    values[21] = s.s12;
+    values[22] = s.s13;
+}
+
+#pragma endregion  // Outputs
+
+#pragma region The model: build()
+
+void build( ChSystem &system, Model *model )
+{
+    system.SetGravitationalAcceleration( ChVector3d( 0, 0, 0 ) );
+
+    #pragma region Bodies
+
+    // Bodies: mass, the inertia about the cg in root axes (diagonal, then
+    // xy xz yz), and the cg.
+    model->world = chrono_types::make_shared<ChBody>();
+    model->world->SetName( "world" );
+    model->world->SetFixed( true );
+    system.AddBody( model->world );
+
+    // bPlate
+    model->bPlate = chrono_types::make_shared<ChBody>();
+    model->bPlate->SetName( "bPlate" );
+    model->bPlate->SetMass( 90 );
+    model->bPlate->SetInertia( ChMatrix33d( ChVector3d( 8, 10, 12 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bPlate->SetPos( ChVector3d( 0.2, 0.1, -0.3 ) );
+    system.AddBody( model->bPlate );
+
+    // bAxle
+    model->bAxle = chrono_types::make_shared<ChBody>();
+    model->bAxle->SetName( "bAxle" );
+    model->bAxle->SetMass( 60 );
+    model->bAxle->SetInertia( ChMatrix33d( ChVector3d( 5, 4, 6 ), ChVector3d( 0, 0, 0 ) ) );
+    model->bAxle->SetPos( ChVector3d( 0.1, -0.2, 0.5 ) );
+    system.AddBody( model->bAxle );
+
+    // bWheel
+    model->bWheel = chrono_types::make_shared<ChBody>();
+    model->bWheel->SetName( "bWheel" );
+    model->bWheel->SetMass( 24 );
+    model->bWheel->SetInertia( ChMatrix33d( ChVector3d( 1.0049193231011413, 1.7919323101141285, 1.0031483667847305 ), ChVector3d( -0.04919323101141284, -0.0039354584809130275, 0.03935458480913027 ) ) );
+    model->bWheel->SetPos( ChVector3d( 0.3, 0.4, 0.4 ) );
+    system.AddBody( model->bWheel );
+
+    #pragma endregion  // Bodies
+
+    #pragma region Kinematics: joints
+
+    // Joints: kind, base -> follower, then the joint frame (origin; x, y and z axes).
+
+    // jSpin: revolute, bAxle -> bWheel; jSpin.angle.torque <- #2
+    model->jSpin = chrono_types::make_shared<ChLinkMotorRotationTorque>();
+    auto driver0 = chrono_types::make_shared<ChFunctionLambda>();
+    driver0->SetFunction( [model]( double t ) { return Driver_0( model, t ); } );
+    model->jSpin->SetMotorFunction( driver0 );
+    model->jSpin->Initialize( model->bWheel, model->bAxle, ChFramed( ChVector3d( 0.3, 0.4, 0.4 ), ChMatrix33d( ChVector3d( 0.007895815140144497, -0.07895815140144496, 0.9968466614432429 ), ChVector3d( 0.9950371902099893, 0.09950371902099892, 0 ), ChVector3d( -0.09918995010726926, 0.9918995010726926, 0.07935196008581541 ) ) ) );
+    model->jSpin->SetName( "jSpin" );
+    system.AddLink( model->jSpin );
+
+    #pragma endregion  // Kinematics: joints
+
+    #pragma region Force elements
+
+    // Force elements, placed in the root frame, as assembled.
+
+    model->loads = chrono_types::make_shared<ChLoadContainer>();
+    system.Add( model->loads );
+
+    // pull: TSDA from p1 on bPlate to p2 on bAxle
+    model->pull = chrono_types::make_shared<ChLinkTSDA>();
+    model->pull->Initialize( model->bPlate, model->bAxle, false, ChVector3d( 0, 0, 0 ), ChVector3d( 0.1, -0.2, 0.5 ) );
+    model->pull->SetRestLength( 0.2 );  // m
+    model->pull->SetSpringCoefficient( 20000 );  // N/m
+    model->pull->SetDampingCoefficient( 500 );  // N s/m
+    model->pull->IsStiff( true );  // its Jacobians reach HHT's Newton steps
+    model->pull->SetName( "pull" );
+    system.AddLink( model->pull );
+
+    // mount: bushing, bPlate -> bAxle
+    model->mount = chrono_types::make_shared<BushingLoad>( model->bPlate, model->bAxle, ChFramed( ChVector3d( -0.4, -0.3, 0.2 ), ChMatrix33d( ChVector3d( 0.9440002907297721, 0.2828415246805782, -0.16989444669697615 ), ChVector3d( -0.26561084490512343, 0.9569233005613632, 0.11725474792746571 ), ChVector3d( 0.19574046636015827, -0.0655627086011015, 0.9784616502806815 ) ) ),
+        ChVector3d( 3000, 3000, 3000 ) /* N/m */,
+        ChVector3d( 2000, 2000, 2000 ) /* N m/rad */,
+        ChVector3d( 900, 900, 900 ) /* N s/m */,
+        ChVector3d( 500, 500, 500 ) /* N m s/rad */ );
+    model->loads->Add( model->mount );
+
+    #pragma endregion  // Force elements
+
+    #pragma region Tires
+
+    // tire1: tire, bWheel -> bPlate: radius and width; mass and inertias; rated load, stiffness and damping; drag;
+    // forward and then sideways: stiffness, peak, sliding, and the slips where those two come; and its trail
+    TireNumbers numbers0 = { 0.4, 0.2,
+        9, 0.6, 1.1,
+        4000 /* N */, 200000 /* N/m */, 900 /* N s/m */, 0.01,
+        { { 13, 10 }, { 1.2, 1 }, { 0.84, 0.7 }, { 0.23076923076923078, 0.25 }, { 1, 1 } },
+        { { 8.4, 7 }, { 1.05, 1 }, { 0.9450000000000001, 0.9 }, { 0.3125, 0.35714285714285715 }, { 1, 1 } },
+        { 0.034, 0.048 }, { 0.375, 0.42857142857142855 } };
+    auto tmeasy0 = chrono_types::make_shared<BasicTire>( "tire1", numbers0 );
+    model->tire1 = tmeasy0;
+    model->tire1_load = chrono_types::make_shared<BasicTireLoad>( tmeasy0, model->bWheel, model->bPlate,
+        ChVector3d( 0, 0, 0 ), ChVector3d( -0.09918995010726926, 0.9918995010726926, 0.07935196008581541 ),  // its center and axis on the wheel
+        ChVector3d( -0.2, -0.1, 0.32 ), ChVector3d( 0, 0, 1 ), 0.7 );  // the ground's plane, and its mu
+    model->loads->Add( model->tire1_load );
+
+    #pragma endregion  // Tires
+
+    placeTires( model );                     // their forces as the model stands
+}
+
+#pragma endregion  // The model: build()
+
+#pragma region Chrono: the solver
+
+namespace {
+
+// The solver. A model's matrix keeps its pattern from one iteration to the next,
+// and most of a sparse solver's time goes into finding a good order to eliminate
+// it in. This one finds the order once, by the pivots' size and by how few new
+// entries they make, and then only redoes the numbers. Each solution is checked
+// against the matrix itself: a poor one gets a new order, and if that doesn't
+// help, as when joints are redundant and the matrix is singular, SparseQR. It then
+// searches for an order again after 1, 3, 7 and at last every 63 factorizations.
+struct OrderedLU : public ChDirectSolverLS
+{
+    typedef Eigen::SparseQR<ChSparseMatrix, Eigen::COLAMDOrdering<int>> Fallback;
+
+    SolverCounts           counts;
+    int                    n = 0;
+    std::vector<int>       starts, columns;       // the pattern the order was found for, by rows
+    std::vector<int>       rowAt, columnAt;       // which row and column are eliminated at each step
+    std::vector<int>       position;              // each entry's column, as a step
+    std::vector<int>       first, pivot, column;  // the factors' rows: L before the pivot, U from it on
+    std::vector<double>    value, work;
+    std::vector<double>    full;                  // the matrix, in full, while an order is sought
+    std::vector<char>      there;
+    ChVectorDynamic<>      residual, scale, moved;
+    std::unique_ptr<Fallback> qr;
+    bool                   ordered = false, fallen = false;
+    int                    pause = 0, rest = 0;   // after a search in vain, factorizations before the next
+
+    // Whether the matrix still has the pattern the order was found for.
+    bool samePattern() const
+    {
+        int count = (int)m_mat.nonZeros();
+        return n == (int)m_mat.rows() && (int)columns.size() == count
+            && std::equal( starts.begin(), starts.end(), m_mat.outerIndexPtr() )
+            && std::equal( columns.begin(), columns.end(), m_mat.innerIndexPtr() );
+    }
+
+    // Eliminate the matrix once, choosing each pivot (Markowitz): among those within a
+    // factor of 20 of the largest in their column, the one that can make the fewest new
+    // entries. The sparsest rows and columns are looked at first, and the rest only while
+    // they could do better, as a pivot may vanish in mid-run, and a new order must not
+    // hold up a step for long. False if the matrix is singular.
+    bool findOrder()
+    {
+        const double small = 1e-11;               // of a row's largest entry: rounding, not a pivot
+        counts.orders++;
+        n = (int)m_mat.rows();
+        starts.assign( m_mat.outerIndexPtr(), m_mat.outerIndexPtr() + n + 1 );
+        columns.assign( m_mat.innerIndexPtr(), m_mat.innerIndexPtr() + m_mat.nonZeros() );
+
+        full.assign( (size_t)n * n, 0 );
+        there.assign( (size_t)n * n, 0 );
+        std::vector<std::vector<int>> row( n ), inColumn( n ), lower( n ), upper( n );   // the first two of what is left
+        for ( int i = 0 ; i < n ; i++ )
+        {
+            double most = 0;
+            for ( int k = starts[i] ; k < starts[i + 1] ; k++ ) most = fmax( most, fabs( m_mat.valuePtr()[k] ) );
+            if ( !( most > 0 ) || !isfinite( most ) ) return false;
+            for ( int k = starts[i] ; k < starts[i + 1] ; k++ )
+            {
+                size_t at = (size_t)i * n + columns[k];
+                full[at]  = m_mat.valuePtr()[k] / most;
+                there[at] = 1;
+                row[i].push_back( columns[k] );
+                inColumn[columns[k]].push_back( i );
+            }
+        }
+
+        std::vector<int> stepOf( n, -1 ), rowsLeft( n ), columnsLeft( n );
+        for ( int i = 0 ; i < n ; i++ ) rowsLeft[i] = columnsLeft[i] = i;
+        rowAt.assign( n, -1 );
+        columnAt.assign( n, -1 );
+        for ( int s = 0 ; s < n ; s++ )
+        {
+            long long fewest = LLONG_MAX;
+            double    size   = 0;
+            auto look = [&]( int i, int j )
+            {
+                double    here = fabs( full[(size_t)i * n + j] );
+                long long made = (long long)( row[i].size() - 1 ) * (long long)( inColumn[j].size() - 1 );
+                if ( here <= small || made > fewest || ( made == fewest && here <= size ) ) return;
+                for ( int other : inColumn[j] )
+                {
+                    if ( here < 0.05 * fabs( full[(size_t)other * n + j] ) ) return;
+                }
+                fewest = made;
+                size   = here;
+                rowAt[s]    = i;
+                columnAt[s] = j;
+            };
+            // Past this many entries in both its row and its column, no pivot makes fewer.
+            for ( size_t many = 1 ; many <= (size_t)( n - s ) && fewest > (long long)( ( many - 1 ) * ( many - 1 ) ) ; many++ )
+            {
+                for ( int i : rowsLeft )
+                {
+                    if ( row[i].size() != many ) continue;
+                    for ( int j : row[i] ) look( i, j );
+                }
+                for ( int j : columnsLeft )
+                {
+                    if ( inColumn[j].size() != many ) continue;
+                    for ( int i : inColumn[j] ) look( i, j );
+                }
+            }
+            if ( rowAt[s] < 0 ) return false;
+
+            int p = rowAt[s], c = columnAt[s];
+            stepOf[c] = s;
+            upper[p]  = row[p];
+            rowsLeft.erase( std::find( rowsLeft.begin(), rowsLeft.end(), p ) );
+            columnsLeft.erase( std::find( columnsLeft.begin(), columnsLeft.end(), c ) );
+            for ( int j : row[p] ) inColumn[j].erase( std::find( inColumn[j].begin(), inColumn[j].end(), p ) );
+            for ( int i : inColumn[c] )
+            {
+                size_t at    = (size_t)i * n;
+                double times = full[at + c] / full[(size_t)p * n + c];
+                lower[i].push_back( s );
+                row[i].erase( std::find( row[i].begin(), row[i].end(), c ) );
+                for ( int j : row[p] )
+                {
+                    if ( j == c ) continue;
+                    if ( !there[at + j] )
+                    {
+                        row[i].push_back( j );
+                        inColumn[j].push_back( i );
+                    }
+                    there[at + j] = 1;
+                    full[at + j] -= times * full[(size_t)p * n + j];
+                }
+            }
+        }
+
+        // The factors' pattern, in the order found.
+        first.assign( 1, 0 );
+        pivot.assign( n, 0 );
+        column.clear();
+        for ( int s = 0 ; s < n ; s++ )
+        {
+            std::vector<int> &u = upper[rowAt[s]];
+            for ( int &j : u ) j = stepOf[j];
+            std::sort( u.begin(), u.end() );
+            column.insert( column.end(), lower[rowAt[s]].begin(), lower[rowAt[s]].end() );
+            pivot[s] = (int)column.size();
+            column.insert( column.end(), u.begin(), u.end() );
+            first.push_back( (int)column.size() );
+        }
+        position.resize( columns.size() );
+        for ( size_t k = 0 ; k < columns.size() ; k++ ) position[k] = stepOf[columns[k]];
+        value.assign( column.size(), 0 );
+        work.assign( n, 0 );
+        return true;
+    }
+
+    // The numbers alone, row by row, in the order found.
+    void eliminate()
+    {
+        const double *entry = m_mat.valuePtr();
+        for ( int s = 0 ; s < n ; s++ )
+        {
+            int row = rowAt[s];
+            for ( int k = starts[row] ; k < starts[row + 1] ; k++ ) work[position[k]] = entry[k];
+            for ( int k = first[s] ; k < pivot[s] ; k++ )
+            {
+                int    c     = column[k];
+                double times = work[c] / value[pivot[c]];
+                work[c] = times;
+                if ( times == 0 ) continue;
+                for ( int m = pivot[c] + 1 ; m < first[c + 1] ; m++ ) work[column[m]] -= times * value[m];
+            }
+            for ( int k = first[s] ; k < first[s + 1] ; k++ )
+            {
+                value[k]        = work[column[k]];
+                work[column[k]] = 0;
+            }
+        }
+    }
+
+    // m_sol += what the factors give for this right side.
+    void substitute( const ChVectorDynamic<> &right )
+    {
+        moved.resize( n );
+        for ( int s = 0 ; s < n ; s++ )
+        {
+            double sum = right[rowAt[s]];
+            for ( int k = first[s] ; k < pivot[s] ; k++ ) sum -= value[k] * moved[column[k]];
+            moved[s] = sum;
+        }
+        for ( int s = n - 1 ; s >= 0 ; s-- )
+        {
+            double sum = moved[s];
+            for ( int k = pivot[s] + 1 ; k < first[s + 1] ; k++ ) sum -= value[k] * moved[column[k]];
+            moved[s] = sum / value[pivot[s]];
+        }
+        for ( int s = 0 ; s < n ; s++ ) m_sol[columnAt[s]] += moved[s];
+    }
+
+    // How far m_sol is from solving each equation, against the size of its terms.
+    double error()
+    {
+        double worst = 0;
+        residual.resize( n );
+        for ( int i = 0 ; i < n ; i++ )
+        {
+            double sum = m_rhs[i], size = fabs( m_rhs[i] );
+            for ( int k = starts[i] ; k < starts[i + 1] ; k++ )
+            {
+                double term = m_mat.valuePtr()[k] * m_sol[columns[k]];
+                sum  -= term;
+                size += fabs( term );
+            }
+            residual[i] = sum;
+            if ( !( size < INFINITY ) ) return INFINITY;
+            if ( fabs( sum ) > worst * size ) worst = fabs( sum ) / size;
+        }
+        return worst;
+    }
+
+    bool solveOrdered()
+    {
+        const double good = 1e-11;
+        m_sol.setZero( n );
+        substitute( m_rhs );
+        if ( error() <= good ) return true;
+        substitute( ChVectorDynamic<>( residual ) );       // refine it once
+        return error() <= good;
+    }
+
+    bool FactorizeMatrix( bool ) override
+    {
+        fallen = false;
+        if ( !samePattern() ) ordered = false, pause = rest = 0;
+        if ( !ordered && rest > 0 )
+        {
+            rest--;
+            fallBack();
+            return true;
+        }
+        if ( !ordered ) ordered = findOrder();
+        if ( ordered ) eliminate();
+        else           giveUp();
+        return true;
+    }
+
+    void giveUp()
+    {
+        ordered = false;
+        pause   = std::min( 2 * pause + 1, 63 );
+        rest    = pause;
+        fallBack();
+    }
+
+    void fallBack()
+    {
+        counts.fallbacks++;
+        fallen = true;
+        if ( !qr ) qr.reset( new Fallback );
+        qr->compute( m_mat );
+    }
+
+    bool SolveSystem() override
+    {
+        if ( !fallen )
+        {
+            bool good = solveOrdered();
+            if ( !good && findOrder() )            // the old order may have gone stale
+            {
+                eliminate();
+                good = solveOrdered();
+            }
+            if ( good )
+            {
+                pause = 0;
+                return true;
+            }
+            giveUp();
+        }
+        m_sol = qr->solve( m_rhs );
+        return qr->info() == Eigen::Success;
+    }
+
+    void PrintErrorMessage() override {}
+};
+
+}  // namespace
+
+SolverCounts solverCounts( ChSystem &system )
+{
+    auto solver = std::dynamic_pointer_cast<OrderedLU>( system.GetSolver() );
+    return solver ? solver->counts : SolverCounts();
+}
+
+void configureSolver( ChSystem &system )
+{
+    system.SetSolver( chrono_types::make_shared<OrderedLU>() );
+    system.SetTimestepperType( ChTimestepper::Type::HHT );
+    auto hht = std::static_pointer_cast<ChTimestepperHHT>( system.GetTimestepper() );
+    hht->SetAlpha( -0.1 );               // light numerical damping: a body spinning fast on a revolute needs it (U23)
+    hht->SetMaxIters( 20 );
+    hht->SetAbsTolerances( 1e-6, 1e-4 );    // of the accelerations, and of the joints' forces: below these, rounding decides whether a step converges (U30)
+    hht->SetStepControl( false );
+}
+
+#pragma endregion  // Chrono: the solver
+
+#pragma region Chrono: starting and stepping
+
+void start( ChSystem &system )
+{
+    // Chrono's acceleration-level assembly finds them by finite differences,
+    // which moves the state a little: keep the accelerations, and put the
+    // positions and velocities back exactly.
+    system.Setup();
+    system.Update();
+    ChState      x( system.GetNumCoordsPosLevel(), &system );
+    ChStateDelta v( system.GetNumCoordsVelLevel(), &system );
+    ChStateDelta a( system.GetNumCoordsVelLevel(), &system );
+    double       t = 0;
+    system.StateGather( x, v, t );
+    system.DoAssembly( AssemblyAnalysis::Level::ACCELERATION );
+    system.StateGatherAcceleration( a );
+    system.StateScatter( x, v, t, UpdateFlags::UPDATE_ALL_NO_VISUAL );
+    system.StateScatterAcceleration( a );
+}
+
+void placeTires( Model *model )
+{
+    static_cast<BasicTireLoad &>( *model->tire1_load ).start();
+}
+
+// One of Chrono's steps, and then the basic tires' forces where it ends, which the next step
+// holds. outputs() reads those too.
+static void advance( ChSystem &system, Model *model, double h )
+{
+    system.DoStepDynamics( h );
+    static_cast<BasicTireLoad &>( *model->tire1_load ).find( h );
+}
+
+void step( ChSystem &system, Model *model, double h )
+{
+    advance( system, model, h );
+}
+
+#pragma endregion  // Chrono: starting and stepping
+
+}  // namespace m18_free
+
+//// m18_free_ombd.cpp
+// m18_free_ombd.cpp -- the OMBD adapter over m18_free_chrono.h, written by
+// `ombdc --backend chrono --adapter` (Unreal.md U22). Don't edit it.
+//
+// It implements ombd_adapter.h, the C interface every engine's adapter
+// shares, so a driver runs m18_free.ombd without knowing it's Chrono underneath.
+// Build it with the engine layer into a DLL (OMBD_EXPORTS), or link it
+// statically with an OMBD_FUNCTION_PREFIX.
+
+#include "ombd_adapter.h"
+#include "m18_free_chrono.h"
+
+#include <exception>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono/timestepper/ChTimestepperImplicit.h"
+
+using namespace chrono;
+
+// One run of the model: the system it owns, and the model's parts.
+struct OmbdInstance
+{
+    ChSystemNSC system;
+    m18_free::Model model;
+};
+
+namespace {
+
+#pragma region Kinematics: joint motion, drift and starting positions
+
+enum Level
+{
+    LEVEL_POS,
+    LEVEL_VEL,
+    LEVEL_ACC,
+};
+
+// A revolute or prismatic joint's one DOF, follower relative to base: the
+// angle (wrapped to (-pi, pi]) or the distance along z, and their rates.
+// Frame 1 rides on the follower, frame 2 on the base, coincident at assembly.
+double dof( const ChLink &link, const ChBody &base, const ChBody &follower, bool revolute, Level level )
+{
+    ChFramed   frame1 = link.GetFrame1Abs();
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+    ChVector3d w2     = base.GetAngVelParent();
+    ChVector3d a2     = base.GetAngAccParent();
+    ChVector3d zDot   = w2.Cross( z );
+    ChVector3d zDdot  = a2.Cross( z ) + w2.Cross( zDot );
+
+    if ( revolute )
+    {
+        ChVector3d w = follower.GetAngVelParent() - w2;
+        ChVector3d a = follower.GetAngAccParent() - a2;
+        switch ( level )
+        {
+        case LEVEL_POS:
+        {
+            ChMatrix33d r = frame2.GetRotMat().transpose() * frame1.GetRotMat();
+            return atan2( r( 1, 0 ), r( 0, 0 ) );
+        }
+        case LEVEL_VEL: return w.Dot( z );
+        default:        return a.Dot( z ) + w.Dot( zDot );
+        }
+    }
+
+    // Prismatic: s = r . z, with r from frame 2's origin to frame 1's.
+    ChVector3d local1 = link.GetFrame1Rel().GetPos();
+    ChVector3d local2 = link.GetFrame2Rel().GetPos();
+    ChVector3d r      = frame1.GetPos() - frame2.GetPos();
+    ChVector3d v      = follower.PointSpeedLocalToParent( local1 ) - base.PointSpeedLocalToParent( local2 );
+    ChVector3d a      = follower.PointAccelerationLocalToParent( local1 ) - base.PointAccelerationLocalToParent( local2 );
+    switch ( level )
+    {
+    case LEVEL_POS: return r.Dot( z );
+    case LEVEL_VEL: return v.Dot( z ) + r.Dot( zDot );
+    default:        return a.Dot( z ) + 2 * v.Dot( zDot ) + r.Dot( zDdot );
+    }
+}
+
+enum Kind
+{
+    JOINT_LOCK,
+    JOINT_REVOLUTE,
+    JOINT_PRISMATIC,
+    JOINT_SPHERICAL,
+    JOINT_UNIVERSAL,
+    JOINT_DISTANCE,
+    JOINT_PLANAR,
+};
+
+// The angle between two directions, rad; robust near 0 and pi.
+double angleBetween( const ChVector3d &a, const ChVector3d &b )
+{
+    return atan2( a.Cross( b ).Length(), a.Dot( b ) );
+}
+
+// The angle of the rotation that takes frame 2's axes to frame 1's, rad.
+double rotationAngle( const ChMatrix33d &r1, const ChMatrix33d &r2 )
+{
+    ChMatrix33d r   = r2.transpose() * r1;
+    double      sx  = r( 2, 1 ) - r( 1, 2 );
+    double      sy  = r( 0, 2 ) - r( 2, 0 );
+    double      sz  = r( 1, 0 ) - r( 0, 1 );
+    double      sin = 0.5 * sqrt( sx * sx + sy * sy + sz * sz );
+    double      cos = 0.5 * ( r( 0, 0 ) + r( 1, 1 ) + r( 2, 2 ) - 1 );
+    return atan2( sin, cos );
+}
+
+// How far a joint has drifted from what it constrains, measured from its
+// two frames rather than from Chrono's own residuals: `pos` in m (the gap
+// in the directions it holds) and `rot` in rad (the angle by which the
+// axes it holds have turned apart). Zero for a joint exactly closed.
+void drift( const ChLink &link, Kind kind, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+
+    if ( kind == JOINT_DISTANCE )
+    {
+        const ChLinkDistance &distance = static_cast<const ChLinkDistance &>( link );
+        *pos = fabs( distance.GetCurrentDistance() - distance.GetImposedDistance() );
+        return;
+    }
+
+    ChFramed    frame1 = link.GetFrame1Abs();
+    ChFramed    frame2 = link.GetFrame2Abs();
+    ChMatrix33d r1     = frame1.GetRotMat();
+    ChMatrix33d r2     = frame2.GetRotMat();
+    ChVector3d  gap    = frame1.GetPos() - frame2.GetPos();
+
+    switch ( kind )
+    {
+    case JOINT_LOCK:
+        *pos = gap.Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    case JOINT_REVOLUTE:
+        // The axes stay parallel; the angle about them is the free DOF.
+        *pos = gap.Length();
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_PRISMATIC:
+    {
+        // The gap off the axis, and any turn at all (rz is held too).
+        ChVector3d z = r2.GetAxisZ();
+        *pos = ( gap - z * gap.Dot( z ) ).Length();
+        *rot = rotationAngle( r1, r2 );
+        break;
+    }
+    case JOINT_SPHERICAL:
+        *pos = gap.Length();
+        break;
+    case JOINT_UNIVERSAL:
+        // Frame 1 is the base: its x pin stays square to the follower's y pin.
+        *pos = gap.Length();
+        *rot = fabs( angleBetween( r1.GetAxisX(), r2.GetAxisY() ) - CH_PI_2 );
+        break;
+    case JOINT_PLANAR:
+        // Frame 1's origin stays in the plane, and the normals parallel.
+        *pos = fabs( gap.Dot( r2.GetAxisZ() ) );
+        *rot = angleBetween( r1.GetAxisZ(), r2.GetAxisZ() );
+        break;
+    case JOINT_DISTANCE:
+        break;
+    }
+}
+
+// Fold one joint's drift into the worst so far.
+void worstDrift( const ChLink &link, Kind kind, double *worstPos, double *worstRot )
+{
+    double pos = 0;
+    double rot = 0;
+    drift( link, kind, &pos, &rot );
+    if ( pos > *worstPos ) *worstPos = pos;
+    if ( rot > *worstRot ) *worstRot = rot;
+}
+
+// Set a revolute or prismatic joint's DOF before the run starts, by moving
+// its follower about or along the joint axis, then re-assembling. A harness
+// hook, until the language spells initial conditions (D32).
+void setInitial( ChSystem &system, const ChLink &link, ChBody &follower, bool revolute, double value )
+{
+    ChFramed   frame2 = link.GetFrame2Abs();
+    ChVector3d origin = frame2.GetPos();
+    ChVector3d z      = frame2.GetRotMat().GetAxisZ();
+
+    if ( revolute )
+    {
+        ChQuaterniond turn;
+        turn.SetFromAngleAxis( value, z );
+        follower.SetPos( origin + turn.Rotate( follower.GetPos() - origin ) );
+        follower.SetRot( turn * follower.GetRot() );
+    }
+    else
+    {
+        follower.SetPos( follower.GetPos() + z * value );
+    }
+
+    // The motor of a driven DOF would fight this, and other joints on the
+    // follower may now be violated: let Chrono close them.
+    system.DoAssembly( AssemblyAnalysis::Level::POSITION );
+}
+
+#pragma endregion  // Kinematics: joint motion, drift and starting positions
+
+#pragma region What the model has
+
+// The revolute and prismatic joints' DOFs, in IR order.
+const char *const jointNames[] = { "jSpin.angle" };
+
+const OmbdDescription description =
+{
+    OMBD_ADAPTER_VERSION,
+    "m18_free",
+    "m18_free.ombd",
+    "chrono",
+    6,  // horizon, s (0: none given)
+    0.01,  // output period, s (0: none given)
+    m18_free::outputCount, m18_free::outputNames,
+    0, nullptr,  // inputs and open ports (D80, U22): none
+    0, nullptr,  // knobs (D35): none yet
+    1, jointNames,
+};
+
+#pragma endregion  // What the model has
+
+// Say what went wrong: the interface returns only that something did.
+int fail( const std::exception &error )
+{
+    fprintf( stderr, "%s: %s\n", description.model, error.what() );
+    return OMBD_ERROR;
+}
+
+}  // namespace
+
+#pragma region Adapter functions
+
+int OMBD_NAME( ombd_version )( void )
+{
+    return OMBD_ADAPTER_VERSION;
+}
+
+const OmbdDescription *OMBD_NAME( ombd_describe )( void )
+{
+    return &description;
+}
+
+OmbdInstance *OMBD_NAME( ombd_instantiate )( void )
+{
+    OmbdInstance *instance = nullptr;
+    try
+    {
+        instance = new OmbdInstance();
+        m18_free::build( instance->system, &instance->model );
+        m18_free::configureSolver( instance->system );
+        return instance;
+    }
+    catch ( ... )
+    {
+        delete instance;
+        return nullptr;
+    }
+}
+
+void OMBD_NAME( ombd_free )( OmbdInstance *instance )
+{
+    delete instance;
+}
+
+int OMBD_NAME( ombd_setKnob )( OmbdInstance *instance, const char *name, double value )
+{
+    (void)instance;
+    (void)name;
+    (void)value;
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_setInitial )( OmbdInstance *instance, const char *joint, double value )
+{
+    m18_free::Model &m = instance->model;
+    try
+    {
+        if ( strcmp( joint, "jSpin" ) == 0 )
+        {
+            setInitial( instance->system, *m.jSpin, *m.bWheel, true, value );
+            m18_free::placeTires( &m );
+            return OMBD_OK;
+        }
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+    return OMBD_UNKNOWN_NAME;
+}
+
+int OMBD_NAME( ombd_start )( OmbdInstance *instance )
+{
+    try
+    {
+        m18_free::start( instance->system );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+int OMBD_NAME( ombd_setInputs )( OmbdInstance *instance, const double *values )
+{
+    (void)instance;
+    (void)values;
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_step )( OmbdInstance *instance, double h )
+{
+    try
+    {
+        m18_free::step( instance->system, &instance->model, h );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+    catch ( ... )
+    {
+        return OMBD_ERROR;
+    }
+}
+
+double OMBD_NAME( ombd_time )( const OmbdInstance *instance )
+{
+    return instance->system.GetChTime();
+}
+
+int OMBD_NAME( ombd_getOutputs )( const OmbdInstance *instance, double *values )
+{
+    try
+    {
+        m18_free::outputs( &instance->model, instance->system.GetChTime(), values );
+        return OMBD_OK;
+    }
+    catch ( const std::exception &error )
+    {
+        return fail( error );
+    }
+}
+
+int OMBD_NAME( ombd_getJointDofs )( const OmbdInstance *instance, double *values )
+{
+    const m18_free::Model &m = instance->model;
+    values[0] = dof( *m.jSpin, *m.bAxle, *m.bWheel, true, LEVEL_POS );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getDrift )( const OmbdInstance *instance, double *pos, double *rot )
+{
+    *pos = 0;
+    *rot = 0;
+    const m18_free::Model &m = instance->model;
+    worstDrift( *m.jSpin, JOINT_REVOLUTE, pos, rot );
+    return OMBD_OK;
+}
+
+int OMBD_NAME( ombd_getUnconverged )( const OmbdInstance *instance, long long *steps )
+{
+    auto stepper = std::dynamic_pointer_cast<ChTimestepperImplicit>( instance->system.GetTimestepper() );
+    *steps       = stepper ? stepper->GetNumTerminated() : 0;
+    return OMBD_OK;
+}
+
+#pragma endregion  // Adapter functions
